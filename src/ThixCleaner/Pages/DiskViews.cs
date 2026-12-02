@@ -153,13 +153,13 @@ internal static class DiskCards
         return card;
     }
 
-    /// <summary>A folder: a path (typed or chosen) and "Analysieren".</summary>
-    public static Border Folder(Control path, Button choose, Button analyze)
+    /// <summary>A folder: a path (typed, or chosen with the button beside it) and "Analysieren".</summary>
+    public static Border Folder(Control path, Button analyze)
     {
         var header = new DockPanel { Children = { CardIcon("folder"), new TextBlock { Text = "Ordner", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } };
         var title = new TextBlock { Text = "Einen Ordner analysieren", FontSize = 22, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap }.Use(TextBlock.ForegroundProperty, "Mat.Text");
         var line = new TextBlock { Text = "Videos, Downloads, ein Projekt – was darin am meisten Platz braucht.", Margin = new Thickness(0, 2, 0, 14), TextWrapping = TextWrapping.Wrap }.Themed("MatText.Muted");
-        var buttons = new ActionBar { Margin = new Thickness(0, 6, 0, 0), Children = { analyze, choose } };
+        var buttons = new ActionBar { Margin = new Thickness(0, 6, 0, 0), Children = { analyze } };
         DockPanel.SetDock(buttons, Dock.Bottom);
         var card = new Border { Child = new DockPanel { Children = { buttons, new StackPanel { Children = { header, title, line, path } } } } }.Themed("MatCard");
         card.Padding = new Thickness(20, 18);

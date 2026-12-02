@@ -49,7 +49,7 @@ public sealed class DiskPage : UserControl, IPage
     private readonly TilePanel _cards = new() { MinTileWidth = 300, Spacing = 16, Margin = new Thickness(0, 0, 2, 2) };
     private readonly TextBlock _noDrives = new() { Text = EmptyText, Margin = new Thickness(0, 0, 0, 12), IsVisible = false };
     private readonly TextBox _folderBox = FormFields.TextBox(Core.Machines.Machine.IsWindows ? @"C:\Users\…\Videos" : "/Users/…/Movies");
-    private readonly Button _chooseFolder = PageLayout.Button("folder-open", "Wählen …");
+    private readonly Button _chooseFolder = new() { Content = new IconLabel { Icon = "folder-open", Text = "Ordner wählen …", IsTextVisible = false }, VerticalAlignment = VerticalAlignment.Stretch };
     private readonly Button _analyzeFolder = PageLayout.Button("bar-chart", "Analysieren");
     private readonly Border _folderCard;
     private readonly ScrollViewer _start;
@@ -89,7 +89,13 @@ public sealed class DiskPage : UserControl, IPage
         _folderTable = new DataTable(FolderColumns(), "Größte Ordner") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Ordner gefunden." };
         _fileTable = new DataTable(FileColumns(), "Größte Dateien") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Dateien gefunden." };
         _actions = new ActionBar { Children = { _reveal, _undo, _rescan, _back, _remove } };
-        _folderCard = DiskCards.Folder(FormFields.Field("Pfad", _folderBox, "folder"), _chooseFolder, _analyzeFolder);
+        // the path and, beside it, the button that chooses it ("Ordner wählen …": the system's folder picker)
+        ToolTip.SetTip(_chooseFolder, "Ordner wählen …");
+        AutomationProperties.SetName(_chooseFolder, "Ordner wählen …");
+        var pathRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8, Children = { _folderBox } };
+        Grid.SetColumn(_chooseFolder, 1);
+        pathRow.Children.Add(_chooseFolder);
+        _folderCard = DiskCards.Folder(FormFields.Field("Pfad", pathRow, "folder"), _analyzeFolder);
         _noDrives.Themed("MatText.Muted");
         _start = new ScrollViewer
         {
@@ -183,7 +189,7 @@ public sealed class DiskPage : UserControl, IPage
 
     public TextBox FolderBox => _folderBox;
 
-    /// <summary>The pictures of the page: the drives, a scan of the system drive (categories) and its biggest files.</summary>
+    /// <summary>The pictures of the page: the drives, a scan in progress, a scan of the system drive (categories) and its biggest files.</summary>
     public static IEnumerable<SnapshotScene> Scenes() =>
     [
         new("main-disk", window =>
@@ -191,6 +197,18 @@ public sealed class DiskPage : UserControl, IPage
             window.Show(Section.Disk);
             window.DiskPage.ShowDrives();
         }),
+        new("main-disk-scanning", window =>
+        {
+            // the view of a running scan with a fixed state (no scan runs: the picture must not depend on timing)
+            var page = window.DiskPage;
+            var drive = DiskAnalyzerService.Drives()[0];
+            page.ShowScanning(DiskAnalyzerService.LabelOf(drive));
+            page.ShowProgress(new DiskScanProgress(Core.Machines.MachinePath.Combine(drive.Root, Core.Machines.Machine.IsWindows ? @"Users\Anna\Music\iTunes" : "Users/anna/Music"),
+                4_812, 1_204, 96L * 1024 * 1024 * 1024));
+        })
+        {
+            Leave = window => window.DiskPage.ShowDrives(),
+        },
         new("main-disk-result", window =>
         {
             window.Show(Section.Disk);
@@ -430,7 +448,7 @@ public sealed class DiskPage : UserControl, IPage
         return grid;
     }
 
-    private void ShowScanning(string label)
+    internal void ShowScanning(string label)
     {
         _message.Hide();
         _subtitle.Text = $"Analysiere {label} …";
@@ -455,7 +473,7 @@ public sealed class DiskPage : UserControl, IPage
         _actions.IsVisible = false;
     }
 
-    private void ShowProgress(DiskScanProgress report)
+    internal void ShowProgress(DiskScanProgress report)
     {
         _scanCounts.Text = $"{Texts.Count(report.Files, "Datei", "Dateien")} · {Texts.Count(report.Folders, "Ordner", "Ordner")} · {Ui.FormatSize(report.Bytes)}";
         _scanFolder.Text = report.Folder;

@@ -33,7 +33,7 @@ scan with progress → tabs Kategorien | Größte Ordner | Größte Dateien; `Du
 Texts: `Texts.Disk` (Of(FileCategory), IconOf, ColorOf, Share, Of(DuplicateCriteria), Describe, Of(DuplicateKeep), DiskRemovalLine,
 DiskPlanLine).
 
-Snapshots (the list in "Build / run / test"): `main-disk` (drives), `main-disk-result` (categories of C:\ / "/"), `main-disk-files` (the
+Snapshots (the list in "Build / run / test"): `main-disk` (drives), `main-disk-scanning` (a scan in progress, fixed state), `main-disk-result` (categories of C:\ / "/"), `main-disk-files` (the
 biggest files, one row chosen), `main-duplicates-search` (the form), `main-duplicates` (the groups with "alle außer der neuesten").
 
 Tests (the list in "Build / run / test"): `DiskTests` (categories by extension, tree sizes on the memory machine, both demo computers, a link in a
@@ -102,4 +102,6 @@ And the test row of the table: `… Oberfläche hell und dunkel, Speicheranalyse
 - **UI of Speicher:** the category chart is a horizontal bar per category (`CategoryBars`, palette colours, "Sonstige" in the theme's quiet grey
   and always last) instead of the column `BarChart` (whose axis shows plain counts, not sizes). The drive cards use `SegmentedBar` (Belegt / Frei
   with their words and sizes in the legend).
-- Two more snapshot scenes than asked: `main-disk-files` and `main-duplicates-search`.
+- Three more snapshot scenes than asked: `main-disk-scanning`, `main-disk-files` and `main-duplicates-search`.
+- The folder card of Speicher has the path field with an icon button beside it ("Ordner wählen …" as its tooltip and name: the system's
+  folder picker, which starts the scan) and "Analysieren" for a typed path – two buttons with words do not fit the card in one line.
