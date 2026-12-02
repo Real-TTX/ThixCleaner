@@ -33,7 +33,8 @@ internal static class TokenStore
 
         if (OperatingSystem.IsMacOS())
         {
-            RunSecurity("add-generic-password", "-U", "-a", account, "-s", KeychainService, "-w", token);
+            // never on the command line: every process of the computer can read the arguments of another one (ps)
+            RunSecurityInteractive(KeychainAddCommand(account, token));
             return "";
         }
 
@@ -106,6 +107,73 @@ internal static class TokenStore
     [SupportedOSPlatform("windows")]
     private static string Unprotect(byte[] data) =>
         Encoding.UTF8.GetString(ProtectedData.Unprotect(data, Entropy, DataProtectionScope.CurrentUser));
+
+    /// <summary>
+    /// The line "security -i" reads from its input to store <paramref name="secret"/> in the Keychain (replacing an older one). The secret goes
+    /// hex-encoded (-X): only 0-9 and a-f, nothing in it can end the word or the line. A value with a control character (a line break would start
+    /// a second security command) is refused – the account here, the secret too, as the Keychain would not give it back the same.
+    /// </summary>
+    internal static string KeychainAddCommand(string account, string secret)
+    {
+        EnsureNoControlCharacters(secret);
+        return $"add-generic-password -U -a {QuoteForSecurity(account)} -s {QuoteForSecurity(KeychainService)} -X {Convert.ToHexStringLower(Encoding.UTF8.GetBytes(secret))}";
+    }
+
+    /// <summary>
+    /// A word of a "security -i" line: in double quotes, a backslash and a double quote escaped with a backslash. A control character (line
+    /// break, NUL, …) is refused: the line parser of security cannot carry it.
+    /// </summary>
+    internal static string QuoteForSecurity(string value)
+    {
+        EnsureNoControlCharacters(value);
+        return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+    }
+
+    /// <summary>True when <paramref name="value"/> holds a control character (line break, tab, NUL, …).</summary>
+    internal static bool HasControlCharacters(string value) => value.Any(char.IsControl);
+
+    private static void EnsureNoControlCharacters(string value)
+    {
+        if (HasControlCharacters(value))
+        {
+            // never the value itself in the message: it may be the secret
+            throw new InvalidOperationException("The value cannot be stored in the Keychain (it contains a line break or another control character).");
+        }
+    }
+
+    /// <summary>
+    /// Runs one command of "security" in its interactive mode: the command (with the secret) goes through the standard input, so it never shows
+    /// in the list of processes. In this mode security ends with 0 also when the command failed: its error output tells.
+    /// </summary>
+    private static void RunSecurityInteractive(string command)
+    {
+        var startInfo = new ProcessStartInfo("/usr/bin/security")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        startInfo.ArgumentList.Add("-i");
+
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("security could not be started");
+        var errors = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEndAsync();
+        process.StandardInput.WriteLine(command);
+        process.StandardInput.Close(); // the end of the input ends the interactive mode
+        process.WaitForExit();
+        output.Wait();
+        if (process.ExitCode != 0 || IsSecurityError(errors.Result))
+        {
+            // the command holds the secret: it is never part of the message
+            throw new InvalidOperationException($"security add-generic-password failed ({process.ExitCode})");
+        }
+    }
+
+    /// <summary>What security writes when a command failed ("security: SecKeychainItem…: …", "… error …").</summary>
+    internal static bool IsSecurityError(string errorOutput) =>
+        errorOutput.Contains("SecKeychain", StringComparison.Ordinal) || errorOutput.Contains("security:", StringComparison.Ordinal) ||
+        errorOutput.Contains("error", StringComparison.OrdinalIgnoreCase);
 
     private static string RunSecurity(params string[] arguments)
     {

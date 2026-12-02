@@ -25,23 +25,37 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   file, link or folder under its own name; the files of a rule keep their sub folders below the root's name), `journal.json` (the run and all
   items: the backup describes itself even without the database; readable UTF-8), `registry.reg` (Windows: every registry value and key of the
   run in .reg format, for a manual restore), `log.txt` (the protocol), `jobs/` (the jobs of the elevated helper and their results).
-- Files are **moved** into the backup file by file (rename on the same volume; copy + delete across volumes; a file in use stays and is
-  counted), links as links. Registry keys and values are exported before they are deleted (JSON snapshot in the item + `registry.reg`). Every
-  item is in the database the moment it happens (a crash loses nothing: the next run closes the interrupted one as "Abgebrochen" with what
-  it did); the journal is written every 100 items and at the end.
+- Files are **moved** into the backup file by file (rename on the same volume; copy + delete across volumes – a copy whose original could not
+  be deleted is no move; a file in use stays and is counted), links as links (a symbolic link is made again at the target, never copied).
+  Registry keys and values are exported before they are deleted (JSON snapshot in the item + `registry.reg`, UTF-16 with its BOM as regedit
+  reads it; a key whose delete stopped at a protected sub key keeps its snapshot and stays revertible). Every item is in the database the
+  moment it happens – a folder or a rule's root is recorded *before* its first file moves and saves its progress; a crash loses nothing:
+  `BackupService.CloseInterruptedRuns` (at the next run, at the start of the app and of `--clean`) closes the interrupted run as "Abgebrochen",
+  counts such an item again from what lies in the backup, takes in the elevated helper's results that never came back and writes journal.json,
+  registry.reg and the end of the protocol again. A run in progress in another ThixCleaner process (its `running.lock` in the backup folder is
+  held) is never closed, pruned or deleted. The journal is written every 100 items and at the end. An unexpected error ends a feature's run as
+  "mit Fehlern" (`BackupService.Abort`), never leaves it "running".
 - **Revert** (`RevertService`): a whole run or chosen items. Files go back to their original place; if that place is taken now, the file is
-  restored next to it as `name (wiederhergestellt).ext`. Registry values/keys are written back. Startup entries are enabled again.
-  Each item reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or
-  "Teilweise wiederhergestellt".
+  restored next to it as `name (wiederhergestellt).ext` (an empty folder comes back too). A browser database is **never swapped back**: the
+  rows the clean removed go back into the database as it is now (the copy attached, missing rows inserted, ids mapped), so bookmarks, logins
+  and history written since stay; the database before the revert stays in the backup; a browser that runs or left a `-wal` / `-journal`
+  refuses the revert. Registry values/keys are written back – only while the place is as the change left it: a value or key written again
+  since (a program installed anew) is never overwritten ("Seit der Änderung verändert", final). Startup entries are enabled again. Each item
+  reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or "Teilweise
+  wiederhergestellt". While a run is reverted no pruning or deleting touches its backup.
 - **Retention**: backups expire after `BackupRetentionDays` (default 7) or when all backups together exceed `BackupMaxBytes` (default
-  10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept). The space of a backed-up item is only free once its
+  10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept, and at the start of the app). A backup stops counting
+  before it is deleted: one that cannot be deleted completely (a file open) is no backup any more, never makes a newer one go in its place, and
+  its rest goes at the next pruning. The space of a backed-up item is only free once its
   backup is gone: the UI says so ("1,8 GB bereinigt · 1,8 GB in der Sicherung bis 9.12.", `Texts.BackupLine`) and offers "Sicherung jetzt
   löschen" (the space is free at once; the run is no longer revertible). Expiring or deleting removes `items/` and `registry.reg`; the
   journal and the protocol stay `ProtocolRetentionDays` (90) days, then the folder goes (also a folder no run knows, after the retention).
 - **BackupMode** setting: `All` (default: everything is backed up), `Important` (re-creatable caches and temporary files are removed
   directly, everything else is backed up), `None` (nothing is backed up; every confirmation says "Endgültig"). When a backup would exceed
   `BackupMaxBytes`, re-creatable items go without backup first; if that is still not enough, the confirmation tells how much cannot be
-  backed up and the user decides ("Ohne Sicherung fortfahren" / "Abbrechen"). The limit is for the run itself: older backups are released
+  backed up and the user decides ("Ohne Sicherung fortfahren" / "Abbrechen"). Then a folder or a rule's root goes into the backup file by file
+  while the limit lasts and only the rest goes without (an item of its own says so); a single file or an app bundle goes whole or not at all
+  (`BackupNeed.Divisible`, `ItemOptions.KeepWhole`) – the plan counts it the same way. The limit is for the run itself: older backups are released
   oldest first to make room (`BackupPlan.ReleasedBytes` tells how much). `BackupService.Plan(needs)` is this pre-check; the confirmed plan
   and the decision go into `BeginRun` (`RunStart.Plan`, `AllowWithoutBackup`). Without a plan (a scheduled run) re-creatable items go
   without a backup once the limit is reached and the others are skipped. Under the policy RequireBackup nothing is ever removed without a
@@ -56,7 +70,7 @@ No. Every cleaner and action carries a `Revertibility` (`Full`, `Partial`, `None
 |---|---|---|
 | Files and folders (temp, caches, logs, crash dumps, thumbnails, duplicates, app leftovers, old installers) | Full | moved back from the backup |
 | Recycle bin / Trash emptied | Full (with backup) | contents moved into the backup with the original path (Windows `$I` metadata); macOS restores into the Trash |
-| Browser cookies (all except the kept domains), browser history | Full | the browser's database file is backed up before the change and put back (only while the browser is closed) |
+| Browser cookies (all except the kept domains), browser history | Full | the browser's database file is backed up before the change; the revert puts the removed rows back into the database as it is now (only while the browser is closed and closed cleanly) |
 | Registry values and keys (Windows) | Full | snapshot + `.reg` before deletion, written back |
 | Autostart entry disabled / deleted | Full | Windows: `StartupApproved` value / registry value backed up; macOS: LaunchAgent plist moved into the backup, login items re-added |
 | macOS app uninstalled (app bundle + leftovers) | Full | bundle and leftovers moved into the backup |
@@ -85,10 +99,17 @@ There is deliberately **no** drive wiper, no event-log clearing, no Prefetch cle
   `SysWOW64`, `WinSxS`, `Installer` …), `/System`, `/usr`, `/bin`, `/sbin`, `/etc`, `/dev`, `/cores`, `/opt`, `/private` and `/var` (except
   their temporary folders), ThixCleaner's own data and backup folders, and the data of the other Thix apps (only their `logs/` and
   `updates/` may go: `CheckChosenFolder` accepts such a folder as the root of a rule, the folder itself is never removed).
-- Registry: never `HKLM\SYSTEM`, `SAM`, `SECURITY`, `HARDWARE`, `BCD`, the `Policies` keys, Winlogon; never a key with fewer than four parts
-  or one of the structural keys themselves (`Run`, `Uninstall`, `App Paths`, `Classes`, `CLSID` …); values only in keys of three parts or more.
+- Registry: only `HKCU` and `HKLM` (never `HKU`, `HKCC`, `HKCR` – other names of the same keys); never `HKLM\SYSTEM`, `SAM`, `SECURITY`,
+  `HARDWARE`, `BCD`, the `Policies` keys (`SOFTWARE\Policies` and `CurrentVersion\Policies` of both hives and views), Winlogon (both hives);
+  never a key with fewer than four parts or one of the structural keys themselves (`Run`, `Uninstall`, `App Paths`, `Classes`, `CLSID` …);
+  values only in keys of three parts or more.
 - Never follows reparse points, junctions or symbolic links: they are removed as links (if inside the rule) but never entered; a path
-  behind one (between the root and the path, the root included) is refused.
+  behind one (between the root and the path, the root included) is refused. Device paths (`\\?\…`, `\\.\…`) and shares of this computer
+  (`\\localhost\C$\…`) are refused: the rules compare text. A folder the person typed or picked (disk analyzer, duplicates, own folders) is
+  also checked where it really is (`IFileSystem.FinalPath`: links, subst drives, short names, `/Volumes/Macintosh HD` resolved).
+- A place that may not even be looked at (`Info` throws `UnauthorizedAccessException`: a folder of another account, macOS's privacy
+  protection) is not "missing": a rule's root below it is kept (unreadable – the admin cleaner's elevated job looks again), the way to a path
+  cannot be checked and it is not removed.
 - Honours the global **exclusions** and the exclusions of the profile (a pattern without separator matches every name on the path).
 - `SafetyGuard.Check(path, root, rules)` answers null or the German reason; `RunSession` turns a refusal into a `Skipped` item with the
   reason (`EnsureRemovable` throws a `BusinessException`). `ProtectionOf(path)` tells the UI a place is never removable,
@@ -106,7 +127,8 @@ hide the class from all code in `ThixCleaner.Core.*`):
 - `IFileSystem` – `Info`, `List`, `Enumerate` (lazily, cancellable, pre-order, a link is an entry of kind `Link` and never entered, an
   unreadable folder goes to `onError`), `SizeOf`, `CreateFolder`, `MoveFile` (a file or a link; folders are moved file by file by
   `RunSession`), `CopyFile`, `DeleteFile` (a link as a link), `DeleteEmptyFolder`, `DeleteFolder` (links as links), read/write/append small
-  files, `Drives`. `PhysicalFileSystem` (real: every reparse point of a folder is a link) and `MemoryFileSystem` (in memory:
+  files, `Drives`, `FinalPath` (where a path really is). `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
+  that may not even be looked at (`TryInfo` answers without throwing). `PhysicalFileSystem` (real: every reparse point of a folder is a link) and `MemoryFileSystem` (in memory:
   separator-agnostic, case-insensitive, files with size and optional content – without content a pattern of their size, the same
   `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`; used
   by the demo, the snapshots and unit tests).
@@ -151,9 +173,16 @@ into the same backup folder and writes its results next to the job (`<backup>/jo
 merges them into the run. Declining the prompt skips those items with "Administratorrechte abgelehnt". Without elevation the scan shows
 "Administratorrechte nötig" instead of a size where it cannot read. The helper trusts nothing it reads: it is started as
 `--elevated-job <job.json> <sha256 of the job>` (a job changed after the prompt is refused), the backup folder must lie in a folder
-`backups`, every path passes `SafetyGuard` again, a rule's root must be one the helper resolves itself, a command must be one of
-`ElevationService.AllowedCommands` (ipconfig, dscacheutil, killall, launchctl, winget); on macOS it gives the folders it made back to the
-user (`chown`). Items that need administrator rights to go back are restored the same way (`RevertService.RevertElevatedAsync`).
+`backups`, every path passes `SafetyGuard` again – right before each move, nothing remembered –, the folders of the backup it writes into
+must be no links, a rule is the catalog's own rule of an administrator cleaner with a root the helper resolves itself (never the job's
+rule), a registry change must lie in the places of the features (`ElevationService.IsJobRegistryKey`: CurrentVersion's Run, RunOnce,
+App Paths, Uninstall, SharedDLLs, StartupApproved of HKLM), a command is one of `ElevationService.AllowedCommands` – a fixed program with
+fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP mDNSResponder`). On Windows the helper turns on the
+system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
+junction swapped in after the check leads nowhere. It writes its items as they happen (`<job>.partial.json`), stops between operations when
+`<job>.cancel` appears (a cancel waits for it and merges what it did) and always leaves a result. On macOS it gives back exactly the folders it
+made (`chown -h`, never recursive, never a file: what root moved keeps its owner). Items that need administrator rights to go back are restored
+the same way (`RevertService.RevertElevatedAsync`); a folder put back in part as the user asks for them too.
 
 ## Model
 
@@ -192,7 +221,11 @@ user (`chown`). Items that need administrator rights to go back are restored the
 - `AppSettings` (JSON settings store of the scaffolding): window, BackupMode, BackupRetentionDays (1–90), BackupMaxBytes (256 MB–2 TB),
   ConfirmBeforeCleaning, CloseBrowsers (`Skip` / `Ask`), DefaultProfileId (this device's profile of "Jetzt reinigen", null = "Standard"),
   SmartCleaning + SmartCleaningThresholdMegabytes (+ LastSmartCleaningCheck, remembered), update checks and full auto update, cloud
-  settings. Autostart is the system's entry (AutostartService); an autostart always starts in the tray.
+  settings. Autostart is the system's entry (AutostartService); an autostart always starts in the tray. On macOS the LaunchAgent starts the
+  bundle only while it is there (else it removes itself), is written only for an installed bundle and repaired at the start after a move. The
+  full auto update remembers the version it installs (`update-attempt`): when the old version comes back it does not try that version again
+  for 12 hours (no loop of downloads and restarts; "Update installieren" always installs); a Mac bundle on a disk image or translocated never
+  updates itself (`MacAppBundle.IsInstalledLocation`).
 
 Store: SQLite `cleaner.db` with the relational rules of the Thix apps (PascalCase, `Id` 64 bit, `CreateDate`, `CreateUserId`, `UpdateDate`,
 `UpdateUserId`, `UpdateState`, `SyncId` GUID, tombstones until the cloud has them). Tables: Profile, Exclusion, CookieKeep, Run (the JSON
@@ -258,7 +291,15 @@ Details of the clean as built:
 - The ids: `browser.<browser>.<cache|cookies|history|session>`, `win.system.*`, `mac.system.*`, `app.*`, `dev.*`, `thix.logs`,
   `thix.updates`; the tree's categories follow the enum `Category` (System, Browser, Programme, Entwickler, Datenschutz, Thix-Apps).
 - A browser database with a non-empty `-wal` or `-journal` next to it is skipped ("noch geöffnet") instead of being merged: the browser was
-  not closed cleanly, and this never risks a database. Safari's cookies (`Cookies.binarycookies`, not SQLite) are not cleaned.
+  not closed cleanly, and this never risks a database (the revert refuses it the same way). Safari's cookies (`Cookies.binarycookies`, not
+  SQLite) are not cleaned.
+- The age of a file (`FileRule.MinAge`) is the newer of its write and creation time (a file unpacked a minute ago keeps an old write time). A
+  rule removes only the empty folders it emptied itself, only when they are older than its age, and they go into the backup too.
+- A cleaner that is not chosen keeps its places inside a chosen one's root (`ScanResult.Spared`): the user caches of macOS leave Chrome's cache,
+  Homebrew or Spotify alone when those are not ticked – before the analysis as after it.
+- The recent lists never take Explorer's Quick Access (`f01b4d95cf55d32a.automaticDestinations-ms`, `FileRule.ExcludePattern`) nor the
+  Finder's sidebar (FavoriteItems, FavoriteVolumes, FavoriteServers, ProjectsItems, iCloudItems): on macOS only the `Recent*` lists and
+  `ApplicationRecentDocuments`.
 - The recycle bin of Windows is `$Recycle.Bin` on every fixed drive – on a real computer only this user's SID folder.
 - Scheduled runs never prompt: administrator cleaners are skipped without the rights; a profile without "Quiet" additionally opens its
   result in the window.
@@ -290,7 +331,10 @@ Careful by rule – in doubt nothing is a problem:
 
 App leftovers (macOS): folders and files named after a bundle id (`com.vendor.app`) in `~/Library/Application Support`, `Caches`,
 `Preferences` (`*.plist`), `Containers`, `Saved Application State`, `HTTPStorages`, `WebKit`, `Logs`, `LaunchAgents` whose app is not
-installed (`/Applications`, `~/Applications`, Spotlight `mdfind kMDItemCFBundleIdentifier`). Never `com.apple.*`. Caution; backed up.
+installed (`/Applications`, `~/Applications`, Spotlight `mdfind kMDItemCFBundleIdentifier == 'id'c`; Spotlight must find the Finder first,
+else – indexing off or still running – nothing is reported). Never `com.apple.*`. Caution; backed up. The uninstall of an app takes its
+leftovers (`LeftoverService.ForUninstall`) without those of another installed edition whose id begins with its own (Chrome Canary of
+Chrome) and none at all while another copy with the same id is installed.
 Besides the installed apps' own ids, a helper of an installed app (`com.x.App.*`), any app of the same vendor (the first two parts of the
 bundle id) and an app whose name is the last part count as installed; the system's LaunchAgents / LaunchDaemons count as installed
 helpers; when Spotlight is missing or fails, nothing is reported. A helper's files (`com.x.App.helper.plist`) join their app's group. The
@@ -312,7 +356,9 @@ page chooses every place by default (all goes into the backup); its action is "A
 Details as built:
 
 - Startup: scheduled tasks below `\Microsoft\Windows\` (tasks of Windows itself) are left out, only tasks with a log-on trigger are listed
-  (read only). The impact is an estimate (Task Manager measures it): missing program → none; known heavy names (Teams, Discord, Steam,
+  (read only; schtasks' output in the console's code page, its localized "N/A" is no value). ThixCleaner's own autostart (the Run value
+  "ThixCleaner", the LaunchAgent `info.schmoldt.thixcleaner`) is listed read only – it is switched in the settings (`launchctl bootout` would
+  end the running ThixCleaner; a "switched off" of Task Manager counts as off there and is cleared when it is switched on). The impact is an estimate (Task Manager measures it): missing program → none; known heavy names (Teams, Discord, Steam,
   OneDrive, Spotify …) high; small helpers (SecurityHealth, Realtek, the Thix apps …) low; else by the size of the program (≥ 50 MB high,
   ≥ 5 MB medium). The publisher: Windows – the publisher of the uninstall entry whose folder holds the program, "Microsoft Corporation" for
   the Windows folder and Microsoft paths, else (only on this computer) the company of the file's version information; macOS – the vendor
@@ -344,8 +390,12 @@ Details as built:
   drive or folder itself is never removed (it is the allowed area of SafetyGuard).
 - Speicher and Duplikate do **not** start the elevated helper: what needs administrator rights (e.g. `C:\Windows\MEMORY.DMP` when the
   Windows folder is analyzed) becomes a skipped item "Administratorrechte nötig." – the cleaners of "Reinigung" are the place for those.
-- A scan of "/" on macOS leaves out the roots of the other drives below it (`/Volumes/…`) and `/System/Volumes` (the data volume shows the
-  same files as `/Users` through firmlinks and would count twice); the result names them.
+- A scan of "/" on macOS leaves out the roots of the other drives below it (everything in `/Volumes/…`, network shares and disk images
+  included) and `/System/Volumes` (the data volume shows the same files as `/Users` through firmlinks and would count twice); the result
+  names them.
+- macOS packages (`MacPackages`: `.app`, `.photoslibrary`, `.sparsebundle`, Pages documents …) are one thing: the duplicate finder never enters
+  one, and nothing is removed out of one (half a Photos library is a broken one) – a package goes whole or not at all. A search refuses the same
+  folder under two names, and a file is never removed as "a copy" of itself (where both really are must differ).
 - Duplicates compare the content in two steps after the size match – the SHA-256 of the first 64 KB, then of the whole file (streamed) only
   where the first block matched. A search refuses folders that lie inside each other ("ein Ordner genügt") and the date as the only
   criterion; empty files are always left out; folders in a protected tree are not entered. Before a file is removed it must be unchanged

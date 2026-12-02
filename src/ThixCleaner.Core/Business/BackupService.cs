@@ -157,6 +157,20 @@ public static class BackupService
     public static bool IsActive(CleanRun run) =>
         IsActive(run.Id) || Machine.IsThisComputer && FolderOf(run) is { } folder && RunLock.IsHeldElsewhere(run.Id, folder);
 
+    /// <summary>Whether any run is in progress now – in this process or in another ThixCleaner process (one clean at a time).</summary>
+    public static bool IsAnyRunActive()
+    {
+        lock (Gate)
+        {
+            if (ActiveRuns.Count > 0)
+            {
+                return true;
+            }
+        }
+
+        return LocalRuns().Any(run => run.Outcome == RunOutcome.Running && IsActive(run));
+    }
+
     /// <summary>A revert of the run is in progress (pruning and deleting leave its backup alone); dispose when it is done.</summary>
     public static IDisposable BeginRevert(Guid runId)
     {

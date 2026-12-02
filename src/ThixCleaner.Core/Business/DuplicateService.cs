@@ -241,6 +241,13 @@ public static class DuplicateService
             foreach (var (file, group) in chosen)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (MacPackages.RefusalOf(file.Path) is { } package)
+                {
+                    // a file of a Photos library or an app is never "a copy" to remove (an older result): the package stays whole
+                    session.Skip(file.Path, package, options);
+                    continue;
+                }
+
                 if (ChangedSinceSearch(file) is { } change)
                 {
                     session.Skip(file.Path, change, options);
@@ -338,7 +345,7 @@ public static class DuplicateService
                     if (entry.IsFolder)
                     {
                         // ThixCleaner's data, Program Files, the system: never searched
-                        if (SafetyGuard.CheckChosenFolder(entry.Path) is null)
+                        if (SafetyGuard.CheckChosenFolder(entry.Path) is null && !MacPackages.IsPackage(entry.Path))
                         {
                             pending.Push(entry.Path);
                         }

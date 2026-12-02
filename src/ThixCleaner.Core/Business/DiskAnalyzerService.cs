@@ -340,7 +340,7 @@ public static class DiskAnalyzerService
 
     /// <summary>SafetyGuard's answer for the place, and the system files of the disk analyzer.</summary>
     private static string? RefusalOf(string path, string root, RemovalRules rules) =>
-        SafetyGuard.Check(path, root, rules) ?? (Machine.Files.Info(path) is { IsSystem: true } ? SystemFile : null);
+        SafetyGuard.Check(path, root, rules) ?? MacPackages.RefusalOf(path) ?? (Machine.Files.TryInfo(path, out _) is { IsSystem: true } ? SystemFile : null);
 
     /// <summary>The entries of the scan that were chosen, without those inside another chosen folder.</summary>
     private static List<DiskEntry> Chosen(DiskScanResult scan, IReadOnlyCollection<string> paths)

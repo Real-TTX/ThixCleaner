@@ -213,6 +213,44 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(Server, SettingsService.Get().Cloud.ServerUrl); // the address stays for the next sign-in
     }
 
+    [Fact]
+    public void A_delete_made_while_a_push_reads_its_rows_still_goes_up_and_an_own_run_the_cloud_holds_newer_wins_next_time()
+    {
+        // the push listed the profile (live, pending); before it reads its data the person deletes it: the tombstone stays pending (it goes up)
+        var profile = ProfileService.Create(new ProfileInput { Name = "Abend" });
+        var pending = CleanerStore.Pending(100);
+        Assert.Contains(pending, row => row.Id == profile.Id && !row.IsDeleted);
+        ProfileService.Delete(profile.Id);
+        var batch = SyncService.TakeBatch(pending);
+        Assert.DoesNotContain(batch, entry => entry.Row.Id == profile.Id);
+        Assert.Contains(CleanerStore.Pending(100), row => row.Id == profile.Id && row.IsDeleted);
+        Assert.Equal(SyncState.Pending, CleanerStore.StateOf(EntityKind.Profile, profile.Id)!.Value.State);
+
+        // a run of this device that the cloud holds with a later stamp (the clock of this device was ahead once): re-stamped after it, still pending
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+        var run = session.Complete();
+        var later = run.UpdateDate.AddHours(2);
+        CleanerSyncItems.Apply(new MatCloud.Contract.SyncItemDto { Collection = "runs", Key = run.Id.ToString("D"), Data = "{}", UpdatedAt = later });
+        var state = CleanerStore.StateOf(EntityKind.Run, run.Id)!.Value;
+        Assert.Equal(SyncState.Pending, state.State);
+        Assert.True(state.Updated > later);
+        Assert.False(CleanerStore.Find<CleanRun>(run.Id)!.IsRemote);
+    }
+
+    [Fact]
+    public void The_token_goes_into_the_keychain_through_the_input_of_security_never_its_command_line()
+    {
+        var command = TokenStore.KeychainAddCommand("anna@https://cloud.example.test", "geheimes-token");
+        Assert.DoesNotContain("geheimes-token", command, StringComparison.Ordinal);
+        Assert.Contains(Convert.ToHexStringLower(System.Text.Encoding.UTF8.GetBytes("geheimes-token")), command, StringComparison.Ordinal);
+        Assert.Contains("-a \"anna@https://cloud.example.test\"", command, StringComparison.Ordinal);
+        Assert.Equal("\"a\\\"b\\\\c\"", TokenStore.QuoteForSecurity("a\"b\\c"));
+        // a line break would be a second command of "security -i": refused, and the message never names the value
+        var refused = Assert.Throws<InvalidOperationException>(() => TokenStore.KeychainAddCommand("anna\ndelete-keychain", "x"));
+        Assert.DoesNotContain("delete-keychain", refused.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => TokenStore.KeychainAddCommand("anna", "geheim\n"));
+    }
+
     /// <summary>One computer: its own data folder and name. <see cref="Use"/> switches the process over to it.</summary>
     private sealed class Device(string folder, string name)
     {

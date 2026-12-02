@@ -740,6 +740,7 @@ public sealed class RunSession
         var relativeBase = $"items/{item.Id:N}/{name}";
         var backupBase = MachinePath.Combine(BackupFolder, relativeBase);
         var emptied = removeTop ? null : FolderTimes(matches, top);
+        var moved = new List<(FileEntry Entry, string Target)>();
         long bytes = 0, directBytes = 0;
         int files = 0, directFiles = 0, inUse = 0, denied = 0, foldersRemoved = 0;
         var cancelled = false;
@@ -799,6 +800,10 @@ public sealed class RunSession
                     Machine.Files.MoveFile(entry.Path, target);
                     bytes += entry.Length;
                     files++;
+                    if (options.KeepWhole)
+                    {
+                        moved.Add((entry, target));
+                    }
                 }
                 else
                 {
@@ -831,11 +836,36 @@ public sealed class RunSession
             }
         }
 
+        var keptWhole = false;
+        if (options.KeepWhole && moved.Count > 0 && (inUse > 0 || denied > 0 || cancelled))
+        {
+            // never half an app: what moved goes back, the bundle stays whole where it was
+            foreach (var (entry, target) in Enumerable.Reverse(moved))
+            {
+                try
+                {
+                    Machine.Files.MoveFile(target, entry.Path);
+                    bytes -= entry.Length;
+                    files--;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Infrastructure.Log.Warning($"{entry.Path} could not go back from the backup: {exception.Message}");
+                }
+            }
+
+            keptWhole = files == 0;
+        }
+
         // what was reserved and did not go into the backup (in use, denied, cancelled) is free again
         Refund(backUp, (split ? intoBackupSet.Sum(entry => entry.Length) : decision.BackUp ? total : 0) - bytes);
 
         var topRemoved = false;
-        if (!cancelled && removeTop)
+        if (keptWhole)
+        {
+            // nothing of it went: no folder of it goes either
+        }
+        else if (!cancelled && removeTop)
         {
             topRemoved = RemoveEmptyFolders(folders.Select(folder => folder.Path), top, root, includeTop: true, backUp ? backupBase : null, out foldersRemoved);
         }
@@ -864,9 +894,19 @@ public sealed class RunSession
             notes.Add($"{GermanText.Count(inUse, "Datei", "Dateien")} in Verwendung übersprungen.");
         }
 
-        if (denied > 0 || unreadable() > 0)
+        if (denied > 0 && Machine.IsMacOS && MachinePath.GetExtension(top).Equals(".app", StringComparison.OrdinalIgnoreCase))
+        {
+            // macOS's App Management protects the contents of an app even from root: the person must allow it, a password does not help
+            notes.Add("macOS hat das Ändern der App blockiert – ThixCleaner braucht „App-Verwaltung“ (Systemeinstellungen › Datenschutz & Sicherheit › App-Verwaltung).");
+        }
+        else if (denied > 0 || unreadable() > 0)
         {
             notes.Add("Teile brauchen Administratorrechte und wurden übersprungen.");
+        }
+
+        if (keptWhole)
+        {
+            notes.Add("Nichts davon entfernt – eine App wird nur ganz entfernt.");
         }
 
         if (refused > 0)

@@ -67,8 +67,15 @@ internal static class CleanerSyncItems
         }
 
         // the runs of this device are written here only: the cloud never changes or deletes one of them (their items and backups are here)
-        if (kind == EntityKind.Run && local is { IsDeleted: false } && CleanerStore.Find<CleanRun>(id) is { IsRemote: false })
+        if (kind == EntityKind.Run && local is { IsDeleted: false } && CleanerStore.Find<CleanRun>(id) is { IsRemote: false } own)
         {
+            // the cloud holds a newer stamp (this device's clock was ahead once, a copied data folder): this device, the run's only writer,
+            // stamps its run after it, so the next push wins instead of being refused again and again
+            if (local is { State: SyncState.Pending })
+            {
+                CleanerStore.Save(own with { UpdateDate = item.UpdatedAt.AddMilliseconds(1) }, SyncState.Pending);
+            }
+
             return;
         }
 

@@ -176,13 +176,19 @@ public static class MachinePath
 
     /// <summary>The same place (one spelling, case ignored).</summary>
     public static bool AreEqual(string first, string second) =>
-        string.Equals(Normalize(first), Normalize(second), StringComparison.OrdinalIgnoreCase);
+        string.Equals(Comparable(Normalize(first)), Comparable(Normalize(second)), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The text in the form it is compared in: Unicode NFC. A Mac keeps many names decomposed ("Für" from the Finder, NFD) while a typed
+    /// exclusion is composed ("Für"): for the comparison they are the same name. The paths used to reach a file keep their own spelling.
+    /// </summary>
+    public static string Comparable(string text) => text.IsNormalized(System.Text.NormalizationForm.FormC) ? text : text.Normalize(System.Text.NormalizationForm.FormC);
 
     /// <summary>The path lies below the folder (not the folder itself).</summary>
     public static bool IsInside(string path, string folder)
     {
-        var normalizedPath = Normalize(path);
-        var normalizedFolder = Normalize(folder);
+        var normalizedPath = Comparable(Normalize(path));
+        var normalizedFolder = Comparable(Normalize(folder));
         if (normalizedFolder.Length == 0 || normalizedPath.Length <= normalizedFolder.Length)
         {
             return false;
@@ -214,7 +220,14 @@ public static class MachinePath
         }
 
         var normalizedFolder = Normalize(folder);
-        return Normalize(path)[normalizedFolder.Length..].TrimStart('\\', '/');
+        var normalizedPath = Normalize(path);
+        if (normalizedPath.StartsWith(normalizedFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            return normalizedPath[normalizedFolder.Length..].TrimStart('\\', '/');
+        }
+
+        // the same folder in another Unicode form (NFC / NFD): cut in the compared form
+        return Comparable(normalizedPath)[Comparable(normalizedFolder).Length..].TrimStart('\\', '/');
     }
 
     /// <summary>".txt" of "a.txt" ("" when there is none; ".bashrc" has none).</summary>
@@ -260,6 +273,9 @@ public static class Wildcard
 {
     public static bool Matches(string pattern, string text)
     {
+        // a typed pattern (NFC) matches a decomposed name of a Mac (NFD) and the other way round
+        pattern = MachinePath.Comparable(pattern);
+        text = MachinePath.Comparable(text);
         foreach (var part in pattern.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (MatchesOne(part, text))

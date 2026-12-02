@@ -757,6 +757,41 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void Exclusions_and_patterns_with_umlauts_hold_for_the_decomposed_names_of_a_mac()
+    {
+        // the Finder keeps "Für" decomposed (u + U+0308), a typed exclusion is composed
+        const string decomposed = "/Users/anna/Downloads/Für Steuer/Übersicht.pdf";
+        var folder = new RemovalRules([new ExclusionRule { Value = "/Users/anna/Downloads/Für Steuer", Kind = ExclusionKind.Folder }], []);
+        Assert.NotNull(SafetyGuard.ExclusionOf(decomposed, folder));
+        Assert.NotNull(SafetyGuard.ExclusionOf(decomposed, new RemovalRules([], ["*Übersicht*"])));
+        Assert.NotNull(SafetyGuard.ExclusionOf("/Users/anna/Downloads/Für Steuer/a.pdf",
+            new RemovalRules([new ExclusionRule { Value = "/Users/anna/Downloads/Für Steuer", Kind = ExclusionKind.Folder }], [])));
+        Assert.True(MachinePath.IsInside(decomposed, "/Users/anna/Downloads/Für Steuer"));
+        Assert.Equal("Übersicht.pdf", MachinePath.Relative(decomposed, "/Users/anna/Downloads/Für Steuer"));
+    }
+
+    [Fact]
+    public void An_app_is_removed_whole_or_not_at_all()
+    {
+        Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
+        var applications = Machine.Paths[KnownFolder.Applications]!;
+        var app = MachinePath.Combine(applications, "Tool.app");
+        Files.AddFile(MachinePath.Combine(app, "Contents/Info.plist"), 1000);
+        Files.AddFile(MachinePath.Combine(app, "Contents/MacOS/Tool"), MB);
+        Files.AddFile(MachinePath.Combine(app, "Contents/Resources/Zeta.icns"), 1000);
+        Files.SetInUse(MachinePath.Combine(app, "Contents/Resources/Zeta.icns"));
+
+        var session = BackupService.BeginRun(new RunStart(RunKind.Programs));
+        var item = session.RemoveFolder(app, applications, new ItemOptions { CleanerId = "programs.app", KeepWhole = true });
+        session.Complete();
+        Assert.Equal(RunItemOutcome.Skipped, item.Outcome);
+        Assert.Contains("nur ganz", item.Message, StringComparison.Ordinal);
+        Assert.True(Files.FileExists(MachinePath.Combine(app, "Contents/Info.plist")));
+        Assert.True(Files.FileExists(MachinePath.Combine(app, "Contents/MacOS/Tool")));
+        Assert.True(AccessPolicy.IsOn(1L) && AccessPolicy.IsOn(1.0) && AccessPolicy.IsOn(true) && !AccessPolicy.IsOn(1.5) && !AccessPolicy.IsOn(null));
+    }
+
+    [Fact]
     public void A_failed_release_never_releases_newer_backups_and_the_stuck_one_is_no_backup_any_more()
     {
         SettingsService.Update(settings => settings with { BackupMaxBytes = SettingsService.MinBackupBytes });

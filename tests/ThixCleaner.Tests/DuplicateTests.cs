@@ -332,6 +332,25 @@ public sealed class DuplicateTests : IDisposable
     }
 
     [Fact]
+    public void A_package_of_macos_is_never_entered_and_nothing_is_taken_out_of_one()
+    {
+        Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
+        var memory = (MemoryFileSystem)Machine.Files;
+        var pictures = Machine.Paths[KnownFolder.Pictures]!;
+        memory.AddFile(MachinePath.Combine(pictures, "Urlaub/IMG_1.HEIC"), 3 * MB, _now.AddDays(-20), contentSeed: "foto");
+        memory.AddFile(MachinePath.Combine(pictures, "Photos Library.photoslibrary/originals/A/4F2E.heic"), 3 * MB, _now.AddDays(-2), contentSeed: "foto");
+        memory.AddFile(MachinePath.Combine(pictures, "Kopie/IMG_1.HEIC"), 3 * MB, _now.AddDays(-1), contentSeed: "foto");
+
+        var result = DuplicateService.Search(new DuplicateSearch { Folders = [pictures], Criteria = DuplicateCriteria.Content, MinimumBytes = 0 });
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(2, group.Files.Count);
+        Assert.DoesNotContain(group.Files, file => file.Path.Contains(".photoslibrary", StringComparison.Ordinal));
+        Assert.NotNull(MacPackages.RefusalOf(MachinePath.Combine(pictures, "Photos Library.photoslibrary/originals/A/4F2E.heic")));
+        Assert.Null(MacPackages.RefusalOf(MachinePath.Combine(pictures, "Photos Library.photoslibrary")));
+        Assert.Null(MacPackages.RefusalOf(@"C:\Users\Anna\Pictures\x.app\y.txt"));
+    }
+
+    [Fact]
     public void The_same_folder_under_two_names_is_one_folder_and_a_file_is_never_its_own_other_copy()
     {
         // "D:\Bilder" is another name of the pictures (a subst drive, a junction above it, "\\?\" …): the system leads both to the same files
