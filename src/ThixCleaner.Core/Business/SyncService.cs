@@ -136,16 +136,10 @@ public static class SyncService
     /// <summary>
     /// At start: the sign-in ThixLauncher left when it installed ThixCleaner (<see cref="CloudHandoff"/>). While this computer is not connected,
     /// ThixCleaner fetches its own token with it and is connected without the browser; the hand-over is removed when it was used or had expired, and
-    /// kept when the cloud did not answer (the next start tries again). Returns the account it signed in with, or null. Never throws. A copy of
-    /// the contract that does not know the app id yet has no hand-over for it (CloudHandoff refuses unknown apps): then there is none.
+    /// kept when the cloud did not answer (the next start tries again). Returns the account it signed in with, or null. Never throws.
     /// </summary>
     public static async Task<string?> ConnectFromLauncherAsync(CancellationToken cancellationToken = default)
     {
-        if (!CloudApps.IsKnown(AppInfo.CloudAppId))
-        {
-            return null;
-        }
-
         if (IsConnected || AccessPolicy.IsCloudDisabled)
         {
             CloudHandoff.Remove(AppInfo.CloudAppId);

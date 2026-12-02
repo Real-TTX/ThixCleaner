@@ -21,22 +21,31 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
 
 - Every change is a **run** (`CleanRun`) with its **items** (`RunItem`): what was removed or changed, from where, how big, whether it is in
   the backup, whether it can be reverted, the outcome, a message. Every run also writes its **protocol** (a readable text log).
-- The backup of a run is a folder `<data>/backups/<yyyyMMdd-HHmmss>-<run id>/` with `items/<item id>` (the moved files and folders),
-  `journal.json` (all items: the backup describes itself even without the database), `registry.reg` (Windows: every registry value and key
-  of the run in .reg format, for a manual restore), `log.txt` (the protocol).
-- Files are **moved** into the backup (rename on the same volume; copy + delete across volumes). Registry keys and values are exported
-  before they are deleted (JSON snapshot in the item + `registry.reg`).
+- The backup of a run is a folder `<data>/backups/<yyyyMMdd-HHmmss>-<first 8 hex of the run id>/` with `items/<item id>/<name>` (the moved
+  file, link or folder under its own name; the files of a rule keep their sub folders below the root's name), `journal.json` (the run and all
+  items: the backup describes itself even without the database; readable UTF-8), `registry.reg` (Windows: every registry value and key of the
+  run in .reg format, for a manual restore), `log.txt` (the protocol), `jobs/` (the jobs of the elevated helper and their results).
+- Files are **moved** into the backup file by file (rename on the same volume; copy + delete across volumes; a file in use stays and is
+  counted), links as links. Registry keys and values are exported before they are deleted (JSON snapshot in the item + `registry.reg`). Every
+  item is in the database the moment it happens (a crash loses nothing: the next run closes the interrupted one as "Abgebrochen" with what
+  it did); the journal is written every 100 items and at the end.
 - **Revert** (`RevertService`): a whole run or chosen items. Files go back to their original place; if that place is taken now, the file is
   restored next to it as `name (wiederhergestellt).ext`. Registry values/keys are written back. Startup entries are enabled again.
   Each item reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or
   "Teilweise wiederhergestellt".
 - **Retention**: backups expire after `BackupRetentionDays` (default 7) or when all backups together exceed `BackupMaxBytes` (default
-  10 GB, oldest first). The space of a backed-up item is only free once its backup is gone: the UI says so ("1,8 GB bereinigt · 1,8 GB in der
-  Sicherung bis 9.12.") and offers "Sicherung jetzt löschen" (the space is free at once; the run is no longer revertible).
+  10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept). The space of a backed-up item is only free once its
+  backup is gone: the UI says so ("1,8 GB bereinigt · 1,8 GB in der Sicherung bis 9.12.", `Texts.BackupLine`) and offers "Sicherung jetzt
+  löschen" (the space is free at once; the run is no longer revertible). Expiring or deleting removes `items/` and `registry.reg`; the
+  journal and the protocol stay `ProtocolRetentionDays` (90) days, then the folder goes (also a folder no run knows, after the retention).
 - **BackupMode** setting: `All` (default: everything is backed up), `Important` (re-creatable caches and temporary files are removed
   directly, everything else is backed up), `None` (nothing is backed up; every confirmation says "Endgültig"). When a backup would exceed
   `BackupMaxBytes`, re-creatable items go without backup first; if that is still not enough, the confirmation tells how much cannot be
-  backed up and the user decides ("Ohne Sicherung fortfahren" / "Abbrechen").
+  backed up and the user decides ("Ohne Sicherung fortfahren" / "Abbrechen"). The limit is for the run itself: older backups are released
+  oldest first to make room (`BackupPlan.ReleasedBytes` tells how much). `BackupService.Plan(needs)` is this pre-check; the confirmed plan
+  and the decision go into `BeginRun` (`RunStart.Plan`, `AllowWithoutBackup`). Without a plan (a scheduled run) re-creatable items go
+  without a backup once the limit is reached and the others are skipped. Under the policy RequireBackup nothing is ever removed without a
+  backup. A registry item keeps its data in the journal in every mode; whether it is "backed up" (revertible) follows the mode.
 
 ### What can be reverted – and what cannot ("Geht das überhaupt überall?")
 
@@ -62,38 +71,65 @@ There is deliberately **no** drive wiper, no event-log clearing, no Prefetch cle
 
 `SafetyGuard` (business layer) is asked before **every** removal, whatever the UI did:
 
-- Only paths inside the root of the cleaner rule that found them, or inside a folder the user chose (disk analyzer, duplicates, custom
-  folders of a profile).
-- Never: drive roots, the Windows folder itself and `System32`/`SysWOW64`/`WinSxS`, `Program Files*`, `ProgramData` itself, the user
-  profile / home folder itself, the user's top folders themselves (Documents, Desktop, Pictures, Music, Videos, Downloads), `/System`,
-  `/Library` itself, `/Applications` itself, `/usr`, `/bin`, `/sbin`, `/etc`, `/private` (except temp), ThixCleaner's own data and backup
-  folders, the folders of other Thix apps' databases.
-- Never follows reparse points, junctions or symbolic links: they are removed as links (if inside the rule) but never entered.
-- Honours the global **exclusions** and the exclusions of the profile.
-- Refuses with a `BusinessException` (German message), which becomes a `Skipped` item with the reason.
+- Only paths strictly inside the root of the cleaner rule that found them, or inside a folder the user chose (disk analyzer, duplicates,
+  custom folders of a profile). No relative paths, no "." / ".." segments.
+- Never: drive roots, every known folder itself (`KnownFolder`: the Windows folder, `ProgramData`, the user profile / home folder, the
+  user's top folders Documents, Desktop, Pictures, Music, Videos, Downloads, AppData, `~/Library`, `/Library`, `/Applications` …), the
+  profile folder of any user, anything in `Program Files*`, anything in the Windows folder except its temporary and log places (`Temp`,
+  `SoftwareDistribution`, `Minidump`, `Logs`, `LiveKernelReports`, the delivery optimization cache, `MEMORY.DMP` – so never `System32`,
+  `SysWOW64`, `WinSxS`, `Installer` …), `/System`, `/usr`, `/bin`, `/sbin`, `/etc`, `/dev`, `/cores`, `/opt`, `/private` and `/var` (except
+  their temporary folders), ThixCleaner's own data and backup folders, and the data of the other Thix apps (only their `logs/` and
+  `updates/` may go).
+- Registry: never `HKLM\SYSTEM`, `SAM`, `SECURITY`, `HARDWARE`, `BCD`, the `Policies` keys, Winlogon; never a key with fewer than four parts
+  or one of the structural keys themselves (`Run`, `Uninstall`, `App Paths`, `Classes`, `CLSID` …); values only in keys of three parts or more.
+- Never follows reparse points, junctions or symbolic links: they are removed as links (if inside the rule) but never entered; a path
+  behind one (between the root and the path, the root included) is refused.
+- Honours the global **exclusions** and the exclusions of the profile (a pattern without separator matches every name on the path).
+- `SafetyGuard.Check(path, root, rules)` answers null or the German reason; `RunSession` turns a refusal into a `Skipped` item with the
+  reason (`EnsureRemovable` throws a `BusinessException`). `ProtectionOf(path)` tells the UI a place is never removable,
+  `CheckChosenFolder(folder)` whether a folder may be searched at all.
 
 ## Machine abstraction (testable, demo-able)
 
 The business layer never calls `File`, `Directory`, `Registry` or `Process` directly; it uses `Machine` (namespace
-`ThixCleaner.Core.Machine`):
+`ThixCleaner.Core.Machines`, folder `src/ThixCleaner.Core/Machine/` – plural because a namespace `…Machine` holding the class `Machine` would
+hide the class from all code in `ThixCleaner.Core.*`):
 
-- `IFileSystem` – enumerate (lazily, without following links), file/folder info (size, times, attributes, is link), move, copy, delete,
-  exists, create folder, read/write small files. `PhysicalFileSystem` (real) and `MemoryFileSystem` (in memory: separator-agnostic,
-  case-insensitive, files with size and optional content; used by the demo, the snapshots and unit tests).
-- `IRegistry` – open keys of a hive/view, values with kind and data, sub keys, delete/write values and keys. `WindowsRegistry` (real,
-  Windows only) and `MemoryRegistry`.
+- `MachinePath` – paths of the machine, not of the running system (the demo shows a Mac on Windows): "C:\…" / "\\server\share" are Windows
+  paths, "/…" Unix paths; `Combine`, `GetParent`, `GetFileName`, `IsInside`, `Relative`, `Normalize` (case ignored everywhere). `Wildcard`:
+  "*", "?", ";" for several patterns.
+- `IFileSystem` – `Info`, `List`, `Enumerate` (lazily, cancellable, pre-order, a link is an entry of kind `Link` and never entered, an
+  unreadable folder goes to `onError`), `SizeOf`, `CreateFolder`, `MoveFile` (a file or a link; folders are moved file by file by
+  `RunSession`), `CopyFile`, `DeleteFile` (a link as a link), `DeleteEmptyFolder`, `DeleteFolder` (links as links), read/write/append small
+  files, `Drives`. `PhysicalFileSystem` (real: every reparse point of a folder is a link) and `MemoryFileSystem` (in memory:
+  separator-agnostic, case-insensitive, files with size and optional content – without content a pattern of their size, the same
+  `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`; used
+  by the demo, the snapshots and unit tests).
+- `IRegistry` – keys written "HKCU\Software\…", "HKLM\SOFTWARE\WOW6432Node\…" (the 32-bit view by its name, the real registry opened in its
+  64-bit view), values (`RegistryValue`: kind and data, JSON-friendly), sub keys, set/delete values, create/delete keys.
+  `RegistrySnapshots` takes a key with everything in it, writes it back and writes the .reg file. `WindowsRegistry` (real, Windows only) and
+  `MemoryRegistry` (HKLM needs `IsElevated`).
 - `IProcessList` – running process names (a browser that must be closed). `SystemProcessList` / `MemoryProcessList`.
-- `ICommandRunner` – external commands (`winget`, `brew`, `mas`, `ipconfig /flushdns`, `osascript`, `launchctl`, `mdfind`) with output.
-  `ProcessCommandRunner` / `ScriptedCommandRunner` (answers from a table, records calls).
-- `KnownPaths` – the resolved folders (`KnownFolder` enum: UserTemp, WindowsTemp, LocalAppData, RoamingAppData, ProgramData,
-  UserProfile, Windows, Recent, StartMenu, CommonStartMenu, Startup, CommonStartup, Desktop, Documents, Downloads, Home, Library,
-  LibraryCaches, LibraryLogs, ApplicationSupport, Preferences, Trash, Applications, UserApplications, …).
+- `ICommandRunner` – external commands (`winget`, `brew`, `mas`, `ipconfig /flushdns`, `osascript`, `launchctl`, `mdfind`) with output,
+  `Find` (installed?), `RunElevatedAsync` (runas / osascript; a declined prompt is `DeclinedExitCode`). `ProcessCommandRunner` (through
+  `ProcessRunner`) / `ScriptedCommandRunner` (answers from a table by arguments prefix, records calls, `Elevated` decides what an elevated
+  start does).
+- `KnownPaths` – the resolved folders (`KnownFolder` enum: UserTemp, WindowsTemp, LocalAppData, RoamingAppData, LocalLowAppData,
+  ProgramData, ProgramFiles(X86), UserProfile = Home, Users, SystemDrive, Windows, System, Recent, StartMenu, CommonStartMenu, Startup,
+  CommonStartup, RecycleBin, Desktop, Documents, Downloads, Pictures, Music, Videos, Library, LibraryCaches, LibraryLogs, ApplicationSupport,
+  Preferences, Containers, LaunchAgents, DiagnosticReports, Trash, Applications, UserApplications, SystemLibrary, SystemCaches, SystemLogs,
+  SystemLaunchAgents, SystemLaunchDaemons, ThixCleanerData); `DataFolder`, `BackupFolder`, `Resolve(folder, relative)`; `ForThisComputer()`,
+  `ForDemo(platform)`, `ForSandbox(folder, platform)`.
 - `Machine` static: `Files`, `Registry`, `Processes`, `Commands`, `Paths`, `Platform` (`OsPlatform.Windows` / `OsPlatform.MacOS` – a
-  test or the demo may simulate macOS on Windows), `IsElevated`, `ComputerName`; `Machine.UseThisComputer()`, `Machine.UseDemo()`,
-  `Machine.Use(...)` (tests).
-- `DemoMachine` builds a believable demo computer (Windows "ANNA-PC" and a macOS variant) in memory: temp files, browser caches and
-  cookie databases of Edge/Chrome/Firefox, crash dumps, logs, a full recycle bin, registry issues, startup entries, installed programs,
-  outdated programs (scripted winget answers), big folders and duplicates. `THIXCLEANER_DEMO=1` runs the app on it; snapshots always do.
+  test or the demo may simulate macOS on Windows), `IsWindows`, `IsMacOS`, `IsElevated`, `ComputerName` (the title bar shows it), `IsDemo`,
+  `BackupFolder`; `Machine.UseThisComputer()`, `Machine.UseDemo(platform?)`, `Machine.Use(MachineContext)` (tests:
+  `MachineContext.InMemory(platform)`), `Machine.Changed`.
+- `DemoMachine` builds a believable demo computer (Windows "ANNA-PC" and "Annas MacBook Pro") in memory: temp files, browser caches and
+  real SQLite cookie / history databases of Edge/Chrome/Firefox (`DemoBrowserData`), crash dumps, logs, a full recycle bin ($I metadata) /
+  Trash, registry issues, startup entries with StartupApproved, installed programs (uninstall entries, app bundles with Info.plist),
+  LaunchAgents, app leftovers, big folders and duplicates; folders that need administrator rights, files in use, Edge running. Its
+  elevation runs the helper's job in-process. `SampleData` adds the history: real runs at earlier moments with real backups in memory.
+  `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on it with a data folder of its own; the snapshots and the self test always do.
 
 **Tests never touch this computer**: no real file outside a temp sandbox, no real registry, no real process, no real command.
 Agents building ThixCleaner never run a clean, fix, uninstall, update or startup change against the real machine; an analysis (read only)
@@ -104,10 +140,15 @@ in a development run is fine.
 The app runs as the user. Cleaners and fixes marked `RequiresAdmin` (Windows temp, Windows Update downloads, delivery optimization cache,
 system error reports and dumps, HKLM registry fixes, machine-wide startup entries) are executed by an **elevated helper run** of the same
 program: `ThixCleaner --elevated-job <job.json>` started with `runas` (UAC) on Windows, `osascript … with administrator privileges` on macOS.
-The job is a list of primitive operations prepared by the normal process (remove file, remove the matches of a rule below a root, remove /
-set registry value, remove registry key, run command); the elevated run executes them through the same `RunSession` into the same backup
-folder and writes its results next to the job; the normal process merges them into the run. Declining the prompt skips those items with
-"Administratorrechte abgelehnt". Without elevation the scan shows "Administratorrechte nötig" instead of a size where it cannot read.
+The job is a list of primitive operations prepared by the normal process (remove file / folder, remove the matches of a rule below a root,
+remove / set registry value, remove registry key, run command, restore items); the elevated run executes them through the same `RunSession`
+into the same backup folder and writes its results next to the job (`<backup>/jobs/<job id>.json` → `.result.json`); the normal process
+merges them into the run. Declining the prompt skips those items with "Administratorrechte abgelehnt". Without elevation the scan shows
+"Administratorrechte nötig" instead of a size where it cannot read. The helper trusts nothing it reads: it is started as
+`--elevated-job <job.json> <sha256 of the job>` (a job changed after the prompt is refused), the backup folder must lie in a folder
+`backups`, every path passes `SafetyGuard` again, a rule's root must be one the helper resolves itself, a command must be one of
+`ElevationService.AllowedCommands` (ipconfig, dscacheutil, killall, launchctl, winget); on macOS it gives the folders it made back to the
+user (`chown`). Items that need administrator rights to go back are restored the same way (`RevertService.RevertElevatedAsync`).
 
 ## Model
 
@@ -115,39 +156,59 @@ folder and writes its results next to the job; the normal process merges them in
 
 - `CleanerDefinition` (record, not stored): `Id` (`win.system.temp`, `browser.edge.cache`, `mac.system.caches`…), `Category`
   (`System`, `Browser`, `Application`, `Developer`, `Privacy`, `ThixApps`), `Group` (display group: "Windows", "Microsoft Edge", "Discord"),
-  `Name`, `Description` (German), `Platform`, `Risk` (`Safe`, `Caution`), `SelectedByDefault`, `RequiresAdmin`, `Revertibility`,
+  `Name`, `Description` (German), `Platform` (null: both systems – the id is the same on both, so a synced profile selects it everywhere),
+  `Risk` (`Safe`, `Caution`), `SelectedByDefault`, `RequiresAdmin`, `Revertibility`,
   `Recreatable` (caches/temp: come back by themselves), `BlockingProcesses` (must be closed, e.g. `msedge`), `Action` (`Files`,
   `RecycleBin`, `BrowserCookies`, `BrowserHistory`, `FlushDns`, `ClearClipboard`, `RegistryValues`), `Rules` (`FileRule`: `Root`
-  KnownFolder, `RelativePath` with `*` for one segment (`Google/Chrome/User Data/*/Cache`), `FilePattern`, `Recursive`, `MinAge`,
-  `RemoveEmptyFolders`).
-- `CleanProfile` (synced `profiles`): Name, Description, IsDefault, SelectedCleanerIds, IncludeFolders (path, pattern, subfolders,
-  min age), ExcludePatterns, Schedule (`None`, `AtLogin`, `Daily`, `Weekly` + time + weekday), Quiet (no window, only a notification).
-- `ExclusionRule` (synced `exclusions`): Path or pattern, Kind (`Folder`, `File`, `Pattern`), Note.
-- `CookieKeep` (synced `cookies`): Domain (`example.com` keeps its sub domains), Note.
+  KnownFolder or an absolute `Folder` (the own folders of a profile), `RelativePath` with `*` for one segment
+  (`Google/Chrome/User Data/*/Cache`), `FilePattern` (";" for several; with a separator it is matched against the path below the root),
+  `Recursive`, `MinAge`, `RemoveEmptyFolders`, `Platform` (null: both)). `CleanerCategory` › `CleanerGroup` › cleaners is the tree.
+- `CleanProfile` (synced `profiles`): Name, Description, IsDefault (the built-in "Standard": fixed id
+  `ProfileService.DefaultProfileId`, created with an old date so a change of any device wins, never deleted or renamed; without its own
+  selection it is the catalog's defaults), SelectedCleanerIds (of both systems; each device uses its own), IncludeFolders (`IncludeFolder`:
+  path, pattern, subfolders, min age in days – what the person typed; a folder missing on a device is skipped there), ExcludePatterns,
+  `Schedule` (`ScheduleKind` `None`, `AtLogin`, `Daily`, `Weekly` + `TimeOnly` time + weekday), Quiet (no window, only a notification).
+- `ExclusionRule` (synced `exclusions`): Value (path or pattern), Kind (`Folder`, `File`, `Pattern`), Note.
+- `CookieKeep` (synced `cookies`): Domain (`example.com` keeps its sub domains; typed addresses are reduced to the domain without "www."),
+  Note.
 - `CleanRun` (summary synced `runs`, never with paths): Kind (`Clean`, `Registry`, `Leftovers`, `Startup`, `Programs`, `Duplicates`,
   `DiskCleanup`), ProfileName, Trigger (`Manual`, `Schedule`, `Tray`, `CommandLine`, `HealthCheck`), StartedAt, FinishedAt, DeviceName,
-  ItemCount, RemovedBytes, BackedUpBytes, BackupFolder, BackupExpiresAt, BackupState (`Backed`, `Partial`, `None`, `Expired`, `Deleted`,
-  `Restored`, `PartlyRestored`), Outcome (`Completed`, `CompletedWithErrors`, `Cancelled`), Summary (German), IsRemote (from another device:
-  only the summary, no items, not revertible here).
-- `RunItem` (local only): RunId, Kind (`File`, `Folder`, `RegistryValue`, `RegistryKey`, `StartupEntry`, `DatabaseRows`, `Command`,
-  `Program`), CleanerId, Location (original path / registry path / entry), BackupPath (relative to the backup folder), Bytes, Outcome
-  (`Removed`, `Skipped`, `Failed`, `Restored`, `RestoreFailed`), Revertible, BackedUp, Message, Data (JSON: registry snapshot, startup entry).
-- `AppSettings` (JSON settings store of the scaffolding): window, autostart, start in tray, BackupMode, BackupRetentionDays, BackupMaxBytes,
-  ConfirmBeforeCleaning, CloseBrowsers (`Skip` / `Ask`), DefaultProfileId, SmartCleaning (notify when the junk exceeds N MB, checked at most
-  daily), update channel and full auto update, cloud settings.
+  ItemCount, SkippedCount, FailedCount, RemovedBytes, BackedUpBytes (what lies in the backup now), BackupFolder (its name, local only:
+  `ForCloud()` leaves it out), BackupExpiresAt, BackupState (`Backed`, `Partial`, `None`, `Expired`, `Deleted`, `Restored`,
+  `PartlyRestored`), Outcome (`Running`, `Completed`, `CompletedWithErrors`, `Cancelled`), Summary (German), IsRemote (from another device:
+  only the summary, no items, not revertible here; never sent back), `HasBackup`.
+- `RunItem` (local only): RunId, Kind (`File`, `Folder`, `Files` = the matches of a rule below a folder, `RegistryValue`, `RegistryKey`,
+  `StartupEntry`, `DatabaseRows`, `Command`, `Program`), CleanerId, Location (original path / registry path / entry), BackupPath (relative to
+  the backup folder: `items/<id>/<name>`), Bytes, FileCount, Outcome (`Removed`, `Skipped`, `Failed`, `Restored`, `RestoreFailed`),
+  Revertible, BackedUp, Message, Data (JSON: `RegistryItemData` – key, value name, value before / after, key before – or a feature's own).
+- Backup models: `BackupNeed`, `BackupPlan` (the pre-check), `RunStart`, `ItemOptions`, `RunProgress`, `RevertResult`, `PruneResult`,
+  `BackupJournal`; the elevated helper: `ElevationJob`, `JobOperation`, `ElevationResult`; history: `RunQuery`, `RunPage`, `ItemQuery`,
+  `ItemPage`, `HistoryTotals`.
+- `AppSettings` (JSON settings store of the scaffolding): window, BackupMode, BackupRetentionDays (1–90), BackupMaxBytes (256 MB–2 TB),
+  ConfirmBeforeCleaning, CloseBrowsers (`Skip` / `Ask`), DefaultProfileId (this device's profile of "Jetzt reinigen", null = "Standard"),
+  SmartCleaning + SmartCleaningThresholdMegabytes (+ LastSmartCleaningCheck, remembered), update checks and full auto update, cloud
+  settings. Autostart is the system's entry (AutostartService); an autostart always starts in the tray.
 
 Store: SQLite `cleaner.db` with the relational rules of the Thix apps (PascalCase, `Id` 64 bit, `CreateDate`, `CreateUserId`, `UpdateDate`,
-`UpdateUserId`, `UpdateState`, `SyncId` GUID, tombstones until the cloud has them). Tables: Profile, Exclusion, CookieKeep, Run, RunItem.
+`UpdateUserId`, `UpdateState`, `SyncId` GUID, tombstones until the cloud has them). Tables: Profile, Exclusion, CookieKeep, Run (the JSON
+shape of the scaffolding: SyncId, Name, Data, ClientUpdateDate, SyncState), RunItem (real columns; `RunId` → `Run.Id`; local only, goes with
+its run). The app is not live yet: no migrations, schema version 1.
 
 ## Business layer (static classes, `ThixCleaner.Core.Business`)
 
 - Foundation: `Machine`, `SafetyGuard`, `AccessPolicy` (machine policies: `LockConfiguration`, `DisableCloud`, `DisableUpdates`,
   `DisableRegistryCleaner`, `DisableUninstall`, `RequireBackup` – forces BackupMode `All`), `AccessGuard` (every change asks it: policies,
-  admin rights, BackupMode), `BackupService` (`BeginRun(...)` → `RunSession`: `RemoveFile`, `RemoveFolder`, `RemoveRuleMatches`,
-  `RemoveRegistryValue`, `RemoveRegistryKey`, `SetRegistryValue`, `RecordCommand`, `Log`, `Complete`; `Prune`, `DeleteBackup`,
-  `TotalBytes`), `RevertService`, `ElevationService`, `HistoryService` (queries of runs and items), `SettingsService`, `SyncService`,
-  `CleanerSyncItems`, `AutostartService`, `InstallService`, `UpdateService`, `MacAppBundle`, `CommandLine`, `SampleData`.
-- Cleaning: `CleanerCatalog` (`For(platform)`: the definitions, data-driven, Windows + macOS + browsers + apps + developer + Thix apps),
+  admin rights, BackupMode: `EffectiveBackupMode`, `Ensure…`, `Can…`), `BackupService` (`Plan(needs)`, `BeginRun(RunStart)` →
+  `RunSession`: `RemoveFile`, `RemoveFolder`, `RemoveRuleMatches`, `RemoveRule(cleaner, rule)`, `BackUpBeforeChange` (a database before
+  SQL changes it), `RemoveRegistryValue`, `RemoveRegistryKey`, `SetRegistryValue`, `RecordCommand`, `RunCommandAsync`, `Record`, `Skip`,
+  `Update`, `Log`, `Complete`; `Prune`, `DeleteBackup`, `TotalBytes`, `FolderOf`, `ReadJournal`, `CloseInterruptedRuns`), `RevertService`
+  (`RevertRun`, `RevertItems`, `RevertElevatedAsync`, `CanRevert`, `FreeName`, `RegisterHandler(kind, …)` for a feature's own way back),
+  `ElevationService` (`CreateJob(session, operations)`, `RunElevatedAsync(session, job)`, `ExecuteJobFile` = `--elevated-job`),
+  `FileRules` (`Roots(rule)`, `Matches(rule, root)`), `HistoryService` (`Runs(query)`, `Get`, `Items(run[, query])`, `Devices`, `Totals`,
+  `LastRun`, `LastRevertibleRun`, `Protocol`, `BackupFolderOf`), `SettingsService`, `SyncService`, `CleanerSyncItems`, `AutostartService`,
+  `InstallService`, `UpdateService`, `MacAppBundle`, `CommandLine`, `SampleData`.
+- Cleaning: `CleanerCatalog` (`For(platform)`, `ById(id[, platform])`, `Find(id)`, `Defaults(platform)`, `Tree(platform)`: the
+  definitions, data-driven, Windows + macOS + browsers + apps + developer + Thix apps; the foundation has a starter set),
   `ScanService` (analysis: per cleaner the items, count, bytes, blocked by a running process, needs admin), `CleanService` (clean a scan
   result through a `RunSession`; special actions recycle bin, browser cookies/history via SQLite on the database file, DNS, clipboard),
   `HealthCheckService` (privacy, space, speed = startup entries, security = outdated programs).
@@ -263,9 +324,12 @@ src/ThixCleaner         Avalonia app: App, MainWindow, Pages, Controls, Tray, Se
 tests/ThixCleaner.Tests
 ```
 
-Extension points that keep parallel work apart: `static partial class Texts` (one file per area), `static partial class DemoMachine`
-(one seed file per area), every page has `public static IEnumerable<SnapshotScene> Scenes()` in its own file (Snapshot.cs only lists the
-pages), one test file per area.
+Extension points that keep parallel work apart: `static partial class Texts` (one file per area; Texts.cs has `Texts.Of(value)` for every
+enum of the models and `BackupLine(run)`), `static partial class DemoMachine` (one seed file per area implementing one of the partial
+methods `SeedClean`, `SeedRegistry`, `SeedLeftovers`, `SeedStartup`, `SeedPrograms`, `SeedUpdates`, `SeedDisk`, `SeedDuplicates` with a
+`DemoBuilder`, and `SeedHistory(DemoHistory)` for runs), `static partial class CleanerCatalog` (`AddDefinitions`; the starter set is in
+CleanerCatalog.Definitions.cs), `RevertService.RegisterHandler`, every page has `public static IEnumerable<SnapshotScene> Scenes()` in its
+own file (Snapshot.cs only lists the pages), one test file per area.
 
 ## Versioning, CI, setup
 

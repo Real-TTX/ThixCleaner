@@ -1,0 +1,345 @@
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
+
+namespace ThixCleaner.Core.Business;
+
+/// <summary>The exclusions a removal honours: the global ones (<see cref="ExclusionService"/>) and the patterns of the profile.</summary>
+public sealed record RemovalRules(IReadOnlyList<ExclusionRule> Exclusions, IReadOnlyList<string> ExcludePatterns)
+{
+    public static RemovalRules None { get; } = new([], []);
+
+    /// <summary>The global exclusions of now and the given patterns of a profile.</summary>
+    public static RemovalRules Current(IReadOnlyList<string>? profilePatterns = null) => new(ExclusionService.List(), profilePatterns ?? []);
+}
+
+/// <summary>
+/// The safety rules of every removal and every registry change (docs/DESIGN.md › Safety). <see cref="RunSession"/> asks before each one,
+/// whatever the UI did; a refusal becomes a skipped item with the German reason.
+///  - Only paths strictly inside the root of the rule that found them, or of a folder the person chose.
+///  - Never: drives, the known folders themselves (profile, Documents, Desktop, Downloads, ProgramData, Library, Applications, …), a user's
+///    profile folder, anything in Program Files, System32 / SysWOW64 / WinSxS and the rest of the Windows folder except its temporary and
+///    log places (Temp, SoftwareDistribution, Minidump, Logs, LiveKernelReports, the delivery optimization cache, MEMORY.DMP),
+///    /System, /usr, /bin, /sbin, /etc, /private and /var (except their temporary folders), ThixCleaner's own data and backups, and the data of the
+///    other Thix apps (only their logs/ and updates/ may go).
+///  - Never through a link: a path behind a junction or symbolic link (between the root and it, the root included) is refused; a link itself is
+///    removed as a link.
+///  - The exclusions (global and of the profile).
+/// </summary>
+public static class SafetyGuard
+{
+    /// <summary>The places of the Windows folder a cleaner may touch (everything else of it is the system).</summary>
+    private static readonly string[] WindowsCleanable =
+    [
+        "Temp", "SoftwareDistribution", "Minidump", "Logs", "LiveKernelReports", "MEMORY.DMP",
+        @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization",
+    ];
+
+    private static readonly string[] UnixSystem = ["/System", "/usr", "/bin", "/sbin", "/etc", "/private", "/var", "/dev", "/cores", "/opt"];
+
+    private static readonly string[] UnixTemporary = ["/private/tmp", "/private/var/folders", "/private/var/tmp", "/var/folders", "/var/tmp", "/tmp"];
+
+    /// <summary>Keys whose whole tree is never changed.</summary>
+    private static readonly string[] ProtectedRegistryTrees =
+    [
+        @"HKLM\SYSTEM", @"HKLM\SAM", @"HKLM\SECURITY", @"HKLM\HARDWARE", @"HKLM\BCD00000000", @"HKLM\SOFTWARE\Policies", @"HKCU\Software\Policies",
+        @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Winlogon",
+    ];
+
+    /// <summary>Keys that are never deleted themselves (their values and sub keys may be).</summary>
+    private static readonly string[] ProtectedRegistryKeys =
+    [
+        @"HKCU\Software\Microsoft", @"HKLM\SOFTWARE\Microsoft", @"HKLM\SOFTWARE\WOW6432Node", @"HKLM\SOFTWARE\WOW6432Node\Microsoft",
+        @"HKCU\Software\Classes", @"HKLM\SOFTWARE\Classes", @"HKCU\Software\Microsoft\Windows", @"HKLM\SOFTWARE\Microsoft\Windows",
+        @"HKCU\Software\Microsoft\Windows\CurrentVersion", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion",
+        @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion",
+        @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+        @"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
+        @"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs",
+        @"HKCU\Software\Classes\CLSID", @"HKLM\SOFTWARE\Classes\CLSID", @"HKCU\Software\Classes\Interface", @"HKLM\SOFTWARE\Classes\Interface",
+        @"HKCU\Software\Classes\TypeLib", @"HKLM\SOFTWARE\Classes\TypeLib",
+    ];
+
+    /// <summary>Null when the path may be removed (it was found below <paramref name="root"/>); otherwise the German reason.</summary>
+    public static string? Check(string path, string root, RemovalRules? rules = null) => Check(path, root, rules, checkedFolders: null);
+
+    /// <summary>Throws a <see cref="BusinessException"/> with the reason when the path may not be removed.</summary>
+    public static void EnsureRemovable(string path, string root, RemovalRules? rules = null)
+    {
+        if (Check(path, root, rules) is { } reason)
+        {
+            throw new BusinessException(reason);
+        }
+    }
+
+    /// <summary>
+    /// Null when the place itself is never refused (no drive, known folder, system or protected data); otherwise the reason. The disk analyzer
+    /// hides "Entfernen" for such a place.
+    /// </summary>
+    public static string? ProtectionOf(string path)
+    {
+        if (!MachinePath.IsRooted(path))
+        {
+            return "Der Pfad ist nicht vollständig.";
+        }
+
+        if (MachinePath.IsRoot(path))
+        {
+            return "Ein Laufwerk wird nie entfernt.";
+        }
+
+        if (ProtectedTreeOf(path) is { } tree)
+        {
+            return tree;
+        }
+
+        var paths = Machine.Paths;
+        foreach (var (folder, location) in paths.Fixed)
+        {
+            if (folder != KnownFolder.ThixCleanerData && MachinePath.AreEqual(path, location))
+            {
+                return $"„{MachinePath.GetFileName(location)}“ ist ein Ordner des Systems und wird nie entfernt.";
+            }
+        }
+
+        // a profile of any user ("C:\Users\Bob", "/Users/bob") and the folders above the known ones (AppData, Library)
+        if (paths[KnownFolder.Users] is { } users && MachinePath.GetParent(path) is { } parent && MachinePath.AreEqual(parent, users))
+        {
+            return "Der Ordner eines Benutzers wird nie entfernt.";
+        }
+
+        if (paths[KnownFolder.UserProfile] is { } profile && MachinePath.AreEqual(path, MachinePath.Combine(profile, "AppData")))
+        {
+            return "„AppData“ ist ein Ordner des Systems und wird nie entfernt.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A folder the person chooses to search (an own folder of a profile, the disk analyzer, the duplicates): null when it may be searched and
+    /// what is found in it removed; the reason when it lies in a protected tree (a drive or the home folder may be chosen).
+    /// </summary>
+    public static string? CheckChosenFolder(string folder)
+    {
+        if (!MachinePath.IsRooted(folder))
+        {
+            return "Bitte einen vollständigen Ordnerpfad angeben.";
+        }
+
+        return MachinePath.HasRelativeSegments(folder) ? "Der Pfad darf kein „.“ oder „..“ enthalten." : ProtectedTreeOf(folder);
+    }
+
+    /// <summary>Null when the key may be deleted; otherwise the reason.</summary>
+    public static string? CheckRegistryKey(string key)
+    {
+        string normalized;
+        try
+        {
+            normalized = RegistryPath.Normalize(key);
+        }
+        catch (ArgumentException)
+        {
+            return "Das ist kein Registry-Schlüssel.";
+        }
+
+        if (RegistryTreeOf(normalized) is { } tree)
+        {
+            return tree;
+        }
+
+        if (RegistryPath.Depth(normalized) < 4 || ProtectedRegistryKeys.Any(protectedKey => RegistryPath.AreEqual(normalized, protectedKey)))
+        {
+            return "Dieser Schlüssel gehört zum System und wird nie gelöscht.";
+        }
+
+        return null;
+    }
+
+    /// <summary>Null when the value may be deleted or changed; otherwise the reason.</summary>
+    public static string? CheckRegistryValue(string key, string valueName)
+    {
+        string normalized;
+        try
+        {
+            normalized = RegistryPath.Normalize(key);
+        }
+        catch (ArgumentException)
+        {
+            return "Das ist kein Registry-Schlüssel.";
+        }
+
+        if (RegistryTreeOf(normalized) is { } tree)
+        {
+            return tree;
+        }
+
+        return RegistryPath.Depth(normalized) < 3 ? "Werte direkt unter einem Hauptschlüssel werden nie geändert." : null;
+    }
+
+    /// <summary>The check of <see cref="RunSession"/>: <paramref name="checkedFolders"/> remembers the folders already found to be no link.</summary>
+    internal static string? Check(string path, string root, RemovalRules? rules, HashSet<string>? checkedFolders)
+    {
+        if (!MachinePath.IsRooted(path) || !MachinePath.IsRooted(root))
+        {
+            return "Der Pfad ist nicht vollständig.";
+        }
+
+        if (MachinePath.HasRelativeSegments(path) || MachinePath.HasRelativeSegments(root))
+        {
+            return "Der Pfad enthält „.“ oder „..“ und wird nicht entfernt.";
+        }
+
+        if (!MachinePath.IsInside(path, root))
+        {
+            return $"Liegt nicht in „{root}“ und wird nicht entfernt.";
+        }
+
+        if (ProtectionOf(path) is { } protection)
+        {
+            return protection;
+        }
+
+        if (LinkOnTheWay(path, root, checkedFolders) is { } link)
+        {
+            return $"Liegt hinter der Verknüpfung „{link}“ – Verknüpfungen werden nie verfolgt.";
+        }
+
+        return ExclusionOf(path, rules) is { } exclusion ? $"Ausgenommen ({exclusion})." : null;
+    }
+
+    /// <summary>The exclusion that keeps the path (its text), or null.</summary>
+    public static string? ExclusionOf(string path, RemovalRules? rules)
+    {
+        if (rules is null)
+        {
+            return null;
+        }
+
+        foreach (var exclusion in rules.Exclusions)
+        {
+            var applies = exclusion.Kind switch
+            {
+                ExclusionKind.Folder => MachinePath.IsRooted(exclusion.Value) && MachinePath.IsAtOrInside(path, exclusion.Value),
+                ExclusionKind.File => MachinePath.IsRooted(exclusion.Value) && MachinePath.AreEqual(path, exclusion.Value),
+                _ => PatternApplies(exclusion.Value, path),
+            };
+            if (applies)
+            {
+                return exclusion.Value;
+            }
+        }
+
+        return rules.ExcludePatterns.FirstOrDefault(pattern => PatternApplies(pattern, path));
+    }
+
+    /// <summary>A pattern with a separator is matched against the whole path, one without against every name on the path ("node_modules", "*.kdbx").</summary>
+    private static bool PatternApplies(string pattern, string path)
+    {
+        if (string.IsNullOrWhiteSpace(pattern))
+        {
+            return false;
+        }
+
+        if (pattern.Contains('/') || pattern.Contains('\\'))
+        {
+            return Wildcard.Matches(pattern.Replace('\\', '/'), MachinePath.Normalize(path).Replace('\\', '/'));
+        }
+
+        return MachinePath.Segments(path).Any(segment => Wildcard.Matches(pattern, segment));
+    }
+
+    /// <summary>The reason a path lies in a tree that is never touched, or null.</summary>
+    private static string? ProtectedTreeOf(string path)
+    {
+        var paths = Machine.Paths;
+        if (MachinePath.IsAtOrInside(path, paths.DataFolder) || MachinePath.IsAtOrInside(path, AppPaths.DataDirectory))
+        {
+            return "Die Daten und Sicherungen von ThixCleaner werden nie entfernt.";
+        }
+
+        foreach (var folder in new[] { KnownFolder.ProgramFiles, KnownFolder.ProgramFilesX86 })
+        {
+            if (paths[folder] is { } programs && MachinePath.IsAtOrInside(path, programs))
+            {
+                return "Programmordner werden nie verändert (Programme entfernt ihr eigenes Deinstallationsprogramm).";
+            }
+        }
+
+        if (paths[KnownFolder.Windows] is { } windows && MachinePath.IsInside(path, windows)
+            && !WindowsCleanable.Any(place => MachinePath.IsAtOrInside(path, MachinePath.Combine(windows, place))))
+        {
+            return "Systemordner von Windows werden nie verändert.";
+        }
+
+        if (!MachinePath.IsWindowsStyle(path))
+        {
+            if (UnixSystem.Any(system => MachinePath.IsAtOrInside(path, system)) && !UnixTemporary.Any(temp => MachinePath.IsInside(path, temp)))
+            {
+                return "Systemordner von macOS werden nie verändert.";
+            }
+        }
+
+        return ThixAppDataOf(path);
+    }
+
+    /// <summary>The data of another Thix app (its folder in AppData / Application Support): only its logs/ and updates/ may go.</summary>
+    private static string? ThixAppDataOf(string path)
+    {
+        foreach (var known in new[] { KnownFolder.LocalAppData, KnownFolder.RoamingAppData, KnownFolder.ApplicationSupport })
+        {
+            if (Machine.Paths[known] is not { } parent || !MachinePath.IsInside(path, parent))
+            {
+                continue;
+            }
+
+            var segments = MachinePath.Relative(path, parent).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+            if (!segments[0].StartsWith("Thix", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (segments.Length >= 3 && segments[1] is var area && (area.Equals("logs", StringComparison.OrdinalIgnoreCase) || area.Equals("updates", StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            return $"Die Daten von {segments[0]} werden nie entfernt (nur alte Protokolle und Update-Reste).";
+        }
+
+        return null;
+    }
+
+    private static string? RegistryTreeOf(string key) =>
+        ProtectedRegistryTrees.Any(tree => RegistryPath.IsAtOrInside(key, tree)) ? "Dieser Teil der Registry gehört zum System und wird nie verändert." : null;
+
+    /// <summary>The first link between the path and the root (the root included), or null. Folders found to be no link are remembered.</summary>
+    private static string? LinkOnTheWay(string path, string root, HashSet<string>? checkedFolders)
+    {
+        var found = new List<string>();
+        for (var folder = MachinePath.GetParent(path); folder is not null && MachinePath.IsAtOrInside(folder, root); folder = MachinePath.GetParent(folder))
+        {
+            if (checkedFolders?.Contains(folder) == true)
+            {
+                break;
+            }
+
+            if (Machine.Files.Info(folder) is { Kind: FileEntryKind.Link })
+            {
+                return folder;
+            }
+
+            found.Add(folder);
+            if (MachinePath.AreEqual(folder, root))
+            {
+                break;
+            }
+        }
+
+        checkedFolders?.UnionWith(found);
+        return null;
+    }
+}

@@ -62,9 +62,9 @@ public partial class MainWindow : MatWindow
             e.Handled = true;
             HideToTray();
         };
-        ComputerName.Text = AppInfo.MachineName;
+        ComputerName.Text = Core.Machines.Machine.ComputerName;
         ToolTip.SetTip(ComputerPanel, "Dieser Computer");
-        AutomationProperties.SetName(ComputerPanel, $"Computer: {AppInfo.MachineName}");
+        AutomationProperties.SetName(ComputerPanel, $"Computer: {Core.Machines.Machine.ComputerName}");
 
         foreach (var section in Enum.GetValues<Section>())
         {
@@ -124,11 +124,11 @@ public partial class MainWindow : MatWindow
 
     /// <summary>
     /// The sections in the menu, in their order (without the settings below the line): on Windows "Registry", on macOS "App-Reste" at the third
-    /// place – what does not apply to this system is not shown (later Machine.Platform decides, so the demo can show the other system).
+    /// place – what does not apply to the machine is not shown (Machine.Platform decides, so the demo can show the other system).
     /// </summary>
-    public static IReadOnlyList<Section> MenuSections { get; } =
+    public static IReadOnlyList<Section> MenuSections =>
     [
-        Section.Overview, Section.Clean, OperatingSystem.IsMacOS() ? Section.Leftovers : Section.Registry, Section.Startup, Section.Programs,
+        Section.Overview, Section.Clean, Core.Machines.Machine.IsMacOS ? Section.Leftovers : Section.Registry, Section.Startup, Section.Programs,
         Section.SoftwareUpdates, Section.Disk, Section.Duplicates, Section.History, Section.Profiles,
     ];
 

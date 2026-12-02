@@ -15,7 +15,7 @@ public enum SyncState
 /// <summary>
 /// Everything ThixCleaner keeps of its own (profiles, exclusions, cookies to keep, the summaries of the runs – see docs/DESIGN.md): one row in
 /// the store (<see cref="Infrastructure.CleanerStore"/>) and one item in the general sync of MatCloud. The JSON of a record is what the store
-/// keeps and what the cloud gets; <see cref="SyncState"/> is local only. A path of this computer never goes into a synced record.
+/// keeps and what the cloud gets; <see cref="SyncState"/> is local only. A run never carries a path to the cloud (CleanRun.ForCloud).
 /// </summary>
 public abstract record CleanerEntity
 {

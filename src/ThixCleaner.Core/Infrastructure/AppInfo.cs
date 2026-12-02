@@ -20,10 +20,9 @@ public static class AppInfo
     public const string ProductName = "ThixCleaner";
 
     /// <summary>
-    /// The app id of ThixCleaner in MatCloud (sign-in, the general sync, the hand-over of ThixLauncher) – the one place it is written. The copied
-    /// contract (1.11.0) does not know it yet: once a contract with CloudApps.Clean is copied in, this becomes that constant.
+    /// The app id of ThixCleaner in MatCloud (sign-in, the general sync, the hand-over of ThixLauncher): CloudApps.Clean of the contract (since 1.17.0).
     /// </summary>
-    public const string CloudAppId = "clean";
+    public const string CloudAppId = MatCloud.Contract.CloudApps.Clean;
 
     /// <summary>e.g. 0.1.42-20261114, nightly-43-20261114 or local-20261114.</summary>
     public static string Version => _pinned?.Version ?? BuiltVersion;

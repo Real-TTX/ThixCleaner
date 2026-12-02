@@ -13,8 +13,9 @@ namespace ThixCleaner;
 /// <summary>
 /// "ThixCleaner.exe --self-test &lt;report file&gt;": the published program checks itself – everything trimming or single-file packaging could
 /// break silently: JSON of settings, sync and update manifest, SQLite (the store), the protected token store, Windows shortcuts (COM) and every
-/// window of the app with its bindings. It runs in a fresh temporary data folder (Program sets it), never touches the user's data, cleans
-/// nothing and runs no program, writes a report and ends with exit code 0 (all passed) or 1. CI runs it on every Windows build.
+/// window of the app with its bindings. It runs in a fresh temporary data folder (Program sets it) on the demo computer in memory (the backup and
+/// revert check works there), never touches the user's data or this computer, runs no program, writes a report and ends with exit code 0 (all
+/// passed) or 1. CI runs it on every Windows build.
 /// </summary>
 internal static class SelfTest
 {
@@ -26,6 +27,8 @@ internal static class SelfTest
         var failures = 0;
         TokenStore.UseMemoryForTests(true);
         ProcessRunner.ForTests = (_, _) => new ProcessResult(0, "", "");
+        // the self test cleans and reverts – on the demo computer in memory, never on this one
+        Core.Machines.Machine.UseDemo();
 
         async Task Check(string name, Func<Task<string>> check)
         {
@@ -70,12 +73,24 @@ internal static class SelfTest
             return Task.FromResult("");
         });
 
-        await Check("store (SQLite)", () =>
+        await Check("store (SQLite: profiles, exclusions, cookies, runs with items)", () =>
         {
             SampleData.Create();
-            Ensure(CleanerStore.Pending(10).Count == 0, "rows pending in a fresh store");
+            Ensure(ProfileService.List().Count >= 3 && ExclusionService.List().Count >= 3 && CookieKeepService.List().Count >= 4, "samples missing");
+            var runs = HistoryService.Runs(new RunQuery()).Runs;
+            Ensure(runs.Count >= 5 && runs.Any(run => run.IsRemote), "the history of the demo is missing");
+            Ensure(HistoryService.Items(runs.First(run => !run.IsRemote).Id).Count > 0, "items of a run not read back");
             Ensure(CleanerStore.SchemaVersion() > 0 && File.Exists(AppPaths.DatabaseFile), "cleaner.db not created");
-            return Task.FromResult($"schema {CleanerStore.SchemaVersion()}");
+            return Task.FromResult($"schema {CleanerStore.SchemaVersion()}, {runs.Count} runs");
+        });
+
+        await Check("backup and revert (demo computer in memory, journal.json)", () =>
+        {
+            var run = HistoryService.LastRevertibleRun() ?? throw new InvalidOperationException("no run to revert");
+            Ensure(BackupService.ReadJournal(BackupService.FolderOf(run)!) is { Items.Count: > 0 }, "journal.json not read back");
+            var result = RevertService.RevertRun(run.Id);
+            Ensure(result.Restored > 0 && result.Run.BackupState is BackupState.Restored or BackupState.PartlyRestored, "nothing restored");
+            return Task.FromResult($"{result.Restored} items back");
         });
 
         await Check("install options (installer.json, arguments)", () =>

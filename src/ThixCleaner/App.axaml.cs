@@ -107,6 +107,20 @@ public partial class App : Application
         Dispatcher.UIThread.UnhandledException += OnUnhandledException;
         UiWatchdog.Start();
         Log.Info($"ThixCleaner {AppInfo.Version} starting on {UpdateService.PlatformKey} ({string.Join(' ', args)})");
+        if (Core.Machines.Machine.DemoRequested() is { } demo)
+        {
+            // THIXCLEANER_DEMO: the demo computer (Program gave it a data folder of its own) with the samples and its history
+            Core.Machines.Machine.UseDemo(demo);
+            try
+            {
+                SampleData.Create();
+            }
+            catch (BusinessException exception)
+            {
+                // a policy of this computer (LockConfiguration) keeps the samples out; the demo computer is there anyway
+                Log.Warning($"The samples of the demo were not made: {exception.Message}");
+            }
+        }
 
         ApplyTheme(SettingsService.Get().Theme);
         SettingsService.Changed += (_, settings) => Ui.Post(() => ApplyTheme(settings.Theme));

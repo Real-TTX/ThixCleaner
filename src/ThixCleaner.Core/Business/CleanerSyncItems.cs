@@ -7,7 +7,8 @@ namespace ThixCleaner.Core.Business;
 /// <summary>
 /// ThixCleaner's items in the general sync of MatCloud (app "clean"): one collection per kind of row (see <see cref="EntityKinds.Collection"/>;
 /// docs/DESIGN.md: profiles, exclusions, cookies, runs), key = the GUID of the row, data = the record as JSON – the same JSON the store keeps.
-/// The last writer wins by UpdatedAt (MatCloud's rule). No path of this computer is in an item.
+/// The last writer wins by UpdatedAt (MatCloud's rule). A run goes as its summary only (no backup folder, no item, no path); profiles and
+/// exclusions carry the folders the person typed.
 /// </summary>
 internal static class CleanerSyncItems
 {
@@ -22,12 +23,31 @@ internal static class CleanerSyncItems
         }
 
         var data = CleanerStore.ReadData(row.Kind, row.Id);
+        if (data is not null && row.Kind == EntityKind.Run)
+        {
+            data = RunSummary(data);
+        }
+
         if (data is null || data.Length > SyncContract.MaxDataLength)
         {
             return null;
         }
 
         return new SyncItemDto { Collection = collection, Key = key, Data = data, UpdatedAt = row.ClientUpdateDate };
+    }
+
+    /// <summary>
+    /// What the cloud gets of a run: its summary without the backup folder (<see cref="CleanRun.ForCloud"/>; the items never leave the device).
+    /// A run of another device is not sent back (null: it stays on this device only).
+    /// </summary>
+    private static string? RunSummary(string data)
+    {
+        if (CleanerStore.Deserialize(EntityKind.Run, data) is not CleanRun run || run.IsRemote)
+        {
+            return null;
+        }
+
+        return System.Text.Json.JsonSerializer.Serialize(run.ForCloud(), CleanerStore.Json);
     }
 
     public static int OrderOf(SyncItemDto item) => EntityKinds.FromCollection(item.Collection) is { } kind ? (int)kind : int.MaxValue;
@@ -42,6 +62,12 @@ internal static class CleanerSyncItems
 
         var local = CleanerStore.StateOf(kind, id);
         if (local is { } known && known.Updated >= item.UpdatedAt)
+        {
+            return;
+        }
+
+        // the runs of this device are written here only: the cloud never changes or deletes one of them (their items and backups are here)
+        if (kind == EntityKind.Run && local is { IsDeleted: false } && CleanerStore.Find<CleanRun>(id) is { IsRemote: false })
         {
             return;
         }
@@ -61,6 +87,12 @@ internal static class CleanerSyncItems
         {
             Log.Warning($"Sync: item {item.Collection}/{item.Key} could not be read");
             return;
+        }
+
+        if (entity is CleanRun run)
+        {
+            // a run of another device: only its summary, never a backup folder of this one
+            entity = run with { IsRemote = true, BackupFolder = "" };
         }
 
         CleanerStore.Save(entity with { UpdateDate = item.UpdatedAt }, SyncState.Synced);

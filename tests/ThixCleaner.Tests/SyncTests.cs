@@ -1,13 +1,15 @@
+using System.Text.Json;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 
 namespace ThixCleaner.Tests;
 
 /// <summary>
 /// The connection to MatCloud's general sync against <see cref="FakeCloud"/>: the sign-in with a password, in the browser and from the
-/// hand-over of ThixLauncher, as the app "clean"; the sync round that applies what it knows and leaves the rest; signing out. The rows of the
-/// features (profiles, exclusions, cookies, runs) add their tests of two computers when they come.
+/// hand-over of ThixLauncher, as the app "clean"; the sync round that applies what it knows and leaves the rest; signing out; two computers that
+/// share their profiles, exclusions, cookies to keep and the summaries of their runs (never a path, never an item).
 /// </summary>
 public sealed class SyncTests : IDisposable
 {
@@ -16,11 +18,96 @@ public sealed class SyncTests : IDisposable
     private readonly TestData _data = new();
     private readonly FakeCloud _cloud = new();
     private readonly Device _anna;
+    private readonly Device _laptop;
 
     public SyncTests()
     {
         CloudClient.HandlerForTests = () => _cloud;
         _anna = new Device(Path.Combine(_data.Folder, "anna-pc"), "ANNA-PC");
+        _laptop = new Device(Path.Combine(_data.Folder, "laptop"), "LAPTOP");
+        Machine.Use(MachineContext.InMemory(OsPlatform.Windows));
+    }
+
+    [Fact]
+    public async Task Two_computers_share_profiles_exclusions_cookies_and_the_summaries_of_their_runs_but_never_a_path()
+    {
+        _anna.Use();
+        var profile = ProfileService.Create(new ProfileInput
+        {
+            Name = "Abends",
+            SelectedCleanerIds = ["browser.edge.cache"],
+            Schedule = new Schedule { Kind = ScheduleKind.Daily, Time = new TimeOnly(19, 0) },
+        });
+        var exclusion = ExclusionService.Create(new ExclusionInput("*.kdbx", ExclusionKind.Pattern, "Passwörter"));
+        CookieKeepService.Create(new CookieKeepInput("github.com"));
+        var annaRun = CleanSomething("a.tmp", "Abends");
+        await _anna.ConnectAsync();
+        await _anna.SyncAsync();
+
+        // the cloud has the summary of the run: no backup folder, no item, no path
+        var item = Assert.Single(_cloud.Live("runs"));
+        Assert.Equal(annaRun.Id.ToString("D"), item.Key);
+        Assert.DoesNotContain("Users", item.Data!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("a.tmp", item.Data!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(annaRun.BackupFolder, item.Data!, StringComparison.Ordinal);
+        using (var json = JsonDocument.Parse(item.Data!))
+        {
+            Assert.Equal("", json.RootElement.GetProperty("backupFolder").GetString());
+            Assert.Equal("ANNA-PC", json.RootElement.GetProperty("deviceName").GetString());
+            Assert.Equal("Clean", json.RootElement.GetProperty("kind").GetString());
+            Assert.False(json.RootElement.TryGetProperty("syncState", out _));
+        }
+
+        Assert.Single(_cloud.Live("profiles"), candidate => candidate.Key == profile.Id.ToString("D"));
+        Assert.Single(_cloud.Live("exclusions"));
+        Assert.Single(_cloud.Live("cookies"));
+
+        // the laptop gets everything; Anna's run is a summary there: no items, not revertible
+        await _laptop.ConnectAsync();
+        await _laptop.SyncAsync();
+        Assert.Equal(19, ProfileService.Get(profile.Id)!.Schedule.Time.Hour);
+        Assert.Equal("Passwörter", Assert.Single(ExclusionService.List()).Note);
+        Assert.Equal("github.com", Assert.Single(CookieKeepService.List()).Domain);
+        var remote = HistoryService.Get(annaRun.Id)!;
+        Assert.True(remote.IsRemote);
+        Assert.Equal(("", "ANNA-PC", annaRun.RemovedBytes), (remote.BackupFolder, remote.DeviceName, remote.RemovedBytes));
+        Assert.Empty(HistoryService.Items(annaRun.Id));
+        Assert.Throws<BusinessException>(() => RevertService.RevertRun(annaRun.Id));
+
+        // changed and deleted on the laptop, a run of its own
+        ProfileService.Update(profile.Id, ProfileInput.From(ProfileService.Get(profile.Id)!) with { Name = "Am Abend" });
+        ExclusionService.Delete(exclusion.Id);
+        var laptopRun = CleanSomething("b.tmp", "Am Abend");
+        await _laptop.SyncAsync();
+        Assert.Equal(2, _cloud.Live("runs").Count); // Anna's run did not go back up from the laptop
+
+        await _anna.SyncAsync();
+        Assert.Equal("Am Abend", ProfileService.Get(profile.Id)!.Name);
+        Assert.Empty(ExclusionService.List());
+        var own = HistoryService.Get(annaRun.Id)!;
+        Assert.False(own.IsRemote);
+        Assert.Equal(annaRun.BackupFolder, own.BackupFolder);
+        Assert.Single(HistoryService.Items(annaRun.Id));
+        Assert.True(HistoryService.Get(laptopRun.Id)!.IsRemote);
+        Assert.Equal(["ANNA-PC", "LAPTOP"], HistoryService.Devices());
+        Assert.Equal(laptopRun.Id, Assert.Single(HistoryService.Runs(new RunQuery { Local = false }).Runs).Id);
+
+        // a revert on Anna's computer changes the state of the run; the laptop sees it, the run stays Anna's
+        RevertService.RevertRun(annaRun.Id);
+        await _anna.SyncAsync();
+        await _laptop.SyncAsync();
+        Assert.Equal(BackupState.Restored, HistoryService.Get(annaRun.Id)!.BackupState);
+        Assert.True(HistoryService.Get(annaRun.Id)!.IsRemote);
+    }
+
+    /// <summary>A small clean on the machine in memory (the device that is used now).</summary>
+    private static CleanRun CleanSomething(string name, string profile)
+    {
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        ((MemoryFileSystem)Machine.Files).AddFile(MachinePath.Combine(temp, name), 4096);
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean) { ProfileName = profile });
+        session.RemoveFile(MachinePath.Combine(temp, name), temp);
+        return session.Complete();
     }
 
     public void Dispose()
@@ -96,13 +183,7 @@ public sealed class SyncTests : IDisposable
     public async Task The_sign_in_of_ThixLauncher_connects_once_and_is_used_up()
     {
         _anna.Use();
-        if (!MatCloud.Contract.CloudApps.IsKnown(AppInfo.CloudAppId))
-        {
-            // the copied contract (1.11.0) does not know "clean" yet: there is no hand-over, and asking for one at the start never throws
-            Assert.Null(await SyncService.ConnectFromLauncherAsync());
-            Assert.False(SettingsService.Get().Cloud.IsConnected);
-            return;
-        }
+        Assert.True(MatCloud.Contract.CloudApps.IsKnown(AppInfo.CloudAppId));
 
         var pollToken = _cloud.LeaveHandoff("ANNA-PC");
         MatCloud.Contract.CloudHandoff.Write(AppInfo.CloudAppId,

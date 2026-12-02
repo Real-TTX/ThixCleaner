@@ -1,0 +1,171 @@
+namespace ThixCleaner.Core.Machines;
+
+/// <summary>
+/// A registry in memory (the demo, the snapshots, the tests). Keys and value names are case-insensitive and keep their first spelling. Like on a
+/// real computer, writing below HKLM needs administrator rights (<see cref="IsElevated"/>; <see cref="MachineWritesNeedAdmin"/> turns it off).
+/// Thread-safe.
+/// </summary>
+public sealed class MemoryRegistry : IRegistry
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Node> _hives = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The process runs with administrator rights: HKLM can be changed.</summary>
+    public bool IsElevated { get; set; }
+
+    /// <summary>Changes below HKLM throw <see cref="UnauthorizedAccessException"/> unless <see cref="IsElevated"/> (default: on).</summary>
+    public bool MachineWritesNeedAdmin { get; set; } = true;
+
+    /// <summary>Adds a value (and its key) without any check (demo, tests).</summary>
+    public void Seed(string key, RegistryValue value)
+    {
+        lock (_gate)
+        {
+            KeyAt(key, create: true)!.Values[value.Name] = value;
+        }
+    }
+
+    /// <summary>Adds an empty key (demo, tests).</summary>
+    public void SeedKey(string key)
+    {
+        lock (_gate)
+        {
+            KeyAt(key, create: true);
+        }
+    }
+
+    public bool KeyExists(string key)
+    {
+        lock (_gate)
+        {
+            return KeyAt(key, create: false) is not null;
+        }
+    }
+
+    public IReadOnlyList<string> SubKeyNames(string key)
+    {
+        lock (_gate)
+        {
+            return KeyAt(key, create: false)?.Children.Values.Select(child => child.Name).ToList() ?? [];
+        }
+    }
+
+    public IReadOnlyList<RegistryValue> Values(string key)
+    {
+        lock (_gate)
+        {
+            return KeyAt(key, create: false)?.Values.Values.ToList() ?? [];
+        }
+    }
+
+    public RegistryValue? GetValue(string key, string name)
+    {
+        lock (_gate)
+        {
+            return KeyAt(key, create: false)?.Values.GetValueOrDefault(name);
+        }
+    }
+
+    public void SetValue(string key, RegistryValue value)
+    {
+        lock (_gate)
+        {
+            EnsureWritable(key);
+            var node = KeyAt(key, create: true)!;
+            var name = node.Values.Keys.FirstOrDefault(existing => existing.Equals(value.Name, StringComparison.OrdinalIgnoreCase)) ?? value.Name;
+            node.Values[name] = value with { Name = name };
+        }
+    }
+
+    public bool DeleteValue(string key, string name)
+    {
+        lock (_gate)
+        {
+            if (KeyAt(key, create: false) is not { } node || !node.Values.ContainsKey(name))
+            {
+                return false;
+            }
+
+            EnsureWritable(key);
+            return node.Values.Remove(name);
+        }
+    }
+
+    public void CreateKey(string key)
+    {
+        lock (_gate)
+        {
+            if (KeyAt(key, create: false) is null)
+            {
+                EnsureWritable(key);
+                KeyAt(key, create: true);
+            }
+        }
+    }
+
+    public bool DeleteKey(string key)
+    {
+        lock (_gate)
+        {
+            if (KeyAt(key, create: false) is not { Parent: { } parent } node)
+            {
+                return false;
+            }
+
+            EnsureWritable(key);
+            return parent.Children.Remove(node.Name);
+        }
+    }
+
+    private void EnsureWritable(string key)
+    {
+        if (MachineWritesNeedAdmin && !IsElevated && RegistryPath.Hive(key) == "HKLM")
+        {
+            throw new UnauthorizedAccessException($"Zugriff verweigert: {RegistryPath.Normalize(key)}");
+        }
+    }
+
+    private Node? KeyAt(string key, bool create)
+    {
+        var parts = RegistryPath.Normalize(key).Split('\\');
+        if (!_hives.TryGetValue(parts[0], out var node))
+        {
+            if (!create)
+            {
+                return null;
+            }
+
+            node = new Node(parts[0], null);
+            _hives[parts[0]] = node;
+        }
+
+        foreach (var part in parts.Skip(1))
+        {
+            if (!node.Children.TryGetValue(part, out var child))
+            {
+                if (!create)
+                {
+                    return null;
+                }
+
+                child = new Node(part, node);
+                node.Children[part] = child;
+            }
+
+            node = child;
+        }
+
+        return node;
+    }
+
+    private sealed class Node(string name, Node? parent)
+    {
+        public string Name { get; } = name;
+
+        public Node? Parent { get; } = parent;
+
+        public Dictionary<string, Node> Children { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Dictionary<string, RegistryValue> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+}

@@ -8,12 +8,42 @@ public enum ThemeChoice
 }
 
 /// <summary>
-/// The settings of this computer (settings.json). Only <see cref="Business.SettingsService"/> writes them. The settings of cleaning and backup
-/// (BackupMode, retention, schedule …, see docs/DESIGN.md) come with their features.
+/// The settings of this computer (settings.json). Only <see cref="Business.SettingsService"/> writes them (and checks them: ranges, the policy
+/// RequireBackup).
 /// </summary>
 public sealed record AppSettings
 {
+    public const long GigaByte = 1024L * 1024 * 1024;
+
     public ThemeChoice Theme { get; init; } = ThemeChoice.System;
+
+    // ---- Cleaning and backup (docs/DESIGN.md › The golden rule) ---------------------------------------------------
+
+    /// <summary>What goes into the backup first (the policy RequireBackup fixes "All": <see cref="Business.AccessGuard.EffectiveBackupMode"/>).</summary>
+    public BackupMode BackupMode { get; init; } = BackupMode.All;
+
+    /// <summary>Backups expire after these days.</summary>
+    public int BackupRetentionDays { get; init; } = 7;
+
+    /// <summary>All backups together stay below this (oldest first are released).</summary>
+    public long BackupMaxBytes { get; init; } = 10 * GigaByte;
+
+    /// <summary>Every clean asks before it starts (the confirmation with sizes and the backup).</summary>
+    public bool ConfirmBeforeCleaning { get; init; } = true;
+
+    /// <summary>What happens when a browser runs whose cookies or history should be cleaned.</summary>
+    public BrowserCloseMode CloseBrowsers { get; init; } = BrowserCloseMode.Ask;
+
+    /// <summary>The profile of "Jetzt reinigen" (tray), "Alles bereinigen" and the smart cleaning on this device (null: "Standard").</summary>
+    public Guid? DefaultProfileId { get; init; }
+
+    /// <summary>Smart cleaning: a quick scan at most daily, a notification above <see cref="SmartCleaningThresholdMegabytes"/>.</summary>
+    public bool SmartCleaning { get; init; } = true;
+
+    public int SmartCleaningThresholdMegabytes { get; init; } = 1024;
+
+    /// <summary>When the smart cleaning last scanned (remembered, not a setting).</summary>
+    public DateTimeOffset? LastSmartCleaningCheck { get; init; }
 
     // ---- Updates --------------------------------------------------------------------------------------------------
 

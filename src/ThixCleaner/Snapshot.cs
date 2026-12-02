@@ -287,7 +287,10 @@ internal static class Snapshot
         report.Written.Add(name);
     }
 
-    /// <summary>Pins clock, version and computer name and keeps tokens, policies and autostart in memory; no program is run.</summary>
+    /// <summary>
+    /// Pins clock, version and computer name, works on the demo computer (of this system) and keeps tokens, policies and autostart in memory; no
+    /// program is run.
+    /// </summary>
     private static IDisposable Isolate()
     {
         AppClock.Pin(Moment);
@@ -296,8 +299,11 @@ internal static class Snapshot
         TokenStore.UseMemoryForTests(true);
         AccessPolicy.UsePolicyReaderForTests(_ => false);
         ProcessRunner.ForTests = (_, _) => new ProcessResult(0, "", "");
+        var machine = Core.Machines.Machine.Current;
+        Core.Machines.Machine.UseDemo();
         return new Restore(() =>
         {
+            Core.Machines.Machine.Use(machine);
             ProcessRunner.ForTests = null;
             AccessPolicy.UsePolicyReaderForTests(null);
             TokenStore.UseMemoryForTests(false);

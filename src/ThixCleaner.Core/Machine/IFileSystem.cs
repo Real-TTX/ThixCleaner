@@ -1,0 +1,112 @@
+namespace ThixCleaner.Core.Machines;
+
+/// <summary>What an entry of a folder is. A link (symbolic link, junction, other reparse point of a folder) is never entered.</summary>
+public enum FileEntryKind
+{
+    File,
+    Folder,
+    Link,
+}
+
+/// <summary>A file, folder or link as the file system describes it (times in UTC). A link is described itself, never what it points to.</summary>
+public sealed record FileEntry(string Path, FileEntryKind Kind, long Length, DateTimeOffset LastWriteTime, FileAttributes Attributes = FileAttributes.Normal)
+{
+    public DateTimeOffset CreationTime { get; init; }
+
+    public DateTimeOffset LastAccessTime { get; init; }
+
+    /// <summary>Where a link points (null when it is no link or the target cannot be read).</summary>
+    public string? LinkTarget { get; init; }
+
+    /// <summary>A link to a folder (junction, directory symlink) – removed as a link, never entered.</summary>
+    public bool IsFolderLink { get; init; }
+
+    public string Name => MachinePath.GetFileName(Path);
+
+    public bool IsFile => Kind == FileEntryKind.File;
+
+    public bool IsFolder => Kind == FileEntryKind.Folder;
+
+    public bool IsLink => Kind == FileEntryKind.Link;
+
+    public bool IsHidden => Attributes.HasFlag(FileAttributes.Hidden);
+
+    public bool IsSystem => Attributes.HasFlag(FileAttributes.System);
+
+    public bool IsReadOnly => Attributes.HasFlag(FileAttributes.ReadOnly);
+}
+
+/// <summary>A drive or volume (the disk analyzer, the overview).</summary>
+public sealed record DriveSpace(string Root, string Label, long TotalBytes, long FreeBytes, bool IsRemovable = false)
+{
+    public long UsedBytes => Math.Max(0, TotalBytes - FreeBytes);
+}
+
+/// <summary>
+/// The files of the machine (<see cref="Machine.Files"/>): the business layer never calls File or Directory itself. <see cref="PhysicalFileSystem"/>
+/// is this computer, <see cref="MemoryFileSystem"/> the demo, the snapshots and the tests.
+///
+/// The rules every implementation keeps:
+///  - nothing ever follows a link: enumeration lists a link as a <see cref="FileEntryKind.Link"/> entry and never enters it; moving or deleting a
+///    link moves or deletes the link, not its target;
+///  - enumeration is lazy (an entry at a time) and cancellable;
+///  - a folder that cannot be read is reported (onError), not thrown, while enumerating;
+///  - "in use" is an <see cref="IOException"/>, "not allowed" an <see cref="UnauthorizedAccessException"/>.
+/// </summary>
+public interface IFileSystem
+{
+    /// <summary>The entry at the path (a link is described itself), or null when there is nothing.</summary>
+    FileEntry? Info(string path);
+
+    bool FileExists(string path);
+
+    bool FolderExists(string path);
+
+    /// <summary>The entries directly in the folder (lazily; nothing when the folder is missing or is a link). Throws when it may not be read.</summary>
+    IEnumerable<FileEntry> List(string folder);
+
+    /// <summary>
+    /// Every entry below the folder (pre-order: a folder before what it holds; links are listed, never entered). A folder that cannot be read
+    /// goes to <paramref name="onError"/> and is left out. Nothing when the folder itself is missing or a link.
+    /// </summary>
+    IEnumerable<FileEntry> Enumerate(string folder, bool recursive = true, Action<string, Exception>? onError = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The size of a file, or of all files below a folder (links count 0 and are not entered).</summary>
+    long SizeOf(string path, CancellationToken cancellationToken = default);
+
+    /// <summary>Creates the folder and every missing folder above it.</summary>
+    void CreateFolder(string path);
+
+    /// <summary>Moves a file or a link (the link itself) to <paramref name="target"/>, whose folder must exist and which must not exist; across volumes copy + delete.</summary>
+    void MoveFile(string source, string target);
+
+    /// <summary>Copies a file (a link is not copied).</summary>
+    void CopyFile(string source, string target, bool overwrite = false);
+
+    /// <summary>Deletes a file or a link (only the link; a read-only file too).</summary>
+    void DeleteFile(string path);
+
+    /// <summary>Deletes the folder when it is empty; false when it is not (or is in use).</summary>
+    bool DeleteEmptyFolder(string path);
+
+    /// <summary>Deletes a folder with everything in it; links inside are deleted as links, never entered.</summary>
+    void DeleteFolder(string path);
+
+    Stream OpenRead(string path);
+
+    byte[] ReadAllBytes(string path);
+
+    string ReadAllText(string path);
+
+    /// <summary>Writes a file (creates its folder when needed, replaces an existing file).</summary>
+    void WriteAllBytes(string path, byte[] bytes);
+
+    /// <summary>Writes a UTF-8 text file (creates its folder when needed, replaces an existing file).</summary>
+    void WriteAllText(string path, string text);
+
+    /// <summary>Appends UTF-8 text (creates the file and its folder when needed).</summary>
+    void AppendAllText(string path, string text);
+
+    /// <summary>The fixed and removable drives / volumes with their size and free space.</summary>
+    IReadOnlyList<DriveSpace> Drives();
+}

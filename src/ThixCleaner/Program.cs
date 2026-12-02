@@ -1,5 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using ThixCleaner.Core.Business;
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
 
 namespace ThixCleaner;
 
@@ -12,15 +15,38 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // The elevated helper run (docs/DESIGN.md › Elevation): executes the job of the normal process, writes its result and ends – no window.
+        var job = Array.IndexOf(args, ElevationService.JobArgument);
+        if (job >= 0)
+        {
+            ProblemReports.Install(showMessageBox: false);
+            return job + 2 < args.Length ? ElevationService.ExecuteJobFile(args[job + 1], args[job + 2]) : 2;
+        }
+
         // First of all: no error ends ThixCleaner without a report (and on Windows a message box).
         var isSnapshot = args.Contains(Snapshot.Argument);
-        ThixCleaner.Core.Infrastructure.ProblemReports.Install(showMessageBox: !args.Contains(SelfTest.Argument) && !isSnapshot);
+        ProblemReports.Install(showMessageBox: !args.Contains(SelfTest.Argument) && !isSnapshot);
 
         // The self test and the snapshots work in a fresh folder of their own (before anything reads the data folder).
         if (args.Contains(SelfTest.Argument) || isSnapshot)
         {
-            Environment.SetEnvironmentVariable(ThixCleaner.Core.Infrastructure.AppPaths.DataDirectoryVariable,
+            Environment.SetEnvironmentVariable(AppPaths.DataDirectoryVariable,
                 Path.Combine(Path.GetTempPath(), isSnapshot ? "thixcleaner-snapshot" : "thixcleaner-self-test", Guid.NewGuid().ToString("N")));
+        }
+        else if (Machine.DemoRequested() is { } demo && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(AppPaths.DataDirectoryVariable)))
+        {
+            // THIXCLEANER_DEMO: the demo computer with a data folder of its own (its history never mixes with the real one). The demo lives in
+            // memory, so its history starts fresh with it: the folder of the last demo goes (unless a demo still runs and holds it).
+            var folder = Path.Combine(Path.GetTempPath(), demo == OsPlatform.MacOS ? "thixcleaner-demo-mac" : "thixcleaner-demo-windows");
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            Environment.SetEnvironmentVariable(AppPaths.DataDirectoryVariable, folder);
         }
 
         // The snapshots draw the windows headless: no screen, no tray, no shortcut, no single-instance check.
