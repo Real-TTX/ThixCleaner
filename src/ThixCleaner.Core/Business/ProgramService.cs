@@ -1,0 +1,563 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
+using ThixCleaner.Core.Platform;
+
+namespace ThixCleaner.Core.Business;
+
+/// <summary>
+/// "Programme" (docs/DESIGN.md › Programs).
+///
+/// Windows: the uninstall entries of HKLM and HKCU (also WOW6432Node) – name, publisher, version, install date, size, the uninstall commands, the
+/// folder; system components and updates (SystemComponent, ParentKeyName, ReleaseType) are hidden. "Deinstallieren" starts the vendor's uninstaller
+/// through the shell of Windows (PowerShell Start-Process: it asks for administrator rights itself when the uninstaller needs them) and records it as a
+/// command – it cannot be undone. "Eintrag entfernen" removes an orphaned entry (its folder and its uninstaller are gone) into the backup.
+///
+/// macOS: the app bundles in /Applications (one level of sub folders too) and ~/Applications with the facts of their Info.plist and their size.
+/// "Deinstallieren" moves the bundle and its leftovers in ~/Library (named after the bundle id) into the backup – revertible; a bundle in
+/// /Applications goes through the elevated helper (it may belong to root).
+///
+/// Every removal is a run of kind Programs; the policy DisableUninstall refuses all of it.
+/// </summary>
+public static class ProgramService
+{
+    public const string UninstallCleanerId = "programs.uninstall";
+    public const string EntryCleanerId = "programs.entry";
+    public const string AppCleanerId = "programs.app";
+    public const string LeftoverCleanerId = "programs.leftovers";
+
+    /// <summary>Exit codes of installers that mean "done, a restart finishes it" (MSI 3010, 1641).</summary>
+    private static readonly int[] RestartCodes = [3010, 1641];
+
+    private static readonly (string Key, InstallScope Scope, bool Is32Bit)[] UninstallKeys =
+    [
+        (@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", InstallScope.AllUsers, false),
+        (@"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", InstallScope.AllUsers, true),
+        (@"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", InstallScope.User, false),
+        (@"HKCU\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", InstallScope.User, true),
+    ];
+
+    /// <summary>The apps of Apple that come from the App Store and can be removed (every other com.apple.* belongs to macOS).</summary>
+    private static readonly string[] RemovableAppleApps =
+    [
+        "com.apple.dt.Xcode", "com.apple.iWork.Pages", "com.apple.iWork.Numbers", "com.apple.iWork.Keynote", "com.apple.garageband10", "com.apple.iMovieApp",
+        "com.apple.FinalCut", "com.apple.logic10", "com.apple.motionapp", "com.apple.Compressor", "com.apple.mainstage3", "com.apple.TestFlight",
+        "com.apple.configurator.ui",
+    ];
+
+    /// <summary>Where the leftovers of an app lie in ~/Library (names of folders below the library, or known folders).</summary>
+    private static readonly string[] LeftoverFolders =
+        ["Application Support", "Caches", "Preferences", "Containers", "Saved Application State", "HTTPStorages", "WebKit", "Logs", "LaunchAgents"];
+
+    // ---- Reading --------------------------------------------------------------------------------------------------
+
+    /// <summary>The installed programs of the machine, by name.</summary>
+    public static async Task<IReadOnlyList<InstalledProgram>> ListAsync(CancellationToken cancellationToken = default)
+    {
+        var programs = Machine.IsWindows
+            ? WindowsPrograms()
+            : await Task.Run(() => MacProgramsAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+        return [.. programs.OrderBy(program => program.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    /// <summary>The folders of the installed programs with their publisher (the startup entries take their publisher from here).</summary>
+    internal static IReadOnlyList<(string Folder, string Publisher)> PublisherFolders()
+    {
+        if (!Machine.IsWindows)
+        {
+            return [];
+        }
+
+        return [.. WindowsPrograms()
+            .Where(program => program.Publisher.Length > 0 && program.InstallLocation.Length > 0 && MachinePath.IsWindowsStyle(program.InstallLocation))
+            .Select(program => (MachinePath.Normalize(program.InstallLocation), program.Publisher))];
+    }
+
+    /// <summary>The leftovers of a macOS app in ~/Library (named after its bundle id; never one of Apple's).</summary>
+    public static IReadOnlyList<ProgramLeftover> LeftoversOf(InstalledProgram program)
+    {
+        var id = program.BundleId;
+        if (!Machine.IsMacOS || id.Length == 0 || id.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase) || Machine.Paths[KnownFolder.Library] is not { } library)
+        {
+            return [];
+        }
+
+        var leftovers = new List<ProgramLeftover>();
+        foreach (var folder in LeftoverFolders.Select(name => MachinePath.Combine(library, name)).Where(Machine.Files.FolderExists))
+        {
+            List<FileEntry> entries;
+            try
+            {
+                entries = [.. Machine.Files.List(folder)];
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var entry in entries.Where(entry => IsNamedAfter(entry.Name, id)))
+            {
+                leftovers.Add(new ProgramLeftover(entry.Path, folder, entry.IsFolder, entry.IsFolder ? Machine.Files.SizeOf(entry.Path) : entry.Length));
+            }
+        }
+
+        return leftovers;
+    }
+
+    // ---- Removing -------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The pre-check for the confirmation: on macOS the bundle and its leftovers go into the backup (over the limit the person decides); on Windows the
+    /// vendor's uninstaller cannot be backed up – "Endgültig".
+    /// </summary>
+    public static BackupPlan PlanUninstall(InstalledProgram program)
+    {
+        if (Machine.IsWindows)
+        {
+            return BackupService.Plan([new BackupNeed(Math.Max(1, program.SizeBytes ?? 1), CanBackUp: false)]);
+        }
+
+        var bundle = program.SizeBytes ?? Machine.Files.SizeOf(program.BundlePath);
+        return BackupService.Plan([new BackupNeed(Math.Max(1, bundle)), .. LeftoversOf(program).Select(leftover => new BackupNeed(Math.Max(1, leftover.Bytes)))]);
+    }
+
+    /// <summary>The pre-check of "Eintrag entfernen" (a registry key: revertible unless "Nichts sichern").</summary>
+    public static BackupPlan PlanRemoveEntry(InstalledProgram program) => BackupService.Plan([new BackupNeed(1024)]);
+
+    /// <summary>
+    /// "Deinstallieren". Windows: the vendor's uninstaller runs (final). macOS: the bundle and its leftovers into the backup (revertible); with the plan
+    /// of <see cref="PlanUninstall"/> and the person's "Ohne Sicherung fortfahren" when it is over the limit.
+    /// </summary>
+    public static async Task<ChangeResult> UninstallAsync(InstalledProgram program, BackupPlan? plan = null, bool allowWithoutBackup = false,
+        CancellationToken cancellationToken = default)
+    {
+        AccessGuard.EnsureUninstallAllowed();
+        var current = await CurrentAsync(program, cancellationToken).ConfigureAwait(false);
+        if (current.IsProtected)
+        {
+            throw new BusinessException(current.ProtectedReason);
+        }
+
+        if (!current.CanUninstall)
+        {
+            throw new BusinessException($"Für „{current.Name}“ gibt es kein Deinstallationsprogramm mehr – „Eintrag entfernen“ räumt den verwaisten Eintrag weg.");
+        }
+
+        return Machine.IsWindows
+            ? await UninstallWindowsAsync(current, cancellationToken).ConfigureAwait(false)
+            : await UninstallMacAsync(current, plan, allowWithoutBackup, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>"Eintrag entfernen" (Windows): the uninstall entry of a program that is gone, into the backup (and registry.reg).</summary>
+    public static async Task<ChangeResult> RemoveEntryAsync(InstalledProgram program, BackupPlan? plan = null, CancellationToken cancellationToken = default)
+    {
+        AccessGuard.EnsureUninstallAllowed();
+        if (!Machine.IsWindows)
+        {
+            throw new BusinessException("Einträge zum Deinstallieren gibt es nur unter Windows.");
+        }
+
+        var current = await CurrentAsync(program, cancellationToken).ConfigureAwait(false);
+        if (!current.CanRemoveEntry)
+        {
+            throw new BusinessException(current.IsProtected
+                ? current.ProtectedReason
+                : $"„{current.Name}“ ist noch installiert – bitte „Deinstallieren“, dann geht der Eintrag mit.");
+        }
+
+        var message = StartupService.WithBackup("Eintrag entfernt – er liegt in der Sicherung und in registry.reg.");
+        var options = new ItemOptions { CleanerId = EntryCleanerId, Kind = RunItemKind.Program, Message = message };
+        var session = BackupService.BeginRun(new RunStart(RunKind.Programs) { Plan = plan });
+        try
+        {
+            await StartupService.ChangeAsync(session, RegistryPath.Hive(current.RegistryKey) == "HKLM", message,
+                [(JobOperation.RemoveRegistryKey(current.RegistryKey, options), () => session.RemoveRegistryKey(current.RegistryKey, options))], cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            session.Complete(RunOutcome.Cancelled, $"Programme: Eintrag „{current.Name}“ – abgebrochen");
+            throw;
+        }
+
+        var done = session.Items.Any(item => item.Outcome == RunItemOutcome.Removed);
+        var run = session.Complete(summary: done ? $"Programme: Eintrag „{current.Name}“ entfernt" : $"Programme: Eintrag „{current.Name}“ nicht entfernt");
+        return new ChangeResult(run, session.Items);
+    }
+
+    /// <summary>"Im Ordner zeigen": the folder of the program (Windows: its folder or its uninstaller; macOS: the bundle) – in Explorer / Finder only on this computer.</summary>
+    public static string Reveal(InstalledProgram program)
+    {
+        var path = RevealPathOf(program) ?? throw new BusinessException($"Zu „{program.Name}“ gibt es keinen Ordner mehr.");
+        if (Machine.IsThisComputer)
+        {
+            FileSystemActions.Reveal(path);
+        }
+
+        return path;
+    }
+
+    /// <summary>What "Im Ordner zeigen" shows (null: nothing exists).</summary>
+    public static string? RevealPathOf(InstalledProgram program)
+    {
+        if (program.BundlePath.Length > 0)
+        {
+            return Machine.Files.FolderExists(program.BundlePath) ? program.BundlePath : null;
+        }
+
+        if (program.InstallLocation.Length > 0 && ExpandedPath(program.InstallLocation) is { } location && Machine.Files.FolderExists(location))
+        {
+            return location;
+        }
+
+        var (uninstaller, _) = WindowsCommand.Split(WindowsCommand.Expand(program.UninstallCommand));
+        return MachinePath.IsWindowsStyle(uninstaller) && Machine.Files.FileExists(uninstaller) ? uninstaller : null;
+    }
+
+    // ---- Windows --------------------------------------------------------------------------------------------------
+
+    private static List<InstalledProgram> WindowsPrograms()
+    {
+        var programs = new List<InstalledProgram>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, scope, is32Bit) in UninstallKeys)
+        {
+            foreach (var name in Machine.Registry.SubKeyNames(key))
+            {
+                if (WindowsProgram(key, scope, is32Bit, name) is { } program && seen.Add($"{program.Name}|{program.Version}|{program.Scope}"))
+                {
+                    programs.Add(program);
+                }
+            }
+        }
+
+        return programs;
+    }
+
+    private static InstalledProgram? WindowsProgram(string root, InstallScope scope, bool is32Bit, string keyName)
+    {
+        var key = RegistryPath.Combine(root, keyName);
+        var values = Machine.Registry.Values(key).GroupBy(value => value.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        string Text(string name) => values.TryGetValue(name, out var value) ? (value.Text ?? value.Number?.ToString(CultureInfo.InvariantCulture) ?? "").Trim() : "";
+        long? Number(string name) => values.TryGetValue(name, out var value)
+            ? value.Number ?? (long.TryParse(value.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null)
+            : null;
+
+        var name = Text("DisplayName");
+        if (name.Length == 0 || Number("SystemComponent") == 1 || Text("ParentKeyName").Length > 0
+            || Text("ReleaseType") is "Update" or "Hotfix" or "Security Update" or "Service Pack")
+        {
+            return null;
+        }
+
+        var uninstall = Text("UninstallString");
+        var quiet = Text("QuietUninstallString");
+        var command = uninstall.Length > 0 ? uninstall : quiet;
+        var (uninstaller, _) = WindowsCommand.Split(WindowsCommand.Expand(command));
+        bool? uninstallerExists = command.Length == 0 ? false
+            : WindowsCommand.IsSystemProgram(uninstaller) || !MachinePath.IsWindowsStyle(uninstaller) ? null
+            : Machine.Files.FileExists(uninstaller);
+        var location = Text("InstallLocation").Trim('"');
+        var expandedLocation = ExpandedPath(location);
+        bool? locationExists = expandedLocation is null ? null : Machine.Files.FolderExists(expandedLocation);
+        var orphaned = uninstallerExists == false && locationExists != true;
+        var self = keyName.Equals("ThixCleaner", StringComparison.OrdinalIgnoreCase) || name.Equals("ThixCleaner", StringComparison.OrdinalIgnoreCase);
+        var noRemove = Number("NoRemove") == 1;
+        var protectedReason = self
+            ? "ThixCleaner deinstallierst du über die Einstellungen von Windows (Apps › Installierte Apps)."
+            : noRemove ? "Der Hersteller lässt dieses Programm hier nicht deinstallieren (NoRemove)." : "";
+        return new InstalledProgram
+        {
+            Id = key,
+            Name = name,
+            Publisher = Text("Publisher"),
+            Version = Text("DisplayVersion"),
+            InstallDate = DateOf(Text("InstallDate")),
+            SizeBytes = Number("EstimatedSize") is > 0 and var kilobytes ? kilobytes * 1024 : null,
+            Scope = scope,
+            RegistryKey = key,
+            Is32Bit = is32Bit,
+            UninstallCommand = uninstall,
+            QuietUninstallCommand = quiet,
+            InstallLocation = location,
+            InstallLocationExists = locationExists,
+            UninstallerExists = uninstallerExists,
+            IsOrphaned = orphaned,
+            IsProtected = protectedReason.Length > 0,
+            ProtectedReason = protectedReason,
+            CanUninstall = protectedReason.Length == 0 && command.Length > 0 && uninstallerExists != false,
+            CanRemoveEntry = orphaned && !self,
+        };
+    }
+
+    /// <summary>
+    /// The vendor's uninstaller, started like Windows' own "Apps" page does: through the shell (PowerShell Start-Process), so it shows its window and asks
+    /// for administrator rights itself when it needs them; the run waits for it (and what it starts). Recorded as a command – final.
+    /// </summary>
+    private static async Task<ChangeResult> UninstallWindowsAsync(InstalledProgram program, CancellationToken cancellationToken)
+    {
+        var command = program.UninstallCommand.Length > 0 ? program.UninstallCommand : program.QuietUninstallCommand;
+        var (uninstaller, arguments) = WindowsCommand.Split(WindowsCommand.Expand(command));
+        var options = new ItemOptions { CleanerId = UninstallCleanerId, Kind = RunItemKind.Program };
+        var description = $"„{program.Name}“ deinstallieren (Deinstallationsprogramm des Herstellers: {MachinePath.GetFileName(uninstaller)})";
+        var session = BackupService.BeginRun(new RunStart(RunKind.Programs));
+        if (Machine.Commands.Find("powershell") is null)
+        {
+            session.Skip(description, "PowerShell fehlt – das Deinstallationsprogramm lässt sich nicht starten.", options);
+        }
+        else
+        {
+            ProcessResult result;
+            try
+            {
+                result = await Machine.Commands.RunAsync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", EncodedCommand(StartScript(uninstaller, arguments))],
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                session.Complete(RunOutcome.Cancelled, $"Programme: „{program.Name}“ – abgebrochen");
+                throw;
+            }
+
+            if (result.ExitCode == ICommandRunner.DeclinedExitCode)
+            {
+                session.Skip(description, "Administratorrechte abgelehnt – nichts deinstalliert.", options);
+            }
+            else
+            {
+                var restart = RestartCodes.Contains(result.ExitCode);
+                var still = Machine.Registry.KeyExists(program.RegistryKey);
+                var message = "Das Deinstallationsprogramm des Herstellers ist gelaufen – endgültig, das lässt sich nicht rückgängig machen."
+                              + (restart ? " Ein Neustart schließt es ab." : "")
+                              + (still && !restart ? " Der Eintrag ist noch da – vielleicht wurde das Deinstallieren abgebrochen." : "");
+                session.RecordCommand(description, restart ? result with { ExitCode = 0 } : result, options with { Message = message });
+            }
+        }
+
+        var done = session.Items.Any(item => item.Outcome == RunItemOutcome.Removed);
+        var run = session.Complete(summary: done ? $"Programme: „{program.Name}“ deinstalliert" : $"Programme: „{program.Name}“ nicht deinstalliert");
+        return new ChangeResult(run, session.Items);
+    }
+
+    /// <summary>The script that starts the uninstaller through the shell and passes its exit code on (1223: the prompt for administrator rights was declined).</summary>
+    internal static string StartScript(string program, string arguments)
+    {
+        var argumentList = arguments.Length > 0 ? $" -ArgumentList {PowerShellText(arguments)}" : "";
+        return string.Join('\n',
+            "$ErrorActionPreference = 'Stop'",
+            "try {",
+            $"  $process = Start-Process -FilePath {PowerShellText(program)}{argumentList} -Wait -PassThru",
+            "  exit $process.ExitCode",
+            "} catch {",
+            "  $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }",
+            "  if ($inner -is [System.ComponentModel.Win32Exception] -and $inner.NativeErrorCode -eq 1223) { exit 1223 }",
+            "  [Console]::Error.WriteLine($_.Exception.Message); exit 1",
+            "}");
+    }
+
+    /// <summary>The script for "powershell -EncodedCommand" (Base64 of UTF-16): no quoting of the command line can break it.</summary>
+    internal static string EncodedCommand(string script) => Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+
+    private static string PowerShellText(string text) => "'" + text.Replace("'", "''") + "'";
+
+    private static string? ExpandedPath(string location)
+    {
+        if (location.Length == 0)
+        {
+            return null;
+        }
+
+        var expanded = WindowsCommand.Expand(location).Trim('"');
+        return MachinePath.IsWindowsStyle(expanded) && !MachinePath.HasRelativeSegments(expanded) ? MachinePath.Normalize(expanded) : null;
+    }
+
+    /// <summary>"20261105" (the usual form), also "2026-11-05" and "11/5/2026".</summary>
+    private static DateTimeOffset? DateOf(string text)
+    {
+        string[] formats = ["yyyyMMdd", "yyyy-MM-dd", "M/d/yyyy", "d.M.yyyy"];
+        return DateTime.TryParseExact(text, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date)
+            ? new DateTimeOffset(date)
+            : null;
+    }
+
+    // ---- macOS ----------------------------------------------------------------------------------------------------
+
+    private static async Task<List<InstalledProgram>> MacProgramsAsync(CancellationToken cancellationToken)
+    {
+        var programs = new List<InstalledProgram>();
+        foreach (var (folder, scope) in new[] { (KnownFolder.Applications, InstallScope.AllUsers), (KnownFolder.UserApplications, InstallScope.User) })
+        {
+            if (Machine.Paths[folder] is not { } root || !Machine.Files.FolderExists(root))
+            {
+                continue;
+            }
+
+            foreach (var bundle in BundlesIn(root))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                programs.Add(await BundleAsync(bundle, scope, cancellationToken).ConfigureAwait(false));
+            }
+        }
+
+        return programs;
+    }
+
+    /// <summary>The .app folders of a folder and of its sub folders that are no bundle ("/Applications/Utilities", a vendor's folder).</summary>
+    private static List<string> BundlesIn(string root)
+    {
+        var bundles = new List<string>();
+        foreach (var entry in SafeList(root).Where(entry => entry.IsFolder))
+        {
+            if (IsBundle(entry.Path))
+            {
+                bundles.Add(entry.Path);
+                continue;
+            }
+
+            bundles.AddRange(SafeList(entry.Path).Where(child => child.IsFolder && IsBundle(child.Path)).Select(child => child.Path));
+        }
+
+        return bundles;
+    }
+
+    private static async Task<InstalledProgram> BundleAsync(string bundle, InstallScope scope, CancellationToken cancellationToken)
+    {
+        var plist = await Plist.ReadAsync(MachinePath.Combine(bundle, "Contents", "Info.plist"), cancellationToken).ConfigureAwait(false);
+        string? Value(string key) => plist is null ? null : Plist.String(plist, key) is { Length: > 0 } text ? text : null;
+        var bundleId = Value("CFBundleIdentifier") ?? "";
+        var name = Value("CFBundleDisplayName") ?? Value("CFBundleName") ?? MachinePath.GetNameWithoutExtension(bundle);
+        var entry = Machine.Files.Info(bundle);
+        var created = entry is { CreationTime: var creation } && creation > DateTimeOffset.MinValue.AddYears(1) ? creation : entry?.LastWriteTime;
+        var protectedReason = bundleId.Equals(AccessPolicy.MacPolicyDomain, StringComparison.OrdinalIgnoreCase)
+            ? "ThixCleaner entfernst du, indem du die App in den Papierkorb legst."
+            : bundleId.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase) && !RemovableAppleApps.Contains(bundleId, StringComparer.OrdinalIgnoreCase)
+                ? "Gehört zu macOS und lässt sich nicht entfernen."
+                : "";
+        return new InstalledProgram
+        {
+            Id = bundle,
+            Name = name,
+            Publisher = StartupService.VendorOf(bundleId),
+            Version = Value("CFBundleShortVersionString") ?? Value("CFBundleVersion") ?? "",
+            InstallDate = created,
+            SizeBytes = Machine.Files.SizeOf(bundle, cancellationToken),
+            Scope = scope,
+            BundleId = bundleId,
+            BundlePath = bundle,
+            Executable = Value("CFBundleExecutable") ?? name,
+            IsProtected = protectedReason.Length > 0,
+            ProtectedReason = protectedReason,
+            CanUninstall = protectedReason.Length == 0,
+        };
+    }
+
+    private static async Task<ChangeResult> UninstallMacAsync(InstalledProgram program, BackupPlan? plan, bool allowWithoutBackup, CancellationToken cancellationToken)
+    {
+        if (program.Executable.Length > 0 && Machine.Processes.IsRunning(program.Executable))
+        {
+            throw new BusinessException($"„{program.Name}“ läuft noch – bitte zuerst beenden.");
+        }
+
+        var leftovers = LeftoversOf(program);
+        var root = MachinePath.GetParent(program.BundlePath)!;
+        var data = JsonSerializer.Serialize(new { program.Name, program.BundleId, program.Version }, CleanerStore.Json);
+        var message = StartupService.WithBackup("Deinstalliert – die App liegt in der Sicherung, „Rückgängig machen“ im Verlauf holt sie zurück.");
+        var options = new ItemOptions { CleanerId = AppCleanerId, Kind = RunItemKind.Program, Message = message, Data = data };
+        var asAdmin = Machine.Paths[KnownFolder.Applications] is { } applications && MachinePath.IsInside(program.BundlePath, applications);
+        var session = BackupService.BeginRun(new RunStart(RunKind.Programs) { Plan = plan, AllowWithoutBackup = allowWithoutBackup });
+        var removed = false;
+        var withLeftovers = 0;
+        try
+        {
+            await StartupService.ChangeAsync(session, asAdmin, message,
+                [(JobOperation.RemoveFolder(program.BundlePath, root, options), () => session.RemoveFolder(program.BundlePath, root, options, cancellationToken))],
+                cancellationToken).ConfigureAwait(false);
+
+            // the leftovers go only with the app: a bundle that stayed (declined, over the limit, in use) keeps its data
+            removed = !Machine.Files.FolderExists(program.BundlePath);
+            foreach (var leftover in removed ? leftovers : [])
+            {
+                var leftoverOptions = new ItemOptions { CleanerId = LeftoverCleanerId, Message = StartupService.WithBackup($"Rest von „{program.Name}“ – in der Sicherung.") };
+                var item = leftover.IsFolder
+                    ? session.RemoveFolder(leftover.Path, leftover.Root, leftoverOptions, cancellationToken)
+                    : session.RemoveFile(leftover.Path, leftover.Root, leftoverOptions);
+                withLeftovers += item.Outcome == RunItemOutcome.Removed ? 1 : 0;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            session.Complete(RunOutcome.Cancelled, $"Programme: „{program.Name}“ – abgebrochen");
+            throw;
+        }
+
+        var summary = !removed ? $"Programme: „{program.Name}“ nicht deinstalliert"
+            : withLeftovers > 0 ? $"Programme: „{program.Name}“ deinstalliert (mit {GermanText.Count(withLeftovers, "Rest", "Resten")})"
+            : $"Programme: „{program.Name}“ deinstalliert";
+        var run = session.Complete(summary: summary);
+        return new ChangeResult(run, session.Items);
+    }
+
+    // ---- Both -----------------------------------------------------------------------------------------------------
+
+    /// <summary>The program as the machine has it now – it must still be in one of the places of this service (a page cannot make it touch anything else).</summary>
+    private static async Task<InstalledProgram> CurrentAsync(InstalledProgram program, CancellationToken cancellationToken)
+    {
+        InstalledProgram? current = null;
+        if (Machine.IsWindows)
+        {
+            var parent = RegistryPath.Parent(program.Id);
+            var place = UninstallKeys.FirstOrDefault(place => parent is not null && RegistryPath.AreEqual(place.Key, parent));
+            if (place.Key is not null && Machine.Registry.KeyExists(program.Id))
+            {
+                current = WindowsProgram(place.Key, place.Scope, place.Is32Bit, RegistryPath.Name(program.Id));
+            }
+        }
+        else if (IsInApplications(program.Id) && Machine.Files.FolderExists(program.Id))
+        {
+            current = await BundleAsync(program.Id, MachinePath.IsInside(program.Id, Machine.Paths[KnownFolder.Applications] ?? "/Applications") ? InstallScope.AllUsers : InstallScope.User,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return current ?? throw new BusinessException($"„{program.Name}“ gibt es nicht mehr – die Liste wird neu eingelesen.");
+    }
+
+    /// <summary>An .app bundle directly in /Applications or ~/Applications, or one folder below.</summary>
+    private static bool IsInApplications(string bundle)
+    {
+        if (!IsBundle(bundle) || MachinePath.HasRelativeSegments(bundle) || MachinePath.GetParent(bundle) is not { } parent)
+        {
+            return false;
+        }
+
+        foreach (var folder in new[] { KnownFolder.Applications, KnownFolder.UserApplications })
+        {
+            if (Machine.Paths[folder] is { } root
+                && (MachinePath.AreEqual(parent, root) || (MachinePath.GetParent(parent) is { } grandParent && MachinePath.AreEqual(grandParent, root) && !IsBundle(parent))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsBundle(string path) => MachinePath.GetExtension(path).Equals(".app", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"com.spotify.client", "com.spotify.client.plist", "com.spotify.client.savedState" – never "com.spotify.clientx".</summary>
+    private static bool IsNamedAfter(string name, string bundleId) =>
+        name.Equals(bundleId, StringComparison.OrdinalIgnoreCase) || name.StartsWith(bundleId + ".", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<FileEntry> SafeList(string folder)
+    {
+        try
+        {
+            return [.. Machine.Files.List(folder)];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+}
