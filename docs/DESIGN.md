@@ -233,8 +233,8 @@ removing from `/Applications`), the backup keeps a record next to the item – `
 had to leave some out says so (`Incomplete`): an entry it does not name is then not known, never given the top's owner), taken before
 anything moves; never in the database or the cloud. An entry whose owner cannot be read then (owned by nobody, or lstat and .NET disagree) is
 recorded as unknown (`OwnedEntry.OwnerUnknown`), never as having the top's owner: a restore leaves it to the owner the restore gives (what the
-user puts back is hers; a folder the helper makes stays root's and the item says so), and alone it never sends a revert to the helper. A revert of the user never moves an item that – or something inside which – belonged to
-another user (or whose record is incomplete), nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
+user puts back is hers; a folder the helper makes stays root's and the item says so), and alone it never sends a revert to the helper.
+A revert of the user never moves an item that – or something inside which – belonged to another user (or whose record is incomplete), nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
 pages ask for the rights as for every such item), so an app of root never comes back as the user's. A backup without a record (made before, or
 the record could not be written) of something in a folder of root is judged by the owners its files kept. The helper puts the item back and
 gives exactly the folders of the item it made again the owner and mode of the record – the top's, or the entry's where one differed – with
