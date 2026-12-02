@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using ThixCleaner.Core.Platform.Mac;
 
 namespace ThixCleaner.Core.Machines;
 
@@ -9,8 +10,9 @@ namespace ThixCleaner.Core.Machines;
 /// Moves and deletes of the elevated helper that no junction or symbolic link swapped in after the check can redirect
 /// (<see cref="PhysicalFileSystem.VerifyEveryPath"/>). Windows: the source is opened without following a link, the system's final path of the
 /// handle must be the path the helper checked, the target's folder likewise (held open, so it cannot be swapped), and the rename or delete goes
-/// through the handles. macOS: the folder of each path must resolve (realpath) to itself – no link above it – right before the rename.
-/// A path that fails is refused with <see cref="UnauthorizedAccessException"/> ("not allowed": the item is skipped).
+/// through the handles. macOS: through descriptors (<see cref="MacVerifiedPaths"/>) – the folder of each path opened from the root without
+/// following a link, checked (F_GETPATH), and the rename or delete relative to it. A path that fails is refused with
+/// <see cref="UnauthorizedAccessException"/> ("not allowed": the item is skipped). The helper exists on Windows and macOS only.
 /// </summary>
 internal static class VerifiedPaths
 {
@@ -31,14 +33,13 @@ internal static class VerifiedPaths
 
     public static void Move(string source, string target, FileEntry entry)
     {
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsMacOS())
         {
-            EnsureRealFolder(Path.GetDirectoryName(source)!);
-            EnsureRealFolder(Path.GetDirectoryName(target)!);
-            File.Move(source, target, overwrite: false);
+            MacVerifiedPaths.Move(source, target, entry);
             return;
         }
 
+        EnsureWindows();
         using var handle = Open(source, DeleteAccess | ReadAttributes | Synchronize, ShareAll, OpenReparsePoint | BackupSemantics);
         EnsureFinalPath(handle, source);
         var folder = Path.GetDirectoryName(target)!;
@@ -58,13 +59,13 @@ internal static class VerifiedPaths
 
     public static void Delete(string path, FileEntry entry)
     {
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsMacOS())
         {
-            EnsureRealFolder(Path.GetDirectoryName(path)!);
-            File.Delete(path);
+            MacVerifiedPaths.Delete(path);
             return;
         }
 
+        EnsureWindows();
         if (entry.IsReadOnly)
         {
             File.SetAttributes(path, entry.Attributes & ~FileAttributes.ReadOnly);
@@ -77,13 +78,12 @@ internal static class VerifiedPaths
 
     public static bool DeleteEmptyFolder(string path)
     {
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsMacOS())
         {
-            EnsureRealFolder(Path.GetDirectoryName(path)!);
-            Directory.Delete(path, recursive: false);
-            return true;
+            return MacVerifiedPaths.DeleteEmptyFolder(path);
         }
 
+        EnsureWindows();
         using var handle = Open(path, DeleteAccess | ReadAttributes | Synchronize, ShareAll, OpenReparsePoint | BackupSemantics);
         EnsureFinalPath(handle, path);
         try
@@ -142,13 +142,12 @@ internal static class VerifiedPaths
         }
     }
 
-    private static void EnsureRealFolder(string folder)
+    /// <summary>The checked calls exist for Windows and macOS (where the helper runs); another system refuses them rather than act on a path.</summary>
+    private static void EnsureWindows()
     {
-        var real = RealPath(folder);
-        var expected = ThroughSystemLinks(Path.GetFullPath(folder)).TrimEnd('/');
-        if (real is null || !string.Equals(real.TrimEnd('/'), expected, StringComparison.Ordinal))
+        if (!OperatingSystem.IsWindows())
         {
-            throw new UnauthorizedAccessException($"{folder} leads to {real}: a link on the way – not followed.");
+            throw new PlatformNotSupportedException("The elevated helper runs on Windows and macOS only.");
         }
     }
 

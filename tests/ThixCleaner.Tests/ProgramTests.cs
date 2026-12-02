@@ -215,10 +215,10 @@ public sealed class ProgramTests : IDisposable
         var reverted = await ProgramService.RevertAsync(result.Run.Id);
         Assert.Equal(6, reverted.Restored);
         Assert.True(Files.FileExists("/Applications/Slack.app/Contents/Info.plist"));
-        var toRoot = Commands.Calls.Where(call => call.Program == "/usr/sbin/chown" && call.Arguments is ["-h", "0:0", ..]).SelectMany(call => call.Arguments.Skip(2)).ToList();
+        var toRoot = Files.OwnerChanges.Where(change => change is { Ids: "0:0", ModeText: "0755" }).Select(change => change.Folder).ToList();
         Assert.Contains("/Applications/Slack.app", toRoot);
         Assert.Contains("/Applications/Slack.app/Contents/Frameworks", toRoot);
-        Assert.Contains(Commands.Calls, call => call.Program == "/bin/chmod" && call.Arguments is ["-h", "0755", ..] && call.Arguments.Contains("/Applications/Slack.app"));
+        Assert.Equal(new UnixOwner(UnixOwner.RootUserId, UnixOwner.RootUserId, Convert.ToInt32("755", 8)), Files.OwnerOf("/Applications/Slack.app"));
         Assert.All(leftovers, leftover => Assert.NotNull(Files.Info(leftover.Path)));
         Assert.Contains(await ProgramService.ListAsync(), program => program.Name == "Slack");
     }

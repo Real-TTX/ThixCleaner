@@ -248,8 +248,9 @@ dotnet run --project src/ThixCleaner
 Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
 
 - **Ein echter Mac fehlt noch:** Besitzer und Rechte, die eine App von root beim Rückgängigmachen zurückbekommt, sind nur auf dem Demo-Mac
-  und in der CI geprüft. Der Hilfsprozess arbeitet auf dem Mac mit Pfaden (jeder direkt vorher geprüft), noch nicht mit geöffneten Ordnern.
-  Speicher und Duplikate holen eine App von root nicht selbst zurück – das macht der Verlauf mit Administratorrechten.
+  und in der CI geprüft. Der Hilfsprozess arbeitet auf dem Mac mit geöffneten, geprüften Ordnern statt mit Pfaden – ausprobiert nur in der CI
+  auf einem Intel-Mac, noch nie auf Apple silicon. Speicher und Duplikate holen eine App von root nicht selbst zurück – das macht der Verlauf
+  mit Administratorrechten.
 - **Registry:** Werte, die .NET nicht lesen kann, werden roh zurückgeschrieben – das ist nur im Speicher getestet, denn auf diesem Computer
   wird nichts geschrieben.
 - **Apps aus Paketen:** ThixCleaner schreibt nur ihren Zustand „State“, nicht `UserEnabledStartupOnce` wie die Windows-Einstellungen.

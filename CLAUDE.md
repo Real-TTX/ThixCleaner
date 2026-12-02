@@ -52,8 +52,10 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   packages, every branch builds, the Mac bundle's Info.plist asks for System Events and its signature keeps the permissions, the
   LaunchAgent starts the app only while it is there and is repaired after a move), `MachineTests` (paths of both systems, the file system
   in memory, real files in a sandbox into the backup and back, a junction / symbolic link never entered, the registry snapshot and .reg,
-  the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles on real files – a folder
-  swapped for a link leads nowhere; the drive and free space of a folder not made yet), `BackupTests` (every SafetyGuard rule – also device
+  the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles (Windows) or descriptors (macOS) on
+  real files – a folder swapped for a link leads nowhere; on a Mac also its folders made, files written (a hard or symbolic link in their place
+  replaced, never written into; an append to one refused) and owners given through descriptors, a link above refused, and a small file read as
+  data never through a link or a FIFO; the drive and free space of a folder not made yet), `BackupTests` (every SafetyGuard rule – also device
   paths, local admin shares and links above a chosen folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
   backup's drive (a shortfall answered like the limit, also by a run without a plan and by the elevated helper's part, the drive named;
   1 GB or 5 % stays free), pruning (a failed
@@ -65,10 +67,12 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   macOS it gives back only the folders it made, the deepest first), an interrupted run (a folder removed half way is in the run and comes back), empty folders
   into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
   decomposed umlauts of a Mac, an app removed whole or not at all), `OwnershipTests` (the owners of macOS: the helper's record next to the item,
-  a user revert of an item of root or into a folder the user may not write waits for the helper, the helper's chown -h / chmod -h of exactly the
-  folders it made, level by level from the deepest (nothing handed over lies on the way of a later call), never a set-id bit, a record of
-  another item or a link not read, an incomplete record or an entry it cannot give leaves those folders as made and says so, a declined
-  prompt, a backup without a record, Windows untouched, batches; the lstat of this computer read in the sandbox only on a Mac), `FoundationTests` (store and tombstones, "Standard", the
+  a user revert of an item of root or into a folder the user may not write waits for the helper, the helper's owner changes of exactly the
+  folders it made (`IFileSystem.ChangeFolderOwner`, played by `MemoryFileSystem.OwnerChanges`), from the deepest up (nothing handed over lies on
+  the way of a later call), never a set-id bit, never a link or a file, a record of another item, a link, a folder, a file of another account
+  or a too big one not read, an owner that could not be read (nobody) recorded as unknown and left to the restore, an incomplete record or an
+  entry it cannot give leaves those folders as made and says so, a declined prompt, a backup without a record, Windows untouched; the lstat of
+  this computer read in the sandbox only on a Mac), `FoundationTests` (store and tombstones, "Standard", the
   checks of the services, the policies, the catalog tree, the history, the samples).
   The areas: `CatalogTests` (ids unique and described; every browser with cache / cookies / history / session, its risk, blocking processes
   and revertibility; developer, admin and caution cleaners never selected by default; every root of both demos inside its known folder and
@@ -172,7 +176,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          Machine (static: Files, Registry, Processes, Commands, Paths, Platform, IsElevated, ComputerName, IsDemo, BackupFolder;
                          UseThisComputer / UseDemo / Use) + MachineContext (ThisComputer, InMemory), OsPlatform, MachinePath + Wildcard (paths of
                          both systems), IFileSystem + FileEntry + DriveSpace (DriveOf: the drive of a path with its free space) + UnixOwner
-                         (PhysicalFileSystem + VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
+                         (PhysicalFileSystem + VerifiedPaths: the checked handles / descriptors of the helper, MemoryFileSystem + OwnerChange),
+                         IRegistry + RegistryValue +
                          RegistryPath + RegistrySnapshots + IncompleteSnapshotException (WindowsRegistry: the kinds .NET cannot read raw through
                          RegQueryValueEx / RegSetValueEx, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
@@ -246,7 +251,9 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          RunLock (running.lock: a run alive in another process)
   Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper),
                          Windows/PackageResources ("ms-resource:" names of packaged apps), Mac/ObjC, Mac/MacTrash, Mac/MacOwner (lstat and access
-                         of macOS)
+                         of macOS), Mac/MacVerifiedPaths (the helper's descriptors: folders opened from the root with O_NOFOLLOW and checked by
+                         F_GETPATH, renameatx_np / unlinkat / mkdirat / fchown / fchmod relative to them, files replaced by a rename, a small
+                         file read with O_NOFOLLOW | O_NONBLOCK)
 src/ThixCleaner          (Avalonia app)
   App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
                          Program handles --elevated-job, --clean and --health-check before Avalonia
@@ -360,15 +367,15 @@ file, one test file per area.
   app of root from /Applications in "Programme" (e.g. one of the App Store; `ls -le@`/`stat -f '%Su:%Sg %Sp'` before), look at
   `items/<id>/<App>.app.owner.json` in its backup, then "Rückgängig machen": the system must ask for the password, and the app must come back
   with its owner, group and mode as before (also a folder of it with another owner); a revert of the user's own caches must not ask.
-- **Paths, not handles, on macOS** (the helper's moves, its chown -h / chmod -h of the folders it made, the give-back of the backup folders):
-  each is checked right before (realpath, a real folder), and owners are given from the deepest folder up, so nothing handed over lies on the
-  way of a later call – but each call still takes a path. A process of the user that swaps a folder above the item it may write (its home, /Applications for an
-  administrator, the backup's own items/) at exactly that moment could still redirect one call. Closing it needs fchownat / fchmodat / renameat
-  relative to a folder opened with O_NOFOLLOW whose path was checked (F_GETPATH).
+- **Needs a real Mac (and Apple silicon): the helper's descriptors** (`MacVerifiedPaths`, DESIGN.md › Elevation). Tried on real files only in
+  the macOS job of CI, which runs on Intel (x64). fcntl and openat are variadic: on Apple silicon their declarations fill the free registers so
+  the argument goes on the stack, as Apple's arm64 ABI wants – that variant has never run. F_GETPATH is expected to spell a firmlinked place
+  (/Users, /Applications, /private) as realpath does; if it does not, the helper refuses every path (it never acts on a wrong one).
 - **Smaller macOS points:** Speicher and Duplikate revert only as the user – an item that needs the helper (of root) shows "nicht – siehe
   Verlauf", and Verlauf asks for the rights. A rule's item in a folder of root goes to the helper even when every file in it is the user's (one
-  password prompt more). `MacOwnership.Load` opens the record by path after checking it (a FIFO swapped in at that moment could block the
-  helper). An entry whose owner cannot be read when the record is taken (uid nobody, or lstat and .NET disagree) counts as having the top's owner.
+  password prompt more). The helper still reads its job file (checked by its hash) and, after a failure, its partial result by path: a FIFO
+  swapped in there by a process of the user could block that helper run (it acts on nothing through it). A folder of an item whose owner could
+  not be read when the record was taken (nobody) comes back with the owner of the restore, not its own.
 - **Windows registry, raw kinds:** the raw write-back (RegSetValueEx of `RegistryKind.Raw`) is tested only with `MemoryRegistry` – nothing may
   be written to this computer; the raw read side was checked read-only. A DWORD or QWORD shorter than its size is written back at full size
   (kept as its number on purpose: the registry cleaner checks numbers such as SystemComponent=1). A key that is itself a registry link is not
