@@ -161,7 +161,31 @@ public sealed class HistoryPage : UserControl, IPage
         new("main-run", window => ShowMorning(window, RunDetailView.OverviewTab)) { Leave = window => window.HistoryPage.ShowList() },
         new("main-run-items", window => ShowMorning(window, RunDetailView.ItemsTab)) { Leave = window => window.HistoryPage.ShowList() },
         new("main-run-protocol", window => ShowMorning(window, RunDetailView.ProtocolTab)) { Leave = window => window.HistoryPage.ShowList() },
+        // the question before a run goes back – "Rückgängig machen" here and the tray's "Letzten Lauf rückgängig machen" ask it alike (the dialog alone)
+        new("dialog-revert-question", ShowRevertQuestion)
+        {
+            Capture = window => window.OwnedWindows.OfType<Dialogs.ConfirmDialog>().LastOrDefault(),
+            Leave = window =>
+            {
+                foreach (var dialog in window.OwnedWindows.OfType<Dialogs.ConfirmDialog>().ToList())
+                {
+                    dialog.Close();
+                }
+            },
+        },
     ];
+
+    /// <summary>The question of the tray's "Letzten Lauf rückgängig machen" for the newest run that can go back (the demo's clean of this morning).</summary>
+    private static void ShowRevertQuestion(MainWindow window)
+    {
+        if (HistoryService.LastRevertibleRun() is not { } run)
+        {
+            return;
+        }
+
+        var question = RunDetailView.RevertQuestion(run);
+        _ = Dialogs.ConfirmDialog.AskAsync(window, question.Title, question.Message, question.ConfirmText, question.IsDestructive);
+    }
 
     public void Refresh()
     {

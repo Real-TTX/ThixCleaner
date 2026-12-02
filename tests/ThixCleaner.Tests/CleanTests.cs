@@ -590,8 +590,118 @@ public sealed class CleanTests : IDisposable
         Assert.Empty(ProblemReports.TakeUnseen());
     }
 
-    /// <summary>The files of a machine, one member of which fails with an error nobody expects (InvalidOperationException).</summary>
-    private sealed class BrokenFiles(IFileSystem inner, string brokenMember) : IFileSystem
+    [Fact]
+    public async Task A_real_second_ThixCleaner_process_on_the_demo_computer_waits_for_the_lock_and_ends_with_the_exit_code_busy()
+    {
+        // the program of this build as its own process ("dotnet ThixCleaner.dll"), on the DEMO computer with a data folder of this test – never on
+        // this computer: the health check (it only reads) must name the demo computer first, else nothing else is started
+        var program = Path.Combine(AppContext.BaseDirectory, "ThixCleaner.dll");
+        if (!File.Exists(program) || !File.Exists(Path.ChangeExtension(program, ".runtimeconfig.json")))
+        {
+            return;
+        }
+
+        var folder = Path.Combine(_data.Folder, "second-process");
+        Directory.CreateDirectory(folder);
+        var demo = OperatingSystem.IsMacOS() ? DemoMachine.MacComputerName : DemoMachine.WindowsComputerName;
+        var health = await RunThixCleanerAsync(program, folder, CleanCommand.HealthCheckArgument);
+        Assert.True(health.ExitCode == 0, health.Output);
+        Assert.Contains($"Zustandsprüfung von {demo}", health.Output, StringComparison.Ordinal);
+
+        // this process holds the lock of that data folder (a run in the window): the other one cleans nothing and says why
+        using (new WorkLock(folder).TryTake("Reinigung") ?? throw new InvalidOperationException("The lock of the test's own folder is taken."))
+        {
+            var clean = await RunThixCleanerAsync(program, folder, CleanCommand.CleanArgument);
+            Assert.True(clean.ExitCode == CleanCommand.BusyExitCode, clean.Output);
+            Assert.Contains($"ThixCleaner reinigt {demo}", clean.Output, StringComparison.Ordinal);
+            Assert.Contains(RunBusyException.Text, clean.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("bereinigt", clean.Output, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_failure_before_a_run_has_its_session_leaves_no_run_in_progress_and_no_lock_behind()
+    {
+        // a database that fails as a clean begins (a table gone – what a locked or damaged database answers): after the analysis, before any file
+        Machine.UseDemo(OsPlatform.Windows);
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        var files = Machine.Files.Enumerate(temp).Where(entry => entry.IsFile).Select(entry => entry.Path).ToList();
+        var scan = ScanOf("win.system.temp");
+        Assert.True(scan.TotalBytes > 0);
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs); // the database is there with every table
+        void Drop(EntityKind kind)
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = AppPaths.DatabaseFile, Pooling = false }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"DROP TABLE {EntityKinds.Table(kind)}";
+            command.ExecuteNonQuery();
+        }
+
+        void NothingInProgress()
+        {
+            Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+            Assert.False(BackupService.HasActiveRuns); // an update would wait for it forever
+            Assert.False(WorkLock.Current.IsHeld); // every run, revert and pruning of every process would be refused until a restart
+            Assert.False(BackupService.IsAnyRunActive()); // the schedule would wait for ever, "--clean" would end "busy"
+            Assert.All(files, file => Assert.True(Machine.Files.FileExists(file), file));
+        }
+
+        // the kept cookies of the clean
+        Drop(EntityKind.CookieKeep);
+        await Assert.ThrowsAsync<SqliteException>(() => CleanService.CleanAsync(scan));
+        NothingInProgress();
+
+        // the exclusions every run reads as it begins
+        Drop(EntityKind.Exclusion);
+        Assert.Throws<SqliteException>(() => BackupService.BeginRun(new RunStart(RunKind.Clean)));
+        NothingInProgress();
+    }
+
+    /// <summary>
+    /// "dotnet ThixCleaner.dll &lt;argument&gt;" as a process of its own: THIXCLEANER_DEMO (the demo computer of this system) and THIXCLEANER_DATA_DIR
+    /// (<paramref name="folder"/>); its exit code and what it wrote. Killed after a minute.
+    /// </summary>
+    private static async Task<(int ExitCode, string Output)> RunThixCleanerAsync(string program, string folder, string argument)
+    {
+        var host = Environment.ProcessPath is { } path && Path.GetFileNameWithoutExtension(path).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? path
+            : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } dotnet ? dotnet
+            : "dotnet";
+        var start = new System.Diagnostics.ProcessStartInfo(host)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        start.ArgumentList.Add(program);
+        start.ArgumentList.Add(argument);
+        start.Environment[Machine.DemoVariable] = OperatingSystem.IsMacOS() ? "mac" : "windows";
+        start.Environment[AppPaths.DataDirectoryVariable] = folder;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+
+        return (process.ExitCode, await output + await error);
+    }
+
+    /// <summary>
+    /// The files of a machine, one member of which fails with an error nobody expects (InvalidOperationException) – or, with <paramref name="instead"/>,
+    /// does that first and then works (something another process does in the middle of an analysis).
+    /// </summary>
+    internal sealed class BrokenFiles(IFileSystem inner, string brokenMember, Action? instead = null) : IFileSystem
     {
         public FileEntry? Info(string path) => inner.Info(path);
 
@@ -638,7 +748,21 @@ public sealed class CleanTests : IDisposable
 
         public string? FinalPath(string path) => inner.FinalPath(path);
 
-        private IEnumerable<FileEntry>? Check(string member) => member == brokenMember ? throw new InvalidOperationException("Platte kaputt") : null;
+        private IEnumerable<FileEntry>? Check(string member)
+        {
+            if (member != brokenMember)
+            {
+                return null;
+            }
+
+            if (instead is null)
+            {
+                throw new InvalidOperationException("Platte kaputt");
+            }
+
+            instead();
+            return null;
+        }
     }
 
     [Fact]
@@ -1075,6 +1199,80 @@ public sealed class CleanUiTests
     }
 
     [AvaloniaFact]
+    public async Task The_menu_the_tray_shows_is_ready_again_when_a_revert_or_a_release_of_backups_on_another_thread_ends()
+    {
+        using var data = new TestData();
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        var files = (MemoryFileSystem)Machine.Files;
+        CleanRun CleanAt(DateTimeOffset at, string name)
+        {
+            AppClock.Pin(at);
+            files.AddFile(MachinePath.Combine(temp, name), 1024);
+            var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+            session.RemoveFile(MachinePath.Combine(temp, name), temp);
+            return session.Complete();
+        }
+
+        // a clean of yesterday, and one of ten days ago whose backup expired (not released yet)
+        var now = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
+        var recent = CleanAt(now.AddDays(-1), "recent.tmp");
+        CleanAt(now.AddDays(-10), "old.tmp");
+        AppClock.Pin(now);
+        using var tray = new Tray.TrayIcon(App.Instance);
+        List<NativeMenuItem> Shown() => [.. tray.ShownMenu.Items.OfType<NativeMenuItem>()];
+        string ShownState() => Shown()[1].Header ?? "";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Bereit", ShownState());
+
+        // the work on another thread is held at its first change of data – it still holds the lock of runs and reverts then, so the refresh of that
+        // change rightly shows "Ein Lauf ist im Gange"; nobody opens the menu or waits for the tray's watch of 30 seconds
+        var uiThread = Environment.CurrentManagedThreadId;
+        var holdNext = 0;
+        using var reached = new SemaphoreSlim(0);
+        using var goOn = new SemaphoreSlim(0);
+        void HoldFirstChange(object? sender, DataChange change)
+        {
+            if (Environment.CurrentManagedThreadId != uiThread && change.Kind == EntityKind.Run && Interlocked.Exchange(ref holdNext, 0) == 1)
+            {
+                reached.Release();
+                goOn.Wait(TimeSpan.FromSeconds(30));
+            }
+        }
+
+        async Task FollowsAsync<T>(Func<T> work)
+        {
+            Interlocked.Exchange(ref holdNext, 1);
+            var running = Task.Run(work);
+            Assert.True(await reached.WaitAsync(TimeSpan.FromSeconds(30)));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Ein Lauf ist im Gange", ShownState());
+            goOn.Release();
+            await running;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Bereit", ShownState());
+            Assert.True(Shown().Single(item => item.Header == "Jetzt reinigen").IsEnabled);
+        }
+
+        DataEvents.Changed += HoldFirstChange;
+        try
+        {
+            // a revert as Speicher, Duplikate and App-Reste do it (and the helper's part of every revert): on another thread
+            await FollowsAsync(() => RevertService.RevertRun(recent.Id));
+            Assert.True(files.FileExists(MachinePath.Combine(temp, "recent.tmp")));
+
+            // the release of expired backups every hour (and the housekeeping at the start)
+            await FollowsAsync(BackupService.PruneWhenIdle);
+            Assert.Equal(1, HistoryService.Runs(new RunQuery()).Runs.Count(run => run.BackupState == BackupState.Expired));
+        }
+        finally
+        {
+            DataEvents.Changed -= HoldFirstChange;
+            goOn.Release();
+            AppClock.Pin(null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task A_run_of_another_ThixCleaner_process_holds_the_schedule_the_tray_and_the_pruning()
     {
         using var data = new TestData();
@@ -1180,6 +1378,102 @@ public sealed class CleanUiTests
 
         await scheduler.PruneAsync();
         Assert.Equal(BackupState.Expired, StateOf());
+        AppClock.Pin(null);
+    }
+
+    [AvaloniaFact]
+    public async Task A_run_another_process_began_during_the_analysis_wins_the_lock_and_the_schedule_the_command_line_the_tray_and_the_window_wait()
+    {
+        using var data = new TestData();
+        DateTimeOffset Local(int day, int hour, int minute = 0) => new(new DateTime(2026, 12, day, hour, minute, 0, DateTimeKind.Local));
+        AppClock.Pin(Local(1, 6));
+        ProfileService.Create(new ProfileInput
+        {
+            Name = "Morgens",
+            Schedule = new Schedule { Kind = ScheduleKind.Daily, Time = new TimeOnly(7, 0) },
+            SelectedCleanerIds = ["win.system.crashdumps"],
+            Quiet = true,
+        });
+        var files = (MemoryFileSystem)Machine.Files;
+        var dump = MachinePath.Combine(Machine.Paths[KnownFolder.LocalAppData]!, "CrashDumps", "app.dmp");
+        files.AddFile(dump, 4096);
+        AppClock.Pin(Local(2, 9));
+
+        // another ThixCleaner process with this data folder ("--clean" of a task, a second lock holder): it begins its run while this process
+        // analyses – after every look this process took
+        var other = new WorkLock(AppPaths.DataDirectory);
+        IDisposable? held = null;
+        var beginsDuringAnalysis = true;
+        var memory = Machine.Current;
+        Machine.Use(memory with
+        {
+            Files = new CleanTests.BrokenFiles(memory.Files, nameof(IFileSystem.Enumerate), () =>
+            {
+                if (beginsDuringAnalysis)
+                {
+                    held ??= other.TryTake("Reinigung");
+                }
+            }),
+        });
+        void LetGo()
+        {
+            held?.Dispose();
+            held = null;
+        }
+
+        // the schedule: no run, no word to the person – the profile stays due and waits for the next tick
+        using var scheduler = new Scheduler(App.Instance, atLogin: false);
+        await scheduler.RunDueAsync();
+        Assert.NotNull(held);
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+        Assert.True(scheduler.IsWaiting);
+        Assert.True(files.FileExists(dump));
+
+        // "--clean": the exit code "busy" – the other run seen before the analysis, and one that began during it
+        var before = new StringWriter();
+        Assert.Equal(CleanCommand.BusyExitCode, CleanCommand.Run([CleanCommand.CleanArgument, "Morgens"], before));
+        Assert.Contains(RunBusyException.Text, before.ToString(), StringComparison.Ordinal);
+        LetGo();
+        var during = new StringWriter();
+        Assert.Equal(CleanCommand.BusyExitCode, CleanCommand.Run([CleanCommand.CleanArgument, "Morgens"], during));
+        Assert.NotNull(held);
+        Assert.Contains(RunBusyException.Text, during.ToString(), StringComparison.Ordinal);
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+
+        // the tray's "Jetzt reinigen": a note with the same words
+        using (var tray = new Tray.TrayIcon(App.Instance))
+        {
+            tray.Confirm = _ => Task.FromResult(true);
+            await tray.CleanNowAsync();
+            Assert.Equal(("Nicht bereinigt", RunBusyException.Text), tray.LastNotification);
+        }
+
+        // the window: a note (no error), and the page stays on its analysis to try again
+        LetGo();
+        SettingsService.Update(settings => settings with { ConfirmBeforeCleaning = false });
+        var window = Open();
+        window.Show(Section.Clean);
+        var page = window.CleanPage;
+        page.Choose(["win.system.crashdumps"]);
+        _ = page.AnalyseAsync();
+        WaitUntil(window, () => page.Scan is not null);
+        Assert.NotNull(held);
+        await page.CleanAsync();
+        Settle(window);
+        Assert.Equal(RunBusyException.Text, page.Message.Text);
+        Assert.Equal(InfoSeverity.Warning, page.Message.Severity);
+        Assert.True(page.CleanButton.IsEnabled);
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+        window.Close();
+
+        // the other process is done: the next tick runs the profile (a refusal by the lock is no failure that waits for the next due moment)
+        beginsDuringAnalysis = false;
+        LetGo();
+        AppClock.Pin(Local(2, 9, 1));
+        await scheduler.RunDueAsync();
+        Assert.Equal("Morgens", Assert.Single(HistoryService.Runs(new RunQuery()).Runs).ProfileName);
+        Assert.False(scheduler.IsWaiting);
+        Assert.False(files.FileExists(dump));
         AppClock.Pin(null);
     }
 

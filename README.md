@@ -17,6 +17,10 @@ Sicherung, damit du es zurückholen kannst.**
 |---|---|
 | ![Die Bereiche als Baum, daneben die Funde der Analyse](docs/images/main-clean-light.png) | ![Die Frage vor dem Reinigen: was in die Sicherung kommt, was endgültig ist, was übersprungen wird](docs/images/main-clean-confirm-light.png) |
 
+| Kein Platz mehr für die Sicherung | Letzten Lauf rückgängig machen |
+|---|---|
+| ![Die Frage vor dem Reinigen, wenn das Laufwerk der Sicherung fast voll ist: was nicht mehr hineinpasst, „Ohne Sicherung fortfahren“](docs/images/main-clean-confirm-drive-full-light.png) | ![Die Frage vor dem Rückgängigmachen, im Verlauf und im Infobereich: welcher Lauf, was zurückkommt](docs/images/dialog-revert-question-light.png) |
+
 | Verlauf | Ein Lauf |
 |---|---|
 | ![Jeder Lauf mit Art, Profil, Größe und Sicherung, auch die anderer Geräte](docs/images/main-history-light.png) | ![Ein Lauf mit Übersicht, Elementen und Protokoll, „Rückgängig machen“](docs/images/main-run-light.png) |
@@ -81,10 +85,11 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
 - **Speicher**: was den Platz belegt – je Laufwerk belegt und frei, dann nach Art (Bilder, Musik, Videos, Dokumente, Archive,
   Installationsdateien, Programme, Sonstige), die größten Ordner (mit allem darin) und die größten Dateien; Verknüpfungen werden nie
   verfolgt, nicht lesbare Ordner werden gezählt. „Im Ordner zeigen“ und „Entfernen“ – alles kommt zuerst in die Sicherung und lässt sich
-  rückgängig machen; Laufwerke, Systemordner, Programmordner und Systemdateien bleiben immer.
+  rückgängig machen – was dafür Administratorrechte braucht (auf dem Mac etwas von root), nach einer Rückfrage wie im Verlauf; Laufwerke,
+  Systemordner, Programmordner und Systemdateien bleiben immer.
 - **Duplikate**: gleiche Dateien in mehreren Ordnern finden – nach Name, Größe, Datum und Inhalt (SHA-256, nur bei gleich großen Dateien),
   mit Mindestgröße, versteckte und Systemdateien übersprungen; „Alle außer der neuesten / ältesten / im ersten Ordner“ auswählen, von jeder
-  Gruppe bleibt immer mindestens eine Datei; Entfernen in die Sicherung, „Rückgängig machen“.
+  Gruppe bleibt immer mindestens eine Datei; Entfernen in die Sicherung, „Rückgängig machen“ (mit Administratorrechten, wo nötig).
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
   Art, Gerät und Sicherung. **Rückgängig machen** – den ganzen Lauf oder einzelne Elemente; ist ein Platz inzwischen belegt, kommt die Datei
   daneben als „… (wiederhergestellt)“; ein Eintrag des Papierkorbs steht mit seinem ursprünglichen Namen da und kommt nur als Ganzes zurück.
@@ -97,10 +102,11 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
 - **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start), die smarte
   Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
   Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“ (fragt vorher wie der Verlauf, was
-  zurückkommt und was nicht). Läuft gerade ein anderer Lauf – im Fenster oder `--clean` einer Aufgabe –, wartet ein fälliges Profil bis zur
-  nächsten Minute, und der Infobereich sagt „Ein Lauf ist im Gange“.
-- **Kommandozeile:** `ThixCleaner --clean [Profil]` reinigt ohne Fenster (Exit-Code 0; 1 bei Fehlern oder wenn ThixCleaner gerade
-  anderswo reinigt; 2 Profil unbekannt; 3 abgebrochen, auch mit Strg+C), `ThixCleaner --health-check` gibt die Zustandsprüfung aus. Ein
+  zurückkommt und was nicht). Läuft gerade ein anderer Lauf oder ein Rückgängigmachen – im Fenster, im Infobereich oder `--clean` einer
+  Aufgabe –, wartet ein fälliges Profil bis zur nächsten Minute, und der Infobereich sagt „Ein Lauf ist im Gange“.
+- **Kommandozeile:** `ThixCleaner --clean [Profil]` reinigt ohne Fenster (Exit-Code 0; 1 bei Fehlern; 2 Profil unbekannt; 3 abgebrochen,
+  auch mit Strg+C; 4 belegt – gerade läuft ein anderer Lauf oder ein Rückgängigmachen von ThixCleaner, es wurde nichts gereinigt, eine
+  Aufgabe versucht es beim nächsten Mal wieder), `ThixCleaner --health-check` gibt die Zustandsprüfung aus. Ein
   unerwarteter Fehler landet auf stderr und mit allen Einzelheiten in `logs/command-line-<Datum>.log` im Datenordner (Exit-Code 1) – nie als
   Fehlerbericht im Fenster.
 
@@ -113,6 +119,10 @@ Reinigungen deiner anderen Geräte.
   verschoben, Registry-Werte vorher exportiert. Sicherungen laufen nach 7 Tagen oder ab 10 GB ab (einstellbar) und füllen nie ihr
   Laufwerk: was dort keinen Platz mehr hat (1 GB, auf einem kleinen Laufwerk 5 %, bleibt frei), behandelt die Frage wie die Grenze und
   nennt das Laufwerk. Vor jeder Aktion steht, ob sie sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“).
+- **Eins nach dem anderen:** Reinigen, Beheben, Entfernen, Rückgängigmachen und das Aufräumen der Sicherungen laufen nie gleichzeitig – auch
+  nicht zwischen Fenster, Infobereich, Zeitplan und `--clean` einer Aufgabe. Was gerade warten muss, sagt es („Ein anderer Lauf oder ein
+  Rückgängigmachen ist gerade im Gange …“); der Zeitplan versucht es in der nächsten Minute wieder. Stürzt ein ThixCleaner ab, gibt Windows
+  bzw. macOS seine Sperre sofort frei.
 - **Kein Lauf wird mittendrin abgeschnitten:** ein Update wartet, bis er fertig ist; „Beenden“ wartet, bis der Lauf sauber zu Ende ist (ein
   Lauf des Zeitplans endet dann als „Abgebrochen“). Stürzt ThixCleaner doch ab, schließt der nächste Start den Lauf als „Abgebrochen“ – mit
   allem, was schon in der Sicherung liegt, auch dem Teil des Hilfsprozesses mit Administratorrechten.
@@ -249,9 +259,8 @@ Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
 
 - **Ein echter Mac fehlt noch:** Besitzer und Rechte, die eine App von root beim Rückgängigmachen zurückbekommt, sind nur auf dem Demo-Mac
   und in der CI geprüft. Der Hilfsprozess arbeitet auf dem Mac mit Pfaden (jeder direkt vorher geprüft), noch nicht mit geöffneten Ordnern.
-  Speicher und Duplikate holen eine App von root nicht selbst zurück – das macht der Verlauf mit Administratorrechten.
 - **Registry:** Werte, die .NET nicht lesen kann, werden roh zurückgeschrieben – das ist nur im Speicher getestet, denn auf diesem Computer
   wird nichts geschrieben.
-- **Apps aus Paketen:** ThixCleaner schreibt nur ihren Zustand „State“, nicht `UserEnabledStartupOnce` wie die Windows-Einstellungen.
-- **Läufe nebeneinander:** der Zeitplan prüft vor seiner Analyse, ob gerade ein anderer Lauf läuft, nicht erst beim Start; ein Rückgängigmachen
-  im Fenster sieht er nicht. Beides ist im Verlauf und in der Sicherung, nichts geht verloren.
+- **Apps aus Paketen:** ThixCleaner schreibt wie der Task-Manager nur ihren Zustand „State“. `UserEnabledStartupOnce`, das die
+  Windows-Einstellungen zusätzlich setzen, bleibt bewusst unangetastet, solange seine Wirkung nicht dokumentiert ist. Gibt PowerShell keine
+  Liste der App-Pakete zurück (eingeschränkter Sprachmodus), sagt die Seite Autostart das.

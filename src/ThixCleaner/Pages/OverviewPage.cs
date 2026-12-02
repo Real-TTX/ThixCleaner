@@ -208,7 +208,7 @@ public sealed class OverviewPage : UserControl, IPage
         catch (BusinessException exception)
         {
             _busy = false;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
             ShowStart();
         }
     }
@@ -277,7 +277,7 @@ public sealed class OverviewPage : UserControl, IPage
         catch (BusinessException exception)
         {
             _busy = false;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
             ShowReport(report);
         }
     }
@@ -315,12 +315,8 @@ public sealed class OverviewPage : UserControl, IPage
         var id = _cleaned.Id;
         try
         {
-            var result = RevertService.RevertRun(id);
-            if (result.NeedsAdmin.Count > 0)
-            {
-                result = await RevertService.RevertElevatedAsync(id, result.NeedsAdmin);
-            }
-
+            // as the user, what needs administrator rights through the helper (the system asks) – the result counts both
+            var result = await RunRevert.AllAsync(id);
             _message.Show(result.Failed == 0
                 ? $"Wiederhergestellt: {Texts.Count(result.Restored, "Element", "Elemente")}."
                 : $"{Texts.Count(result.Restored, "Element", "Elemente")} wiederhergestellt, {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf.",
@@ -329,7 +325,7 @@ public sealed class OverviewPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
     }
 
@@ -354,7 +350,7 @@ public sealed class OverviewPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
 
         LoadFoot();

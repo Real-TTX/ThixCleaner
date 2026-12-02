@@ -4,7 +4,19 @@ namespace ThixCleaner.Core.Models;
 /// A rule of the business layer was not met (validation, permission, state). The message is German and meant for the
 /// user; <see cref="Field"/> names the input it belongs to, so the UI can show it right there.
 /// </summary>
-public sealed class BusinessException(string message, string? field = null) : Exception(message)
+public class BusinessException(string message, string? field = null) : Exception(message)
 {
     public string? Field { get; } = field;
+}
+
+/// <summary>
+/// Another run or revert holds the data folder right now – in this process or in another ThixCleaner process (the window, the tray, the schedule,
+/// "--clean" of a task): runs and reverts are one at a time (<see cref="Business.BackupService.BeginRun"/>, <see cref="Business.BackupService.BeginRevert"/>).
+/// Nothing was changed; the same action can simply be tried again later (the schedule waits for its next look, "--clean" ends with its own exit code).
+/// </summary>
+public sealed class RunBusyException() : BusinessException(Text)
+{
+    /// <summary>The words of every caller (the pages, the tray, the notification, the command line).</summary>
+    public const string Text = "Ein anderer Lauf oder ein Rückgängigmachen ist gerade im Gange (im Fenster, nach Zeitplan oder über die Befehlszeile) – " +
+                               "bitte warte, bis das fertig ist, und versuche es dann noch einmal.";
 }

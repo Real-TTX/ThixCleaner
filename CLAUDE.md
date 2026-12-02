@@ -57,7 +57,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   paths, local admin shares and links above a chosen folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
   backup's drive (a shortfall answered like the limit, also by a run without a plan and by the elevated helper's part, the drive named;
   1 GB or 5 % stays free), pruning (a failed
-  release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
+  release never releases newer backups), deleting a backup, runs, reverts and the release of backups one at a time across processes (a second
+  lock holder on the data folder refuses them with RunBusyException, ours refuses it, a revert holds the lock at the prompt; a real process
+  holding work.lock refuses a run and lets go when it is killed), registry in a run and back (a value or key written again since is never
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed; the kinds .NET cannot read raw
   into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed, such a value never removed,
   written over or written back over), the elevated job file (only
@@ -84,7 +86,11 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
   start is tried once per due moment; a due one waits while another run – also one of another process, its running.lock held – is in
   progress, "Bei der Anmeldung" too; expired backups released every hour, never under a run or a revert), the tray waits and says so – the
-  menu it shows follows a run of this or another process by itself and never stays disabled after it –, the
+  menu it shows follows a run of this or another process by itself and never stays disabled after it, nor after a revert or a release of
+  backups on another thread –, a failure before a run has its session (the kept cookies, the exclusions) leaves no run in progress and no lock,
+  a run another process began during the analysis wins the lock (the schedule waits quietly and runs at the next tick, `--clean` exit code 4, the tray and the window say so as a
+  note), a real second ThixCleaner process (`dotnet ThixCleaner.dll --clean` on the demo computer with a data folder of the test, after its
+  health check named the demo) waits for the lock with exit code 4, the
   confirmation naming a full drive of the backup, the command line (an unexpected error to stderr and its log, exit code 1, never a problem
   report of the window), releasing
   the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark, the overview's
@@ -105,7 +111,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused, ThixCleaner's
   own autostart only shown, schtasks with German and English headers in the console's code page, the startup tasks of packaged apps
   (Get-AppxPackage + manifests, the five states and the manifest's default, only `State` written and back, named by the task in Verlauf, a
-  policy read only, never deleted, forged tasks refused, a `State` that cannot be read left alone, a state key that may not be read a note),
+  policy read only, never deleted, forged tasks refused, a `State` that cannot be read left alone, a state key that may not be read a note, a
+  listing that is no JSON – Constrained Language Mode – a note on the page),
   command lines, LaunchAgents with
   bootout / bootstrap, login items through osascript and the Automation hint of a refused Apple event, the page and its way back after
   "Löschen"),
@@ -115,10 +122,12 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   or failing winget, Homebrew JSON and mas, the
   kept check and the final commands, only programs of the last check, the macOS demo, the page), `DiskTests` (categories by extension, tree
   sizes, both demo computers, a link never entered, cancel and the folder checks, removal → backup → revert with the scan counted down, a
-  drive or the Windows folder never lets the system go, exclusions and BackupMode None, the page), `DuplicateTests` (content only after a
+  drive or the Windows folder never lets the system go, exclusions and BackupMode None, the page; an item that needs administrator rights comes
+  back through the helper after the question of Verlauf), `DuplicateTests` (content only after a
   size match, every criterion, hidden / system / links / unreadable, the checks of a search, the selection helpers and never a whole group,
   removal → backup → revert, a changed file or one without its other copy stays, a macOS package never entered, the same folder under two
-  names is one folder and a file is never its own other copy, both demo computers, the page).
+  names is one folder and a file is never its own other copy, both demo computers, the page; a copy that needs administrator rights comes back
+  through the helper after the question of Verlauf).
   `ReadOnlyEndToEndTests` is **opt-in** (`THIXCLEANER_E2E_READONLY=1`, Windows; without it the test returns at once): the read-only
   analyses against THIS computer – every cleaner of the catalog, the health check, the registry scan, the value kinds .NET cannot read
   (HARDWARE\DESCRIPTION\System), the startup list with the real `schtasks /query` and the Get-AppxPackage listing (a state Windows keeps for a
@@ -131,12 +140,14 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - **Snapshots:** `dotnet run --project src/ThixCleaner -- --snapshot <folder>` draws every window headless (light, dark, 1x, natural size)
   on the demo computer of this system with `SampleData` (profiles, exclusions, cookies, the demo history), pinned clock 30.11.2026 14:32,
   version 1.0.0, computer ANNA-PC (on a Mac: "Annas MacBook Pro"): `setup-*`, the scenes of the pages (`main-overview` (after a check),
-  `main-clean` (tree + results), `main-clean-confirm`, `main-clean-done`, `main-registry`, `main-registry-confirm`, `main-leftovers`,
+  `main-clean` (tree + results), `main-clean-confirm`, `main-clean-confirm-drive-full` (the drive of the backups nearly full for this picture
+  only: `DemoMachine.NearlyFullBackupDrive`), `main-clean-done`, `main-registry`, `main-registry-confirm`, `main-leftovers`,
   `main-leftovers-confirm` (both on every host: a page of the other system is drawn on that system's demo computer, `ReviewSteps.OnDemoOf`),
   `main-startup`, `main-startup-entry`, `main-startup-package` (the startup task of the new Teams, a packaged app; on a Mac the login item
   of Spotify), `main-programs`, `main-program`, `main-software-updates`, `main-disk` (drives), `main-disk-scanning`,
   `main-disk-result`, `main-disk-files`, `main-duplicates-search`, `main-duplicates`, `main-history`, `main-run`, `main-run-items`,
-  `main-run-protocol`, `main-profiles`, `main-profile`, `main-settings`, `main-settings-backup`, `main-settings-exclusions`,
+  `main-run-protocol`, `dialog-revert-question` (the question of "Rückgängig machen" and of the tray's "Letzten Lauf rückgängig machen", the
+  dialog alone: `SnapshotScene.Capture`), `main-profiles`, `main-profile`, `main-settings`, `main-settings-backup`, `main-settings-exclusions`,
   `main-settings-cookies`, `main-settings-schedule`, `main-cloud`, `main-cloud-code`, `main-updates`, `main-about`, `main-folded`), `toast`,
   `tray-icon-{windows,macos}`. **Every page lists its own pictures** in `public static IEnumerable<SnapshotScene> Scenes()` in its file;
   `Snapshot.MainScenes` only lists the pages. Look at the pictures after a UI change.
@@ -145,9 +156,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   elevated helper and back, `--health-check`, install options, the token store, COM shortcut, every section of the window, the setup window.
   CI runs it after every Windows publish.
 - `ThixCleaner --elevated-job <job.json> <sha256>` is the elevated helper run (ElevationService; Program handles it before Avalonia).
-- `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors – also when another ThixCleaner process cleans
-  right now (`BackupService.IsAnyRunActive`, the run's `running.lock`) –, 2 arguments or profile, 3 cancelled, also by Ctrl+C; it runs the
-  housekeeping of the backups first) and
+- `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors, 2 arguments or profile, 3 cancelled, also by Ctrl+C,
+  4 busy – another run or revert of ThixCleaner is in progress (`BackupService.IsAnyRunActive` before the analysis, `RunBusyException` of the
+  lock after it), nothing was cleaned; it runs the housekeeping of the backups first, not while another one holds the lock) and
   `ThixCleaner --health-check` prints the four areas of the health check; with `THIXCLEANER_DEMO=1` on the demo computer. Both have their
   own crash handling (`CleanCommand.InstallCrashHandling` instead of `ProblemReports.Install`): an unexpected error goes to stderr and into
   `logs/command-line-yyyyMMdd.log`, exit code 1. On Windows the
@@ -197,6 +208,7 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
                          DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
                          (+ CloudSettings, ThemeChoice), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
+                         (+ RunBusyException: another run or revert holds the lock)
   Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService,
                          MacOwnership (+ RestoreTrace: the owners of macOS through the backup and back), MacPackages,
                          FileRules, HistoryService, HistoryActions (the protocol as lines with the errors marked, "Protokoll exportieren…" through
@@ -224,8 +236,9 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          RememberDrives), ShortcutTargets (target of a .lnk: ShellLink on this computer, a table per MemoryFileSystem for the demo
                          and tests), LeftoverService (macOS: ScanAsync, ForBundle(bundleId) – also the leftovers of ProgramService's uninstall –,
                          Plan, Remove: one RunSession RunKind.Leftovers, RevertAsync; never com.apple.*, never ThixCleaner, never an installed app /
-                         helper / same vendor, Spotlight via mdfind, nothing when Spotlight cannot answer), RunRevert (revert a whole run, the rest
-                         through the helper).
+                         helper / same vendor, Spotlight via mdfind, nothing when Spotlight cannot answer), RunRevert (the one way back of every
+                         page: as the user, the rest through the helper – AllAsync directly, RestOfAsync after the question of Verlauf, also Speicher
+                         and Duplikate).
                          Startup, programs, updates: StartupService (+ .Mac: LaunchAgents, login items; the way back of a login item is registered by
                          a module initializer; + .Packaged: the startup tasks of packaged apps, only their value "State" switched), ProgramService
                          (uninstall entries / app bundles + their leftovers), SoftwareUpdateService (winget, brew, mas; the last check kept in
@@ -243,7 +256,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          ReadableJson), GermanText (sizes, counts, dates of the business layer's texts), SettingsStore, TokenStore (DPAPI /
                          Keychain), CloudClient, ProcessRunner, AppPaths (data, cleaner.db, settings.json, backups/, updates/, logs/), AppInfo
                          (version, channel, CloudAppId), AppClock, Log, ProblemReports (+ the log of the command line, never shown by the window),
-                         RunLock (running.lock: a run alive in another process)
+                         RunLock (running.lock: a run alive in another process), WorkLock (work.lock of the data folder: one run or revert at a
+                         time across every ThixCleaner process – BeginRun / BeginRevert take it, Prune and deleting backups too)
   Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper),
                          Windows/PackageResources ("ms-resource:" names of packaged apps), Mac/ObjC, Mac/MacTrash, Mac/MacOwner (lstat and access
                          of macOS)
@@ -256,8 +270,9 @@ src/ThixCleaner          (Avalonia app)
                          notification), ShowSettings(tab), ShowAbout(), ShowMachine() (title and menu of the machine now – the pictures of a page
                          of the other system)
   Scheduler              the schedule in the tray process (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning; a run that
-                         cannot start is told once and tried again at the next due moment; a due run waits while another run is in progress,
-                         also in another process – BackupService.IsAnyRunActive; every hour BackupService.PruneWhenIdle; IsBusy holds an
+                         cannot start is told once and tried again at the next due moment; a due run waits while another run or a revert is in
+                         progress, also in another process – BackupService.IsAnyRunActive before the analysis, RunBusyException of the lock after
+                         it; every hour BackupService.PruneWhenIdle; IsBusy holds an
                          automatic update) and the notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a click opens the run in
                          Verlauf)
   Pages/                 OverviewPage (Zustandsprüfung: hero "Zustand prüfen" → four tiles with links, "Alles bereinigen", last run, backups +
@@ -283,8 +298,9 @@ src/ThixCleaner          (Avalonia app)
                          profile: category › group › cleaner with check boxes, "Vorsicht", "Teilweise" / "Endgültig", the quiet revert mark with its
                          legend, admin hint, ShowFindings; AllIds, SelectedIds; scroll: false inside a page that scrolls)
   Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzten Lauf rückgängig machen – after RunDetailView.RevertQuestion –,
-                         quit; "Ein Lauf ist im Gange" and both disabled while a run is in progress – refreshed by DataEvents and every 30 s
-                         by WatchAsync for another process, as Windows shows the menu of the last refresh; Confirm answers in tests),
+                         quit; "Ein Lauf ist im Gange" and both disabled while a run or a revert is in progress – refreshed by DataEvents, by
+                         BackupService.WorkEnded (its process gave the lock of runs and reverts back) and every 30 s by WatchAsync for another
+                         process, as Windows shows the menu of the last refresh; Confirm answers in tests),
                          ThixCleanerSetup, ConfirmDialog,
                          CleanConfirmSheet (the confirmation of a clean over a page), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)
@@ -365,22 +381,19 @@ file, one test file per area.
   way of a later call – but each call still takes a path. A process of the user that swaps a folder above the item it may write (its home, /Applications for an
   administrator, the backup's own items/) at exactly that moment could still redirect one call. Closing it needs fchownat / fchmodat / renameat
   relative to a folder opened with O_NOFOLLOW whose path was checked (F_GETPATH).
-- **Smaller macOS points:** Speicher and Duplikate revert only as the user – an item that needs the helper (of root) shows "nicht – siehe
-  Verlauf", and Verlauf asks for the rights. A rule's item in a folder of root goes to the helper even when every file in it is the user's (one
+- **Smaller macOS points:** A rule's item in a folder of root goes to the helper even when every file in it is the user's (one
   password prompt more). `MacOwnership.Load` opens the record by path after checking it (a FIFO swapped in at that moment could block the
   helper). An entry whose owner cannot be read when the record is taken (uid nobody, or lstat and .NET disagree) counts as having the top's owner.
 - **Windows registry, raw kinds:** the raw write-back (RegSetValueEx of `RegistryKind.Raw`) is tested only with `MemoryRegistry` – nothing may
   be written to this computer; the raw read side was checked read-only. A DWORD or QWORD shorter than its size is written back at full size
   (kept as its number on purpose: the registry cleaner checks numbers such as SystemComponent=1). A key that is itself a registry link is not
   detected (no place the features delete holds one).
-- **Packaged startup tasks:** only `State` is written, not `UserEnabledStartupOnce` (Windows Settings also sets it when the person enables a
-  task). A Get-AppxPackage output that is no JSON (PowerShell in Constrained Language Mode) gives an empty list without a note. A revert
-  compares the value as it is now: a value changed and set back to the same since (State 1 → 2 → 1) is not seen as changed.
-- **Runs side by side:** the schedule checks for another run before its analysis, not atomically in `BeginRun` (`--clean` checks the same
-  way): a clean started in the window during a scheduled analysis can run at the same time – both journaled and backed up, but their budgets
-  could together exceed the room of the drive when the backup lies on another volume. Reverts belong to their process: the schedule does not
-  see a revert of Verlauf or the toast (one waiting at the UAC prompt), Verlauf's revert and the toast's "Rückgängig" do not check for an
-  active run, `RevertElevatedAsync` relies on its callers' check, and `--clean` prunes before its own check and cannot see a revert in the
-  tray process (`Prune` also re-reads nothing between choosing and releasing). Closing this needs an exclusive `BeginRun` / `BeginRevert`
-  across processes.
+- **Packaged startup tasks:** only `State` is written – `UserEnabledStartupOnce` deliberately not (decided by evidence, DESIGN.md › Startup of
+  packaged apps: Windows makes it 0 itself, only the Settings app is reported to set it, nothing shows Task Manager doing so, its effect is
+  undocumented); look again if Microsoft documents it or Task Manager is seen writing it. A revert compares the value as it is now: a value
+  changed and set back to the same since (State 1 → 2 → 1) is not seen as changed.
+- **The lock of runs and reverts** (`WorkLock`, DESIGN.md › The golden rule): a revert with a question between its two parts (Verlauf, Speicher,
+  Duplikate: "Administratorrechte nötig") gives the lock back while the question is open – a run that begins meanwhile makes the helper's part
+  wait (its note, the item stays in the backup). A data folder whose `work.lock` may not be opened at all (its rights) keeps runs exclusive in
+  the process only (a warning in the log). A ThixCleaner older than the lock (during an update) does not take it.
 - **Taste:** with BackupMode None the protocol line can still name the drive's room.

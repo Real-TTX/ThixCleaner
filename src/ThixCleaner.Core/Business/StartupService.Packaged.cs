@@ -11,7 +11,10 @@ namespace ThixCleaner.Core.Business;
 /// HKCU\…\AppModel\SystemAppData\&lt;package family&gt;\&lt;task id&gt;, value "State" (0 off, 1 off by the person, 2 on, 3 off by a policy, 4 on by a
 /// policy; without a value the manifest's Enabled). Enabling and disabling write only that value (2 / 1 like Task Manager) through
 /// <see cref="RunSession.SetRegistryValue"/> – journaled and revertible; what a policy decides is only shown; a task is never deleted (it belongs to its
-/// app and goes with it).
+/// app and goes with it). "UserEnabledStartupOnce" beside it is deliberately left alone (docs/DESIGN.md › Startup of packaged apps): Windows makes it
+/// itself (0) for every task, only the Settings app is reported to set it when the person enables a task, nothing shows Task Manager doing so, and
+/// its meaning is undocumented (one report has a 0 keeping the new Teams from starting) – a value whose effect is unknown is not written.
+/// The listing of the packages is a note when it is no JSON (<see cref="PackagesUnreadableNote"/>), never an empty list without a word.
 /// </summary>
 public static partial class StartupService
 {
@@ -30,6 +33,13 @@ public static partial class StartupService
         : enabledInManifest ? PackagedTaskState.Enabled
         : PackagedTaskState.Disabled;
 
+    /// <summary>
+    /// The note of the Autostart page when Get-AppxPackage gave no list (no JSON: PowerShell in the Constrained Language Mode) – the startup tasks of the
+    /// packaged apps are unknown then, not none.
+    /// </summary>
+    public const string PackagesUnreadableNote = "App-Pakete konnten nicht gelesen werden: PowerShell gab keine Liste zurück (etwa im eingeschränkten " +
+                                                 "Sprachmodus, den ein Administrator vorgeben kann) – der Autostart der Apps aus dem Microsoft Store fehlt hier.";
+
     private static async Task<List<StartupEntry>> PackagedTasksAsync(List<string> notes, CancellationToken cancellationToken)
     {
         if (Machine.Commands.Find("powershell") is null)
@@ -45,8 +55,16 @@ public static partial class StartupService
             return [];
         }
 
+        if (!AppPackages.TryParse(result.Output, out var packages))
+        {
+            // PowerShell answered, but with no list (the Constrained Language Mode an administrator enforces refuses the script): unknown, not empty
+            Log.Warning($"The listing of the packaged apps was no JSON: {Shorten(result.Output.Trim().Length > 0 ? result.Output : result.Message)}");
+            notes.Add(PackagesUnreadableNote);
+            return [];
+        }
+
         var entries = new List<StartupEntry>();
-        foreach (var package in AppPackages.Parse(result.Output))
+        foreach (var package in packages)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (ManifestOf(package) is { } manifest)
@@ -170,6 +188,13 @@ public static partial class StartupService
         }
 
         return Machine.IsThisComputer && OperatingSystem.IsWindows() ? Platform.Windows.PackageResources.Resolve(package.FullName, package.Name, text) : null;
+    }
+
+    /// <summary>The beginning of a program's answer for the log (one line, at most 200 characters).</summary>
+    private static string Shorten(string text)
+    {
+        var line = text.Trim().ReplaceLineEndings(" ");
+        return line.Length <= 200 ? line : line[..200] + " …";
     }
 
     /// <summary>A name that can be one part of a registry key (no separator, no "." / "..").</summary>

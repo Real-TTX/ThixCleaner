@@ -249,7 +249,7 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
         finally
         {

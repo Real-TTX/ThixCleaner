@@ -258,7 +258,7 @@ public partial class SettingsPage : UserControl
         {
             if (!FormErrors.ShowError(this, exception.Field, exception.Message))
             {
-                CloudMessage.Show(exception.Message, InfoSeverity.Error);
+                CloudMessage.Show(exception);
             }
         }
         finally
@@ -333,7 +333,7 @@ public partial class SettingsPage : UserControl
         {
             if (!FormErrors.ShowError(this, exception.Field, exception.Message))
             {
-                CloudMessage.Show(exception.Message, InfoSeverity.Error);
+                CloudMessage.Show(exception);
             }
         }
         finally
@@ -370,7 +370,7 @@ public partial class SettingsPage : UserControl
         }
         catch (BusinessException exception)
         {
-            UpdateMessage.Show(exception.Message, InfoSeverity.Error);
+            UpdateMessage.Show(exception);
         }
         finally
         {

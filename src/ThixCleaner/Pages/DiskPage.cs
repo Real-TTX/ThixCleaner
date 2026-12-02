@@ -86,6 +86,7 @@ public sealed class DiskPage : UserControl, IPage
     public DiskPage()
     {
         this.Use(BackgroundProperty, "Mat.Surface");
+        Confirm = Confirmation.DialogFor(this);
         _fileToolbar = new ListToolbar("Dateien suchen", ["Alle Arten", .. Enum.GetValues<FileCategory>().Select(Texts.Of)], FileSorts);
         _folderTable = new DataTable(FolderColumns(), "Größte Ordner") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Ordner gefunden." };
         _fileTable = new DataTable(FileColumns(), "Größte Dateien") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Dateien gefunden." };
@@ -173,6 +174,9 @@ public sealed class DiskPage : UserControl, IPage
     public bool IsScanning => _scanCancel is not null;
 
     public InfoBar Message => _message;
+
+    /// <summary>Asks before the rest of a revert goes back with administrator rights (the dialog; a test answers itself and reads the question).</summary>
+    public Func<Confirmation, Task<bool>> Confirm { get; set; }
 
     public CategoryBars Categories => _categories;
 
@@ -385,7 +389,7 @@ public sealed class DiskPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
         finally
         {
@@ -393,7 +397,10 @@ public sealed class DiskPage : UserControl, IPage
         }
     }
 
-    /// <summary>"Rückgängig machen": the last removal goes back; the scan before it is shown again (without what could not come back).</summary>
+    /// <summary>
+    /// "Rückgängig machen": the last removal goes back – as the user, and what needs administrator rights (an item of root on macOS) after the question of
+    /// Verlauf through the elevated helper (<see cref="RunRevert.RestOfAsync"/>); the scan before it is shown again (without what could not come back).
+    /// </summary>
     internal async Task UndoAsync()
     {
         if (_lastRemoval is not { } removal || _beforeRemoval is not { } before)
@@ -404,7 +411,8 @@ public sealed class DiskPage : UserControl, IPage
         SetBusy(true);
         try
         {
-            var revert = await Task.Run(() => RevertService.RevertRun(removal.Run.Id));
+            var asUser = await Task.Run(() => RevertService.RevertRun(removal.Run.Id));
+            var revert = await RunRevert.RestOfAsync(asUser, Confirmation.ApproveAdminRevert(Confirm));
             _lastRemoval = null;
             _beforeRemoval = null;
             ShowResult(DiskAnalyzerService.AfterRevert(before, revert), keepMessage: true);
@@ -415,7 +423,7 @@ public sealed class DiskPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
         finally
         {
@@ -689,7 +697,7 @@ public sealed class DiskPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
             return;
         }
 

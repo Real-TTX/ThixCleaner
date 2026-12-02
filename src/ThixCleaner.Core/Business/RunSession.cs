@@ -84,6 +84,9 @@ public sealed class RunSession
     /// </summary>
     internal string? FullDriveName { get; init; }
 
+    /// <summary>The lock of runs and reverts this run holds until it is complete (<see cref="BackupService.BeginRun"/>; none for the elevated helper).</summary>
+    internal IDisposable? Work { get; init; }
+
     /// <summary>Why something did not fit into the backup any more: "die Grenze der Sicherung war erreicht" / "auf „C:“ war kein Platz mehr".</summary>
     private string FullReason => FullDriveName is null ? "die Grenze der Sicherung war erreicht" : $"auf „{FullDriveName}“ war kein Platz mehr für die Sicherung";
 

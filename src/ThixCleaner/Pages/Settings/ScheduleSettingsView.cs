@@ -211,7 +211,7 @@ public sealed class ScheduleSettingsView : UserControl
         {
             if (!FormErrors.ShowError(this, exception.Field, exception.Message))
             {
-                _message.Show(exception.Message, InfoSeverity.Error);
+                _message.Show(exception);
             }
 
             Load();

@@ -235,7 +235,7 @@ public sealed class BackupSettingsView : UserControl
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
     }
 
@@ -267,7 +267,7 @@ public sealed class BackupSettingsView : UserControl
         {
             if (!FormErrors.ShowError(this, exception.Field, exception.Message))
             {
-                _message.Show(exception.Message, InfoSeverity.Error);
+                _message.Show(exception);
             }
 
             Load();

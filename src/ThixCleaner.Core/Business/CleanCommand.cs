@@ -9,7 +9,7 @@ namespace ThixCleaner.Core.Business;
 /// The command line of the cleaning (docs/DESIGN.md › Command line), headless, before any window:
 ///  - "ThixCleaner --clean [profile]" cleans with the profile (default: the one of this device, "Standard") – without a prompt: what needs
 ///    administrator rights is skipped unless the program runs with them. Exit code 0 done, 1 with errors, 2 wrong arguments / unknown profile,
-///    3 cancelled.
+///    3 cancelled, 4 busy (another run or revert of ThixCleaner is in progress – nothing was cleaned; a task tries again at its next time).
 ///  - "ThixCleaner --health-check" prints the four areas of the health check (nothing is changed). Exit code 0.
 /// Program.Main hands the arguments here (THIXCLEANER_DEMO works on the demo computer).
 ///
@@ -25,6 +25,9 @@ public static class CleanCommand
 
     /// <summary>The exit code of an error (also an unexpected one).</summary>
     public const int ErrorExitCode = 1;
+
+    /// <summary>The exit code when another run or revert of ThixCleaner is in progress (the window, the tray, another "--clean"): nothing was cleaned.</summary>
+    public const int BusyExitCode = 4;
 
     private static int _crashHandling;
 
@@ -147,16 +150,23 @@ public static class CleanCommand
         CleanResult result;
         try
         {
-            // runs another start ended in the middle of are closed, expired backups released – before the new run
+            // runs another start ended in the middle of are closed, expired backups released – before the new run (not while another run or revert
+            // holds the lock of runs and reverts)
             BackupService.Housekeeping();
             if (BackupService.IsAnyRunActive())
             {
-                // one clean at a time: the window or the tray is cleaning now
-                output.WriteLine("ThixCleaner reinigt gerade (im Fenster oder im Hintergrund) – bitte später noch einmal.");
-                return 1;
+                // one run or revert at a time: the window, the tray or another "--clean" is at work now – no analysis for nothing
+                output.WriteLine(RunBusyException.Text);
+                return BusyExitCode;
             }
 
             result = CleanService.RunProfileAsync(profile, RunTrigger.CommandLine, quiet: true, cancellationToken).GetAwaiter().GetResult();
+        }
+        catch (RunBusyException exception)
+        {
+            // another run or revert began during the analysis: its lock decides, nothing was cleaned
+            output.WriteLine(exception.Message);
+            return BusyExitCode;
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {

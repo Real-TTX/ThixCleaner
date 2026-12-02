@@ -20,8 +20,11 @@ namespace ThixCleaner.Tray;
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
-    /// <summary>The words of a clean or revert that waits for the run in progress.</summary>
-    public const string RunInProgress = "ThixCleaner reinigt oder ändert gerade etwas (im Fenster, nach Zeitplan oder über die Befehlszeile). Bitte warte, bis das fertig ist.";
+    /// <summary>
+    /// The words of a clean or revert that waits for the run or revert in progress – the same as when the lock of runs and reverts refuses it after the
+    /// look (<see cref="RunBusyException"/>).
+    /// </summary>
+    public const string RunInProgress = RunBusyException.Text;
 
     /// <summary>How often the tray looks whether a run of another ThixCleaner process began or ended (its state and items follow it).</summary>
     public static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(30);
@@ -48,6 +51,7 @@ internal sealed class TrayIcon : IDisposable
         _tray = new MatTray(app, _menu, Mark());
         _tray.MenuOpening += (_, _) => Update();
         DataEvents.Changed += OnDataChanged;
+        BackupService.WorkEnded += OnWorkEnded;
         _watch.Tick += (_, _) => _ = WatchAsync();
         _watch.Start();
     }
@@ -78,8 +82,14 @@ internal sealed class TrayIcon : IDisposable
     }
 
     /// <summary>A notification of ThixCleaner's own (TRAY-04: only for what the user did not cause); a click opens the window.</summary>
-    public void ShowNotification(string title, string text, bool isWarning = false, Action<MainWindow>? navigate = null) =>
+    public void ShowNotification(string title, string text, bool isWarning = false, Action<MainWindow>? navigate = null)
+    {
+        LastNotification = (title, text);
         MatNotification.Show(title, text, isWarning, () => _app.ShowMainWindow(navigate));
+    }
+
+    /// <summary>The title and the words of the last notification the tray showed (tests).</summary>
+    internal (string Title, string Text)? LastNotification { get; private set; }
 
     public void Dispose()
     {
@@ -91,6 +101,7 @@ internal sealed class TrayIcon : IDisposable
         _disposed = true;
         _watch.Stop();
         DataEvents.Changed -= OnDataChanged;
+        BackupService.WorkEnded -= OnWorkEnded;
         _tray.Dispose();
     }
 
@@ -128,7 +139,23 @@ internal sealed class TrayIcon : IDisposable
     /// </summary>
     private void OnDataChanged(object? sender, DataChange change)
     {
-        if (change.Kind != EntityKind.Run || change.IsRemote || Interlocked.Exchange(ref _refreshPosted, 1) == 1)
+        if (change.Kind == EntityKind.Run && !change.IsRemote)
+        {
+            PostRefresh();
+        }
+    }
+
+    /// <summary>
+    /// This process gave the lock of runs and reverts back: a revert, a pruning or a deletion of backups on another thread raised its last change while it
+    /// still held the lock, so the refresh of that change may have shown "Ein Lauf ist im Gange" – the menu is ready again at once, not only at the next
+    /// look of <see cref="WatchAsync"/>.
+    /// </summary>
+    private void OnWorkEnded(object? sender, EventArgs arguments) => PostRefresh();
+
+    /// <summary>One refresh on the UI thread for any number of changes before it runs.</summary>
+    private void PostRefresh()
+    {
+        if (Interlocked.Exchange(ref _refreshPosted, 1) == 1)
         {
             return;
         }

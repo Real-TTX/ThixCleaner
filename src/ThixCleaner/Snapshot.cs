@@ -18,6 +18,9 @@ namespace ThixCleaner;
 public sealed record SnapshotScene(string Name, Action<MainWindow> Show)
 {
     public Action<MainWindow>? Leave { get; init; }
+
+    /// <summary>What the picture shows when it is not the window itself – a dialog the scene opened over it (null: the window).</summary>
+    public Func<MainWindow, TopLevel?>? Capture { get; init; }
 }
 
 /// <summary>
@@ -232,7 +235,13 @@ internal static class Snapshot
         {
             scene.Show(window);
             Settle(window, waitLonger: true);
-            Save(window, folder, $"{scene.Name}-{theme}.png", report);
+            var shown = scene.Capture?.Invoke(window) ?? window;
+            if (shown != window)
+            {
+                Settle(shown, waitLonger: true);
+            }
+
+            Save(shown, folder, $"{scene.Name}-{theme}.png", report);
             if (scene.Leave is { } leave)
             {
                 leave(window);

@@ -46,33 +46,47 @@ public static class AppPackages
     public static IReadOnlyList<string> ListArguments { get; } = ["-NoProfile", "-NonInteractive", "-EncodedCommand", ProgramService.EncodedCommand(ListScript)];
 
     /// <summary>The packages of the JSON of <see cref="ListScript"/> (an array, or one object); nothing when it is no such JSON.</summary>
-    public static IReadOnlyList<Package> Parse(string json)
+    public static IReadOnlyList<Package> Parse(string json) => TryParse(json, out var packages) ? packages : [];
+
+    /// <summary>
+    /// The packages of the JSON of <see cref="ListScript"/> (an array, or one object); false when the output is no such JSON at all – PowerShell in the
+    /// Constrained Language Mode, which an administrator can enforce, refuses the script and answers with an error instead (then the list is unknown,
+    /// not empty: the page says so). An empty array is a list without packages.
+    /// </summary>
+    public static bool TryParse(string output, out IReadOnlyList<Package> packages)
     {
-        var start = json.IndexOfAny(['[', '{']);
+        packages = [];
+        var start = output.IndexOfAny(['[', '{']);
         if (start < 0)
         {
-            return [];
+            return false;
         }
 
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json[start..]);
+            document = JsonDocument.Parse(output[start..]);
         }
         catch (JsonException)
         {
-            return [];
+            return false;
         }
 
         using (document)
         {
             var root = document.RootElement;
+            if (root.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
+            {
+                return false;
+            }
+
             var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
-            return items
+            packages = items
                 .Where(item => item.ValueKind == JsonValueKind.Object)
                 .Select(item => new Package(Text(item, "name"), Text(item, "familyName"), Text(item, "fullName"), Text(item, "location"), Text(item, "publisher")))
                 .Where(package => package.FamilyName.Length > 0 && package.Location.Length > 0)
                 .ToList();
+            return true;
         }
     }
 

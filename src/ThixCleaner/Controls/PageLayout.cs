@@ -178,7 +178,7 @@ public static class PageLayout
         {
             if (!FormErrors.ShowError(form, exception.Field, exception.Message))
             {
-                message.Show(exception.Message, InfoSeverity.Error);
+                message.Show(exception);
             }
         }, DispatcherPriority.Loaded);
     }
