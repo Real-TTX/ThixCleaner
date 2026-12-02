@@ -173,6 +173,9 @@ public sealed class RegistryTests : IDisposable
         Registry.Seed(@"HKLM\SOFTWARE\Classes\.known", RegistryValue.String("", "txtfile"));
         Registry.SeedKey($@"{Classes}\.chosen");
         Registry.Seed(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.chosen\UserChoice", RegistryValue.String("ProgId", "Gone.File"));
+        Registry.SeedKey($@"{Classes}\.opened\OpenWithProgids");
+        Registry.Seed(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.opened\OpenWithList", RegistryValue.String("a", "notepad.exe"));
+        Registry.Seed(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.opened\OpenWithList", RegistryValue.String("MRUList", "a"));
         Registry.Seed($@"{Classes}\.typed", RegistryValue.String("Content Type", "text/plain"));
         Registry.Seed($@"{Classes}\.verb\shell\open\command", RegistryValue.String("", "notepad.exe %1"));
         Registry.Seed($@"{Classes}\.handled", RegistryValue.String("", "Present.File"));
@@ -424,6 +427,7 @@ public sealed class RegistryTests : IDisposable
         Assert.Equal((RunKind.Registry, safe.Count, 0), (run.Kind, run.ItemCount, run.SkippedCount));
         Assert.Contains($"{safe.Count} Probleme behoben", PageWindow.Texts(window));
         Assert.True(page.UndoButton.IsVisible);
+        PageWindow.Save(window, "registry-done");
         Assert.All(RegistryScanService.Scan(), issue => Assert.Equal(Risk.Caution, issue.Risk));
 
         PageWindow.Click(page.UndoButton);
@@ -437,6 +441,7 @@ public sealed class RegistryTests : IDisposable
         PageWindow.Settle(window);
         Assert.Contains("DisableRegistryCleaner", page.Message.Text, StringComparison.Ordinal);
         Assert.False(page.FixButton.IsVisible);
+        PageWindow.Save(window, "registry-policy");
         window.Close();
     }
 
@@ -506,6 +511,19 @@ internal static class PageWindow
 
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
+    }
+
+    /// <summary>Keeps a picture of the window when THIXCLEANER_SCREENSHOTS names a folder (as the UI tests do).</summary>
+    public static void Save(Window window, string name)
+    {
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        if (Environment.GetEnvironmentVariable("THIXCLEANER_SCREENSHOTS") is { Length: > 0 } folder)
+        {
+            Directory.CreateDirectory(folder);
+            frame.Save(Path.Combine(folder, $"{name}.png"));
+        }
     }
 
     /// <summary>Every text shown in the window (and the words of the notes).</summary>

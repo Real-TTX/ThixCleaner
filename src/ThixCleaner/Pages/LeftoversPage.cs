@@ -98,7 +98,7 @@ public sealed class LeftoversPage : UserControl, IPage
         _back.Click += (_, _) => Show(Step.Results);
         _undo.Click += (_, _) => _ = UndoAsync();
         _history.Click += (_, _) => (Ui.WindowOf(this) as MainWindow)?.Show(Section.History);
-        _actions.Children.AddRange([_scan, _remove, _selectAll, _selectNone, _rescan, _confirm, _withoutBackup, _back, _undo, _history, _cancel]);
+        _actions.Children.AddRange([_scan, _remove, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _undo, _history, _rescan, _cancel]);
 
         var body = new Grid { Children = { _empty, _nothing, _progress, _table, _cardHost } };
         Content = PageLayout.List(Heading, Intro, _toolbar, _message, body, _actions, _count);
@@ -173,9 +173,12 @@ public sealed class LeftoversPage : UserControl, IPage
         _groups = groups;
         var paths = groups.SelectMany(group => group.Items).Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _chosen.IntersectWith(paths);
-        foreach (var path in paths.Where(_known.Add))
+        foreach (var path in paths)
         {
-            _chosen.Add(path);
+            if (_known.Add(path))
+            {
+                _chosen.Add(path);
+            }
         }
 
         Show(Step.Results);
@@ -247,10 +250,10 @@ public sealed class LeftoversPage : UserControl, IPage
             _work = null;
             Show(_groups.Count > 0 ? Step.Results : Step.Start);
         }
-        catch (BusinessException exception)
+        catch (Exception exception)
         {
             _work = null;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
             Show(Step.Start);
         }
     }
@@ -273,10 +276,10 @@ public sealed class LeftoversPage : UserControl, IPage
             _work = null;
             ShowDone(_run);
         }
-        catch (BusinessException exception)
+        catch (Exception exception)
         {
             _work = null;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
             Show(Step.Results);
         }
     }
@@ -287,7 +290,10 @@ public sealed class LeftoversPage : UserControl, IPage
         var removed = items.Count(item => item.Outcome == RunItemOutcome.Removed);
         var skipped = items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed).ToList();
         var title = removed == 0 ? "Nichts entfernt" : $"{Ui.FormatSize(run.RemovedBytes)} App-Reste entfernt";
-        var subtitle = removed == 0 ? "Es wurde nichts geändert." : Texts.BackupLine(run);
+        var subtitle = removed == 0 ? "Es wurde nichts geändert."
+            : run.HasBackup && run.BackupExpiresAt is { } expiry
+                ? $"{Ui.FormatSize(run.BackedUpBytes)} liegen in der Sicherung bis {expiry.ToLocalTime():d.M.} – erst dann ist der Platz frei. „Rückgängig machen“ legt alles zurück."
+                : "Ohne Sicherung entfernt – das lässt sich nicht rückgängig machen.";
         var content = new List<Control>();
         if (skipped.Count > 0)
         {
@@ -325,10 +331,10 @@ public sealed class LeftoversPage : UserControl, IPage
                     : $"{Texts.Count(result.Restored, "Ort", "Orte")} wiederhergestellt, {result.Failed} nicht – die Gründe stehen im Verlauf.",
                 result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
         }
-        catch (BusinessException exception)
+        catch (Exception exception)
         {
             _work = null;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
             Show(Step.Done);
         }
     }

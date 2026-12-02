@@ -5,7 +5,9 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using MatDesktop;
 using ThixCleaner.Controls;
+using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
 
 namespace ThixCleaner.Pages;
 
@@ -16,6 +18,21 @@ namespace ThixCleaner.Pages;
 /// </summary>
 internal static class ReviewSteps
 {
+    /// <summary>
+    /// What a page says when its background work failed: the reason of the business layer as it is; anything else is logged and named, so the
+    /// page never stays "busy".
+    /// </summary>
+    public static string MessageOf(Exception exception)
+    {
+        if (exception is BusinessException business)
+        {
+            return business.Message;
+        }
+
+        Log.Error("A step of the page Registry / App-Reste failed", exception);
+        return $"Das hat nicht geklappt: {exception.Message}";
+    }
+
     /// <summary>The check box of a row (its words are the name for screen readers).</summary>
     public static CheckBox Check(bool isChecked, bool isEnabled, string name, Action<bool> changed)
     {

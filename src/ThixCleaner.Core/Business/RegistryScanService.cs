@@ -80,6 +80,7 @@ public static class RegistryScanService
     public static IReadOnlyList<RegistryIssue> Scan(IProgress<RegistryIssueType>? progress = null, CancellationToken cancellationToken = default)
     {
         EnsureWindows();
+        using var drives = ProgramPaths.RememberDrives();
         var issues = new List<RegistryIssue>();
         foreach (var type in Types)
         {
@@ -96,6 +97,7 @@ public static class RegistryScanService
     public static IReadOnlyList<RegistryIssue> Scan(RegistryIssueType type, CancellationToken cancellationToken = default)
     {
         EnsureWindows();
+        using var drives = ProgramPaths.RememberDrives();
         return [.. Find(type, cancellationToken)];
     }
 
@@ -323,8 +325,7 @@ public static class RegistryScanService
     {
         var registry = Machine.Registry;
         var extension = RegistryPath.Name(key);
-        if (!registry.KeyExists(key) || registry.KeyExists(RegistryPath.Combine(MachineClasses, extension))
-            || registry.KeyExists(RegistryPath.Combine(FileExtsKey, extension + @"\UserChoice")))
+        if (!registry.KeyExists(key) || registry.KeyExists(RegistryPath.Combine(MachineClasses, extension)) || WasOpenedWithAProgram(extension))
         {
             return null;
         }
@@ -369,6 +370,19 @@ public static class RegistryScanService
             RequiresAdmin = false,
             Bytes = SizeOfKey(key),
         };
+    }
+
+    /// <summary>
+    /// Explorer remembers a program for the extension: the person chose one (UserChoice) or opened such a file with one ("Öffnen mit":
+    /// OpenWithList, OpenWithProgids of FileExts).
+    /// </summary>
+    private static bool WasOpenedWithAProgram(string extension)
+    {
+        var registry = Machine.Registry;
+        var fileExts = RegistryPath.Combine(FileExtsKey, extension);
+        return registry.KeyExists(RegistryPath.Combine(fileExts, "UserChoice"))
+               || registry.Values(RegistryPath.Combine(fileExts, "OpenWithList")).Any(value => !value.Name.Equals("MRUList", StringComparison.OrdinalIgnoreCase) && value.Name.Length > 0)
+               || registry.Values(RegistryPath.Combine(fileExts, "OpenWithProgids")).Any(value => value.Name.Length > 0);
     }
 
     /// <summary>A shortcut (.lnk) whose target is certainly gone; one whose target cannot be read is never broken.</summary>

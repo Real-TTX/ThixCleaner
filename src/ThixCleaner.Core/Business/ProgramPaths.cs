@@ -34,6 +34,10 @@ public static partial class ProgramPaths
 
     private static readonly char[] InvalidCharacters = ['<', '>', '|', '"', '*', '?'];
 
+    /// <summary>The fixed drives a scan on this thread remembered (<see cref="RememberDrives"/>); null: ask the machine.</summary>
+    [ThreadStatic]
+    private static List<string>? _fixedDrives;
+
     /// <summary>
     /// The program a command line starts, its variables expanded: "\"C:\x\a.exe\" -b" → C:\x\a.exe, "C:\x y\a.exe /b" → C:\x y\a.exe,
     /// "C:\Tools\a.exe" → C:\Tools\a.exe. Null when that cannot be said (an unknown variable, an open quote, no program ending).
@@ -146,11 +150,24 @@ public static partial class ProgramPaths
     /// <summary>Whether the program of a path or command line is one that only runs something else (rundll32, msiexec …).</summary>
     public static bool IsHostProgram(string program) => HostPrograms.Contains(MachinePath.GetNameWithoutExtension(program.Trim()));
 
+    /// <summary>
+    /// Remembers the fixed drives while a scan runs on this thread (the system is asked once, not for every path – asking can take a while for a
+    /// drive that went away). Dispose ends it.
+    /// </summary>
+    public static IDisposable RememberDrives()
+    {
+        var previous = _fixedDrives;
+        _fixedDrives = FixedDrives();
+        return new DriveScope(previous);
+    }
+
     private static bool IsOnFixedDrive(string path)
     {
         var root = MachinePath.Root(path);
-        return Machine.Files.Drives().Any(drive => !drive.IsRemovable && MachinePath.AreEqual(drive.Root, root));
+        return (_fixedDrives ?? FixedDrives()).Any(drive => MachinePath.AreEqual(drive, root));
     }
+
+    private static List<string> FixedDrives() => [.. Machine.Files.Drives().Where(drive => !drive.IsRemovable).Select(drive => drive.Root)];
 
     private static bool IsInWindowsFolder(string path) =>
         Machine.Paths[KnownFolder.Windows] is { } windows && MachinePath.IsAtOrInside(path, windows);
@@ -214,4 +231,9 @@ public static partial class ProgramPaths
 
     [GeneratedRegex("%([^%\\s]+)%")]
     private static partial Regex Variable();
+
+    private sealed class DriveScope(List<string>? previous) : IDisposable
+    {
+        public void Dispose() => _fixedDrives = previous;
+    }
 }

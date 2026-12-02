@@ -222,6 +222,7 @@ public sealed class LeftoverTests : IDisposable
         Assert.Equal((RunKind.Leftovers, photoTool.Items.Count, photoTool.Bytes), (run.Kind, run.ItemCount, run.RemovedBytes));
         Assert.All(photoTool.Items, item => Assert.Null(Files.Info(item.Path)));
         Assert.Contains(PageWindow.Texts(window), text => text.EndsWith("App-Reste entfernt", StringComparison.Ordinal));
+        PageWindow.Save(window, "leftovers-done");
 
         PageWindow.Click(page.UndoButton);
         PageWindow.WaitUntil(window, () => !page.IsBusy);

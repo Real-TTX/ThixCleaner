@@ -72,6 +72,9 @@ public sealed class RegistryPage : UserControl, IPage
         AutomationProperties.SetName(_riskFilter, "Risiko");
         ToolTip.SetTip(_riskFilter, "Risiko");
         _toolbar.AddExtra(_riskFilter);
+        // the two filters side by side, the sort after them
+        _toolbar.Children.Remove(_riskFilter);
+        _toolbar.Children.Insert(_toolbar.Children.IndexOf(_toolbar.Filter!) + 1, _riskFilter);
         _riskFilter.SelectionChanged += (_, _) => _toolbar.RaiseChanged();
         _toolbar.Changed += (_, _) => Fill();
 
@@ -106,7 +109,7 @@ public sealed class RegistryPage : UserControl, IPage
         _back.Click += (_, _) => Show(Step.Results);
         _undo.Click += (_, _) => _ = UndoAsync();
         _history.Click += (_, _) => (Ui.WindowOf(this) as MainWindow)?.Show(Section.History);
-        _actions.Children.AddRange([_scan, _fix, _selectAll, _selectNone, _rescan, _confirm, _withoutBackup, _back, _undo, _history, _cancel]);
+        _actions.Children.AddRange([_scan, _fix, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _undo, _history, _rescan, _cancel]);
 
         var body = new Grid { Children = { _empty, _nothing, _progress, _table, _cardHost } };
         Content = PageLayout.List(Heading, Intro, _toolbar, _message, body, _actions, _count);
@@ -181,9 +184,12 @@ public sealed class RegistryPage : UserControl, IPage
         _issues = issues;
         var ids = issues.Select(issue => issue.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _chosen.IntersectWith(ids);
-        foreach (var issue in issues.Where(issue => _known.Add(issue.Id) && issue.Risk == Risk.Safe))
+        foreach (var issue in issues)
         {
-            _chosen.Add(issue.Id);
+            if (_known.Add(issue.Id) && issue.Risk == Risk.Safe)
+            {
+                _chosen.Add(issue.Id);
+            }
         }
 
         Show(Step.Results);
@@ -272,10 +278,10 @@ public sealed class RegistryPage : UserControl, IPage
             _work = null;
             Show(_issues.Count > 0 ? Step.Results : Step.Start);
         }
-        catch (BusinessException exception)
+        catch (Exception exception)
         {
             _work = null;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
             Show(Step.Start);
         }
     }
@@ -298,10 +304,10 @@ public sealed class RegistryPage : UserControl, IPage
             _work = null;
             ShowDone(_run);
         }
-        catch (BusinessException exception)
+        catch (Exception exception)
         {
             _work = null;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
             Show(Step.Results);
         }
     }
@@ -353,10 +359,10 @@ public sealed class RegistryPage : UserControl, IPage
                     : $"{Texts.Count(result.Restored, "Eintrag", "Einträge")} wiederhergestellt, {result.Failed} nicht – die Gründe stehen im Verlauf.",
                 result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
         }
-        catch (BusinessException exception)
+        catch (Exception exception)
         {
             _work = null;
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
             Show(Step.Done);
         }
     }

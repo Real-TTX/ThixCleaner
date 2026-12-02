@@ -70,15 +70,16 @@ public static partial class LeftoverService
         EnsureMacOS();
         var installed = FindInstalledApps(cancellationToken);
         var groups = new List<LeftoverGroup>();
-        foreach (var group in Candidates(cancellationToken))
+        foreach (var (bundleId, found) in Candidates(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsProtected(group.BundleId) || installed.Covers(group.BundleId) || await IsFoundBySpotlightAsync(group.BundleId, cancellationToken).ConfigureAwait(false))
+            if (IsProtected(bundleId) || installed.Covers(bundleId) || await IsFoundBySpotlightAsync(bundleId, cancellationToken).ConfigureAwait(false))
             {
                 continue;
             }
 
-            groups.Add(group);
+            // measured only now: the containers of Apple's and of installed apps can be big, they are never read
+            groups.Add(new LeftoverGroup { BundleId = bundleId, Name = NameOf(bundleId), Items = [.. found.Select(entry => ItemOf(entry, cancellationToken))] });
         }
 
         return [.. groups.OrderByDescending(group => group.Bytes).ThenBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)];
@@ -97,7 +98,7 @@ public static partial class LeftoverService
             return new LeftoverGroup { BundleId = id, Name = NameOf(id) };
         }
 
-        var items = Entries(CancellationToken.None).Where(entry => BelongsTo(entry.Id, id)).Select(entry => entry.Item).ToList();
+        var items = Entries(CancellationToken.None).Where(entry => BelongsTo(entry.Id, id)).Select(entry => ItemOf(entry, CancellationToken.None)).ToList();
         return new LeftoverGroup { BundleId = id, Name = NameOf(id), Items = items };
     }
 
@@ -192,8 +193,8 @@ public static partial class LeftoverService
         }
     }
 
-    /// <summary>Every entry of the areas named after a bundle id, with that id (the name without its ending).</summary>
-    private static IEnumerable<(string Id, LeftoverItem Item)> Entries(CancellationToken cancellationToken)
+    /// <summary>Every entry of the areas named after a bundle id, with that id (the name without its ending) – listed, not measured yet.</summary>
+    private static IEnumerable<Found> Entries(CancellationToken cancellationToken)
     {
         foreach (var area in Areas)
         {
@@ -220,22 +221,16 @@ public static partial class LeftoverService
                     continue;
                 }
 
-                var (bytes, written) = Measure(entry, cancellationToken);
-                yield return (id, new LeftoverItem
-                {
-                    Path = entry.Path,
-                    Root = folder,
-                    Area = area,
-                    IsFolder = entry.IsFolder,
-                    Bytes = bytes,
-                    LastWritten = written,
-                });
+                yield return new Found(id, entry, area, folder);
             }
         }
     }
 
-    /// <summary>The entries grouped by app: a helper ("com.x.App.helper") joins its app ("com.x.App") when that has something here too.</summary>
-    private static IEnumerable<LeftoverGroup> Candidates(CancellationToken cancellationToken)
+    /// <summary>
+    /// The entries grouped by app (its bundle id), in the order of the areas: a helper ("com.x.App.helper") joins its app ("com.x.App") when that
+    /// has something here too.
+    /// </summary>
+    private static IEnumerable<(string BundleId, IReadOnlyList<Found> Entries)> Candidates(CancellationToken cancellationToken)
     {
         var entries = Entries(cancellationToken).ToList();
         var ids = entries.Select(entry => entry.Id).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(id => id.Length).ToList();
@@ -245,12 +240,23 @@ public static partial class LeftoverService
             owner[id] = ids.FirstOrDefault(shorter => shorter.Length < id.Length && id.StartsWith(shorter + ".", StringComparison.OrdinalIgnoreCase) && owner[shorter] == shorter) ?? id;
         }
 
-        return entries.GroupBy(entry => owner[entry.Id], StringComparer.OrdinalIgnoreCase).Select(group => new LeftoverGroup
+        return entries.GroupBy(entry => owner[entry.Id], StringComparer.OrdinalIgnoreCase)
+            .Select(group => (group.Key, (IReadOnlyList<Found>)[.. group.OrderBy(entry => entry.Area).ThenBy(entry => entry.Entry.Path, StringComparer.OrdinalIgnoreCase)]));
+    }
+
+    /// <summary>A found entry as an item of a group: its size and when the app last wrote it.</summary>
+    private static LeftoverItem ItemOf(Found found, CancellationToken cancellationToken)
+    {
+        var (bytes, written) = Measure(found.Entry, cancellationToken);
+        return new LeftoverItem
         {
-            BundleId = group.Key,
-            Name = NameOf(group.Key),
-            Items = [.. group.Select(entry => entry.Item).OrderBy(item => item.Area).ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase)],
-        });
+            Path = found.Entry.Path,
+            Root = found.Folder,
+            Area = found.Area,
+            IsFolder = found.Entry.IsFolder,
+            Bytes = bytes,
+            LastWritten = written,
+        };
     }
 
     /// <summary>The bundle id a name of an area carries, or null ("com.x.App.plist" in Preferences, "com.x.App.savedState" in Saved Application State).</summary>
@@ -432,6 +438,9 @@ public static partial class LeftoverService
 
     [GeneratedRegex(@"<key>\s*CFBundleIdentifier\s*</key>\s*<string>([^<]+)</string>")]
     private static partial Regex PlistBundleId();
+
+    /// <summary>An entry of an area named after a bundle id.</summary>
+    private sealed record Found(string Id, FileEntry Entry, LeftoverArea Area, string Folder);
 }
 
 /// <summary>The apps found installed: their bundle ids and names. <see cref="Covers"/> is the careful question "could this be theirs?".</summary>

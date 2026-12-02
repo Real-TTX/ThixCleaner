@@ -35,34 +35,9 @@ public static class RegistryFixService
 
         var session = BackupService.BeginRun(new RunStart(RunKind.Registry) { Plan = plan, AllowWithoutBackup = allowWithoutBackup });
         session.Log($"{GermanText.Count(issues.Count, "Problem", "Probleme")} der Registry ausgewählt.");
-        var elevated = new List<JobOperation>();
         try
         {
-            foreach (var chosen in issues.DistinctBy(issue => issue.Id, StringComparer.OrdinalIgnoreCase))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var options = new ItemOptions { CleanerId = RegistryScanService.CleanerIdOf(chosen.Type), Kind = KindOf(chosen) };
-                if (chosen.Type == RegistryIssueType.ObsoleteUninstallEntry && AccessPolicy.IsUninstallDisabled)
-                {
-                    session.Skip(chosen.Location, "Deinstallationseinträge dürfen nicht entfernt werden – ein Administrator hat es abgeschaltet (Richtlinie DisableUninstall).", options);
-                    continue;
-                }
-
-                if (RegistryScanService.Recheck(chosen) is not { } issue)
-                {
-                    session.Skip(chosen.Location, "Kein Problem mehr – übersprungen.", options);
-                    continue;
-                }
-
-                if (AccessGuard.NeedsElevation(issue.RequiresAdmin))
-                {
-                    elevated.Add(OperationOf(issue, options));
-                    continue;
-                }
-
-                Apply(session, issue, options);
-            }
-
+            var elevated = ApplyOrCollect(session, issues, cancellationToken);
             if (elevated.Count > 0)
             {
                 session.Log($"{GermanText.Count(elevated.Count, "Eintrag braucht", "Einträge brauchen")} Administratorrechte.");
@@ -82,6 +57,42 @@ public static class RegistryFixService
     /// helper (the system asks once).
     /// </summary>
     public static Task<RevertResult> RevertAsync(Guid runId, CancellationToken cancellationToken = default) => RunRevert.AllAsync(runId, cancellationToken);
+
+    /// <summary>
+    /// Every chosen problem read again and fixed in the session – except what needs administrator rights: those come back as the operations of
+    /// one job for the elevated helper.
+    /// </summary>
+    private static List<JobOperation> ApplyOrCollect(RunSession session, IReadOnlyCollection<RegistryIssue> issues, CancellationToken cancellationToken)
+    {
+        using var drives = ProgramPaths.RememberDrives();
+        var elevated = new List<JobOperation>();
+        foreach (var chosen in issues.DistinctBy(issue => issue.Id, StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var options = new ItemOptions { CleanerId = RegistryScanService.CleanerIdOf(chosen.Type), Kind = KindOf(chosen) };
+            if (chosen.Type == RegistryIssueType.ObsoleteUninstallEntry && AccessPolicy.IsUninstallDisabled)
+            {
+                session.Skip(chosen.Location, "Deinstallationseinträge dürfen nicht entfernt werden – ein Administrator hat es abgeschaltet (Richtlinie DisableUninstall).", options);
+                continue;
+            }
+
+            if (RegistryScanService.Recheck(chosen) is not { } issue)
+            {
+                session.Skip(chosen.Location, "Kein Problem mehr – übersprungen.", options);
+                continue;
+            }
+
+            if (AccessGuard.NeedsElevation(issue.RequiresAdmin))
+            {
+                elevated.Add(OperationOf(issue, options));
+                continue;
+            }
+
+            Apply(session, issue, options);
+        }
+
+        return elevated;
+    }
 
     private static void Apply(RunSession session, RegistryIssue issue, ItemOptions options)
     {
