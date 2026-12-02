@@ -266,6 +266,42 @@ public sealed class LeftoverTests : IDisposable
         window.Close();
     }
 
+    [AvaloniaFact]
+    public async Task Over_the_backup_limit_under_RequireBackup_the_confirmation_asks_to_choose_less_and_offers_no_way_without()
+    {
+        // PhotoTool's leftovers are bigger than the backup may be, and an administrator requires the backup
+        var photoTool = (await LeftoverService.ScanAsync()).Single(group => group.Name == "PhotoTool");
+        var folder = photoTool.Items.First(item => Files.Info(item.Path) is { IsFolder: true }).Path;
+        Files.AddFile(MachinePath.Combine(folder, "library.bin"), 400 * MB);
+        SettingsService.Update(settings => settings with { BackupMaxBytes = SettingsService.MinBackupBytes });
+        AccessPolicy.UsePolicyReaderForTests(name => name == "RequireBackup");
+
+        var window = PageWindow.Open();
+        window.Show(Section.Leftovers);
+        PageWindow.Settle(window);
+        var page = window.LeftoversPage;
+        PageWindow.Click(page.ScanButton);
+        PageWindow.WaitUntil(window, () => !page.IsBusy);
+        PageWindow.Click(page.SelectNoneButton);
+        foreach (var item in page.Groups.Single(group => group.Name == "PhotoTool").Items)
+        {
+            page.Choose(item.Path);
+        }
+
+        PageWindow.Click(page.RemoveButton);
+        PageWindow.Settle(window);
+        var texts = PageWindow.Texts(window);
+        Assert.Contains(texts, text => text.Contains("ein Administrator hat die Sicherung vorgeschrieben. Bitte die Auswahl verkleinern.", StringComparison.Ordinal));
+        Assert.DoesNotContain(texts, text => text.Contains("Ohne Sicherung fortfahren oder", StringComparison.Ordinal));
+        Assert.False(page.WithoutBackupButton.IsVisible);
+
+        // without the policy the same note offers the choice, and the button is there
+        AccessPolicy.UsePolicyReaderForTests(_ => false);
+        var plan = new BackupPlan { Mode = BackupMode.All, LimitBytes = SettingsService.MinBackupBytes, OverLimitBytes = 10 * MB };
+        Assert.EndsWith("Ohne Sicherung fortfahren oder die Auswahl verkleinern?", ReviewSteps.OverLimitNote(plan), StringComparison.Ordinal);
+        window.Close();
+    }
+
     /// <summary>A group handed in from outside (as the page would).</summary>
     private sealed record Group(LeftoverGroup Value);
 }

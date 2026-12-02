@@ -28,12 +28,13 @@ public sealed class OverviewPage : UserControl, IPage
     private readonly InfoBar _message = new();
     private readonly TextBlock _heroTitle = new() { FontSize = 22, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _heroText = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly DockPanel _heroFinal = new() { Margin = new Thickness(0, 8, 0, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
     private readonly ProgressBar _heroBar = new() { Minimum = 0, Maximum = 1, Margin = new Thickness(0, 14, 0, 0), MaxWidth = 520, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Button _check = PageLayout.Primary("activity", "Zustand prüfen");
     private readonly Button _cleanAll = PageLayout.Primary("broom", "Alles bereinigen");
     private readonly Button _recheck = PageLayout.Button("refresh", "Erneut prüfen");
-    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
-    private readonly Button _history = PageLayout.Button("list", "Im Verlauf ansehen");
+    private readonly Button _undo = ReviewSteps.UndoButton();
+    private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _cancel = PageLayout.Button("x", "Abbrechen");
     private readonly HealthTile _privacy;
     private readonly HealthTile _space;
@@ -66,7 +67,7 @@ public sealed class OverviewPage : UserControl, IPage
         _recheck.Click += async (_, _) => await CheckAsync();
         _cleanAll.Click += async (_, _) => await CleanAllAsync();
         _cancel.Click += (_, _) => _work?.Cancel();
-        _undo.Click += (_, _) => Undo();
+        _undo.Click += async (_, _) => await UndoAsync();
         _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _cleaned);
         _lastLink.Click += (_, _) => ReviewSteps.ShowInHistory(this, HistoryService.LastRun());
         _release.Click += async (_, _) => await ReleaseAsync();
@@ -77,7 +78,13 @@ public sealed class OverviewPage : UserControl, IPage
         }
 
         var heroButtons = new ActionBar { Margin = new Thickness(0, 18, 0, 0), Children = { _check, _cleanAll, _recheck, _history, _undo, _cancel } };
-        var heroBody = new StackPanel { Children = { _heroTitle, _heroText, _heroBar, heroButtons } };
+        var finalMark = new MatIcon { Icon = "alert", Size = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 8, 0) }
+            .Use(MatIcon.ForegroundProperty, "Mat.DangerText");
+        DockPanel.SetDock(finalMark, Dock.Left);
+        _heroFinal.Children.Add(finalMark);
+        _heroFinal.Children.Add(new TextBlock { Text = "Endgültig – nichts davon lässt sich zurückholen.", FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }
+            .Use(TextBlock.ForegroundProperty, "Mat.DangerText"));
+        var heroBody = new StackPanel { Children = { _heroTitle, _heroText, _heroFinal, _heroBar, heroButtons } };
         var heroCircle = new Border
         {
             Width = 60,
@@ -96,7 +103,7 @@ public sealed class OverviewPage : UserControl, IPage
         _lastDetail.Themed("MatText.Muted");
         _lastBackup.Themed("MatText.Muted");
         _backupDetail.Themed("MatText.Muted");
-        var last = Card("clock", "Letzte Reinigung", new StackPanel { Spacing = 4, Children = { _lastValue, _lastDetail, _lastBackup } }, _lastLink);
+        var last = Card("clock", "Letzter Lauf", new StackPanel { Spacing = 4, Children = { _lastValue, _lastDetail, _lastBackup } }, _lastLink);
         var backups = Card("archive", "Sicherungen", new StackPanel { Spacing = 4, Children = { _backupValue, _backupDetail } }, _release);
         var bottom = new TilePanel { MinTileWidth = 340, Spacing = 16, Children = { last, backups } };
 
@@ -137,6 +144,14 @@ public sealed class OverviewPage : UserControl, IPage
     public Button ReleaseButton => _release;
 
     public string HeroTitle => _heroTitle.Text ?? "";
+
+    /// <summary>The sentence under the hero's title (tests).</summary>
+    public string HeroText => _heroText.Text ?? "";
+
+    /// <summary>The "Endgültig" line under it is shown (nothing of "Alles bereinigen" goes into the backup).</summary>
+    public bool HeroSaysFinal => _heroFinal.IsVisible;
+
+    public Button UndoButton => _undo;
 
     public InfoBar Message => _message;
 
@@ -205,13 +220,17 @@ public sealed class OverviewPage : UserControl, IPage
         _cleaned = null;
         _busy = false;
         var safe = report.SafePart.TotalBytes;
-        var days = SettingsService.Get().BackupRetentionDays;
         _heroTitle.Text = safe > 0 ? $"{Ui.FormatSize(safe)} lassen sich sicher bereinigen" : "Alles in Ordnung";
+        // the backup clause follows the plan of "Alles bereinigen" (the mode, re-creatable caches, the limit): with the confirmation switched off
+        // this is the only text the person sees before the clean
+        var preview = safe > 0 && !report.Scan.Cancelled ? CleanService.Preview(report.SafePart) : null;
+        var final = preview is not null && !Texts.BacksUp(preview);
         _heroText.Text = report.Scan.Cancelled
             ? "Die Prüfung wurde abgebrochen – das Ergebnis ist unvollständig."
-            : safe > 0
-                ? $"Geprüft {Ui.FormatDateTime(report.CheckedAt).Replace("Heute", "heute", StringComparison.Ordinal)} · „Alles bereinigen“ nimmt nur Sicheres aus dem Profil „{report.ProfileName}“ – und alles kommt {days} Tage in die Sicherung."
-                : $"Geprüft {Ui.FormatDateTime(report.CheckedAt).Replace("Heute", "heute", StringComparison.Ordinal)} · Es gibt nichts, was sich sicher bereinigen ließe.";
+            : preview is not null
+                ? $"Geprüft {Ui.FormatDateTimeInline(report.CheckedAt)} · „Alles bereinigen“ nimmt nur Sicheres aus dem Profil „{report.ProfileName}“ – {Texts.BackupPromise(preview)}"
+                : $"Geprüft {Ui.FormatDateTimeInline(report.CheckedAt)} · Es gibt nichts, was sich sicher bereinigen ließe.";
+        _heroFinal.IsVisible = final;
         _heroBar.IsVisible = false;
         Buttons(check: false, cleanAll: safe > 0, recheck: true);
         _privacy.Show(report.Privacy);
@@ -263,38 +282,50 @@ public sealed class OverviewPage : UserControl, IPage
         }
     }
 
-    /// <summary>After "Alles bereinigen": what went and how long it lies in the backup.</summary>
+    /// <summary>After "Alles bereinigen" (and after its "Rückgängig machen"): what went and what lies in the backup now – by the run's backup state.</summary>
     public void ShowCleaned(CleanRun run)
     {
         _cleaned = run;
         _busy = false;
-        _heroTitle.Text = run.RemovedBytes > 0 ? $"{Ui.FormatSize(run.RemovedBytes)} bereinigt" : "Nichts entfernt";
-        _heroText.Text = run.HasBackup && run.BackupExpiresAt is { } expiry
-            ? $"Alles liegt bis {expiry.ToLocalTime():d.M.} in der Sicherung – „Rückgängig machen“ holt es zurück." +
-              (run.SkippedCount > 0 ? $" {Texts.Count(run.SkippedCount, "Element wurde", "Elemente wurden")} übersprungen – Einzelheiten im Verlauf." : "")
+        var restored = run.BackupState is BackupState.Restored or BackupState.PartlyRestored;
+        _heroTitle.Text = restored ? "Wiederhergestellt"
+            : run.RemovedBytes > 0 ? $"{Ui.FormatSize(run.RemovedBytes)} bereinigt" : "Nichts entfernt";
+        _heroText.Text = run.HasBackup || restored
+            ? Texts.BackupSentence(run) +
+              (run.SkippedCount > 0 && !restored ? $" {Texts.Count(run.SkippedCount, "Element wurde", "Elemente wurden")} übersprungen – Einzelheiten im Verlauf." : "")
             : run.Summary;
+        _heroFinal.IsVisible = false;
         _heroBar.IsVisible = false;
         Buttons(check: false, cleanAll: false, recheck: true, done: true);
         _undo.IsEnabled = RevertService.CanRevert(run);
-        _space.Show(new HealthSection(HealthArea.Space, HealthState.Good, "Bereinigt", $"{Ui.FormatSize(run.RemovedBytes)} frei – erneut prüfen für den neuen Stand."));
+        _space.Show(restored
+            ? new HealthSection(HealthArea.Space, HealthState.NotChecked, "Wiederhergestellt", "Erneut prüfen für den neuen Stand.")
+            : new HealthSection(HealthArea.Space, HealthState.Good, "Bereinigt", $"{Ui.FormatSize(run.RemovedBytes)} frei – erneut prüfen für den neuen Stand."));
         LoadFoot();
     }
 
-    private void Undo()
+    /// <summary>"Rückgängig machen" of "Alles bereinigen": the run goes back, what needs administrator rights through the helper (as on "Reinigung").</summary>
+    public async Task UndoAsync()
     {
         if (_cleaned is null)
         {
             return;
         }
 
+        var id = _cleaned.Id;
         try
         {
-            var result = RevertService.RevertRun(_cleaned.Id);
-            _message.Show(result.NeedsAdmin.Count > 0
-                ? $"Wiederhergestellt: {Texts.Count(result.Restored, "Element", "Elemente")}. Der Rest braucht Administratorrechte – im Verlauf zurückholen."
-                : $"Wiederhergestellt: {Texts.Count(result.Restored, "Element", "Elemente")}.", result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
-            _undo.IsEnabled = false;
-            LoadFoot();
+            var result = RevertService.RevertRun(id);
+            if (result.NeedsAdmin.Count > 0)
+            {
+                result = await RevertService.RevertElevatedAsync(id, result.NeedsAdmin);
+            }
+
+            _message.Show(result.Failed == 0
+                ? $"Wiederhergestellt: {Texts.Count(result.Restored, "Element", "Elemente")}."
+                : $"{Texts.Count(result.Restored, "Element", "Elemente")} wiederhergestellt, {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf.",
+                result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
+            ShowCleaned(HistoryService.Get(id) ?? result.Run);
         }
         catch (BusinessException exception)
         {
@@ -310,9 +341,7 @@ public sealed class OverviewPage : UserControl, IPage
             return;
         }
 
-        var confirmed = await ConfirmDialog.AskAsync(Ui.WindowOf(this), "Sicherungen freigeben?",
-            $"{Ui.FormatSize(totals.BackupBytes)} in {Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")} werden sofort gelöscht – der Platz ist frei, " +
-            "aber diese Reinigungen lassen sich danach nicht mehr rückgängig machen. Die Protokolle bleiben im Verlauf.", "Freigeben", isDestructive: true);
+        var confirmed = await ConfirmDialog.AskAsync(Ui.WindowOf(this), "Sicherungen freigeben?", ReleaseQuestion(totals), "Freigeben", isDestructive: true);
         if (!confirmed)
         {
             return;
@@ -330,6 +359,12 @@ public sealed class OverviewPage : UserControl, IPage
 
         LoadFoot();
     }
+
+    /// <summary>The question of "Sicherungen freigeben": what goes, that the runs can no longer be reverted, and (macOS) the disabled startup entries that go with it.</summary>
+    internal static string ReleaseQuestion(HistoryTotals totals) =>
+        $"{Ui.FormatSize(totals.BackupBytes)} in {Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")} werden sofort gelöscht – der Platz ist frei, " +
+        "aber diese Läufe lassen sich danach nicht mehr rückgängig machen. Die Protokolle bleiben im Verlauf." +
+        Texts.DisabledStartupLoss(StartupService.DisabledInBackupCount());
 
     /// <summary>Before the first check: the one button, the tiles waiting.</summary>
     private void ShowStart()
@@ -371,7 +406,7 @@ public sealed class OverviewPage : UserControl, IPage
         var last = HistoryService.LastRun();
         _lastValue.Text = last is null ? "Noch keine" : Ui.FormatDateTime(last.StartedAt);
         _lastDetail.Text = last is null
-            ? "Hier steht, wann zuletzt bereinigt wurde und was."
+            ? "Hier steht, wann zuletzt etwas bereinigt oder geändert wurde und was."
             : string.Join(" · ", new[] { Texts.Of(last.Kind), last.ProfileName.Length > 0 ? $"Profil „{last.ProfileName}“" : "", Texts.Of(last.Trigger) }.Where(part => part.Length > 0));
         _lastBackup.Text = last is null ? "" : Texts.BackupLine(last);
         _lastLink.IsVisible = last is not null;
@@ -380,8 +415,8 @@ public sealed class OverviewPage : UserControl, IPage
         _backupValue.Text = Ui.FormatSize(totals.BackupBytes);
         _backupDetail.Text = totals.RevertibleRuns == 0
             ? "Keine Sicherung belegt Platz."
-            : $"{Texts.Count(totals.RevertibleRuns, "Reinigung lässt", "Reinigungen lassen")} sich rückgängig machen" +
-              (totals.NextExpiry is { } expiry ? $" · die nächste Sicherung läuft am {expiry.ToLocalTime():d.M.} ab." : ".");
+            : $"{Texts.Count(totals.RevertibleRuns, "Lauf lässt", "Läufe lassen")} sich rückgängig machen" +
+              (totals.NextExpiry is { } expiry ? $" · die nächste Sicherung läuft am {Texts.Until(expiry)} ab." : ".");
         _release.IsEnabled = totals.BackupBytes > 0;
     }
 

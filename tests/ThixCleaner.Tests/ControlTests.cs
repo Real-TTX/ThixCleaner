@@ -84,6 +84,43 @@ public sealed class ControlTests
     }
 
     [AvaloniaFact]
+    public void The_name_of_a_two_line_cell_ends_in_an_ellipsis_inside_its_column_and_never_runs_into_the_next()
+    {
+        using var data = new TestData();
+        const string key = @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\SharedDLLs\C:\Program Files\OldTool\Shared\OldTool.Core.dll";
+        var cell = DataTable.TwoLines(key, @"C:\Program Files\OldTool\Shared", "registry");
+        var listed = Pages.TableCells.TwoLines(key, "kurz", "folder");
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("160,160,*") };
+        Grid.SetColumn(listed, 1);
+        grid.Children.Add(cell);
+        grid.Children.Add(listed);
+        var window = new Window { Width = 600, Height = 200, Content = grid };
+        window.Show();
+        Settle(window);
+
+        // the name gets the width of its column (a horizontal StackPanel would give it its whole text width)
+        foreach (var twoLines in new[] { cell, listed })
+        {
+            var title = DataTable.TitleOf(twoLines);
+            Assert.True(title.Bounds.Right <= 160.5, $"the name ends at {title.Bounds.Right}");
+            Assert.Equal(Avalonia.Media.TextTrimming.CharacterEllipsis, title.TextTrimming);
+            Assert.Equal(Avalonia.Media.TextWrapping.NoWrap, title.TextWrapping);
+        }
+
+        // the table cells of Verlauf and the settings give a long name its whole text as tool tip
+        Assert.Equal(key, ToolTip.GetTip(DataTable.TitleOf(listed)));
+
+        // a badge sits right after a short name ("Eingebaut")
+        var named = DataTable.TwoLines("Standard", "", "star");
+        var badge = new Border { Child = new TextBlock { Text = "Eingebaut" } };
+        DataTable.AddBadge(named, badge);
+        window.Content = new Grid { ColumnDefinitions = new ColumnDefinitions("400"), Children = { named } };
+        Settle(window);
+        Assert.True(badge.Bounds.X < 200, $"the badge stands at {badge.Bounds.X}");
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void The_empty_state_shows_its_icon_and_its_line()
     {
         using var data = new TestData();

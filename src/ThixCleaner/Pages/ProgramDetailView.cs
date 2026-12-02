@@ -179,7 +179,7 @@ public sealed class ProgramDetailView : UserControl
         {
             new("Herausgeber", program.Publisher.Length > 0 ? program.Publisher : "Unbekannt"),
             new("Version", program.Version.Length > 0 ? program.Version : "Unbekannt"),
-            new(Machine.IsMacOS ? "Hinzugefügt am" : "Installiert am", program.InstallDate is { } date ? date.ToLocalTime().ToString("dd.MM.yyyy") : "Unbekannt"),
+            new(Machine.IsMacOS ? "Hinzugefügt am" : "Installiert am", program.InstallDate is { } date ? Ui.FormatDate(date) : "Unbekannt"),
             new("Größe", program.SizeBytes is { } size ? Ui.FormatSize(size) : "Unbekannt"),
             new("Für", Texts.Of(program.Scope)),
         };

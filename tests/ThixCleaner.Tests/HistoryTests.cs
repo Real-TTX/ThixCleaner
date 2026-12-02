@@ -145,6 +145,11 @@ public sealed class HistoryTests
         Assert.Same(detail, window.HistoryPage.Content);
         Assert.Equal("Abgeschlossen", detail.OutcomePill.Word);
         Assert.Equal("ANNA-PC (dieses Gerät)", detail.Facts.ValueOf("Gerät"));
+        // "Bereinigt" counts what went (the summary's 5), not the 2 skipped items of the run's 7
+        Assert.Equal("5 Elemente", detail.RemovedTile.Detail);
+        Assert.Equal(7, morning.ItemCount);
+        // one way to write a backup's deadline on the page: "bis 7.12."
+        Assert.DoesNotContain(".2026", detail.Facts.ValueOf("Sicherung") ?? "", StringComparison.Ordinal);
         Assert.Contains("Rückgängig machen", detail.Explanation.Text, StringComparison.Ordinal);
         Assert.True(detail.RevertButton.IsVisible);
         Assert.True(detail.ExportButton.IsVisible);
@@ -172,7 +177,7 @@ public sealed class HistoryTests
         PageDriver.Complete(detail.RevertRunAsync());
         PageDriver.Settle(window);
         Assert.Equal("Lauf rückgängig machen?", questions[0].Title);
-        Assert.StartsWith("5 Elemente (", questions[0].Message, StringComparison.Ordinal);
+        Assert.StartsWith("4 Elemente (", questions[0].Message, StringComparison.Ordinal); // the $I file of the recycle bin goes with its entry
         Assert.Contains("(wiederhergestellt)", questions[0].Message, StringComparison.Ordinal);
         Assert.False(questions[0].IsDestructive);
 
@@ -180,7 +185,7 @@ public sealed class HistoryTests
         Assert.Equal(BackupState.Restored, run.BackupState);
         Assert.Equal(0, run.BackedUpBytes);
         Assert.True(Machine.Files.FileExists(MachinePath.Combine(Machine.Paths[KnownFolder.UserTemp]!, "{6F2A9C1B-3D4E-4F50-8A61-B72C83D94E05}", "~DF1.TMP")));
-        Assert.Equal("5 Elemente wiederhergestellt.", detail.Message.Text);
+        Assert.Equal("4 Elemente wiederhergestellt.", detail.Message.Text);
         Assert.Same(detail.ItemsTabItem, detail.Tabs.SelectedItem);
         Assert.Equal(5, detail.ShownItems.Count(item => item.Outcome == RunItemOutcome.Restored));
         Assert.Equal(2, detail.ShownItems.Count(item => item.Outcome == RunItemOutcome.Skipped));
@@ -267,18 +272,57 @@ public sealed class HistoryTests
         Assert.True(Machine.Files.FileExists(video.Location.Replace("$RZ81KQ4.mp4", "$RZ81KQ4 (wiederhergestellt).mp4", StringComparison.Ordinal)));
         Assert.Equal(1234, Machine.Files.Info(video.Location)!.Length); // what is there now stays
         Assert.Equal(RunItemOutcome.Restored, items[setup.Id].Outcome);
-        Assert.Equal(3, items.Values.Count(item => item.Outcome == RunItemOutcome.Removed));
+        Assert.Equal(2, items.Values.Count(item => item.Outcome == RunItemOutcome.Removed)); // the video came back with its $I file
         Assert.Equal(BackupState.PartlyRestored, HistoryService.Get(morning.Id)!.BackupState);
         Assert.Equal("2 Elemente wiederhergestellt.", detail.Message.Text);
         Assert.Empty(detail.CheckedItems);
-        Assert.Equal(new[] { setup.Id, video.Id }.Order(), detail.Items.SelectedItems.OfType<RunItem>().Select(item => item.Id).Order());
+        var info = items.Values.Single(HistoryService.IsCompanion);
+        Assert.Equal(new[] { setup.Id, video.Id, info.Id }.Order(), detail.Items.SelectedItems.OfType<RunItem>().Select(item => item.Id).Order());
 
         // "Alle auswählen" takes what can still go back; a second click lets go
         detail.CheckAllButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        Assert.Equal(3, detail.CheckedItems.Count);
+        Assert.Equal(2, detail.CheckedItems.Count);
         Assert.Equal("Auswahl aufheben", ((Controls.IconLabel)detail.CheckAllButton.Content!).Text);
         detail.CheckAllButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Assert.Empty(detail.CheckedItems);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_recycle_bin_entry_is_named_as_it_was_and_goes_back_only_with_its_info_file()
+    {
+        using var data = Demo(OsPlatform.Windows);
+        var morning = HistoryService.LastRun(RunKind.Clean)!;
+        var items = HistoryService.Items(morning.Id);
+        var video = items.Single(item => item.Location.EndsWith("$RZ81KQ4.mp4", StringComparison.Ordinal));
+        var info = items.Single(item => item.Location.EndsWith("$IZ81KQ4.mp4", StringComparison.Ordinal));
+
+        // the name the person knows and where the file was, not "$RZ81KQ4.mp4" in "C:\$Recycle.Bin\S-1-5-21-…"
+        var original = HistoryService.OriginalPathOf(video)!;
+        Assert.EndsWith(@"\Videos\Bildschirmaufnahme 2026-11-12.mp4", original, StringComparison.Ordinal);
+        Assert.Equal(("Bildschirmaufnahme 2026-11-12.mp4", $"Papierkorb · {MachinePath.GetParent(original)}"), Texts.NameOf(video));
+        Assert.True(HistoryService.IsCompanion(info));
+        Assert.False(HistoryService.IsCompanion(video));
+        Assert.Equal(("Angaben zu „Bildschirmaufnahme 2026-11-12.mp4“", "Papierkorb · kommt mit der Datei zurück"), Texts.NameOf(info));
+        Assert.Contains(HistoryService.Items(morning.Id, new ItemQuery { Search = "Bildschirmaufnahme" }).Items, item => item.Id == video.Id);
+
+        // the page offers no check box for the $I file; alone it is never put back (an entry without content would be left in the recycle bin)
+        var window = PageDriver.Open();
+        window.Show(Section.History);
+        window.HistoryPage.ShowRun(morning.Id, RunDetailView.ItemsTab);
+        PageDriver.Settle(window);
+        var detail = window.HistoryPage.Detail;
+        detail.SetChecked(info.Id, true);
+        Assert.Empty(detail.CheckedItems);
+        Assert.Throws<BusinessException>(() => RevertService.RevertItems(morning.Id, [info.Id]));
+        Assert.True(Machine.Files.FileExists(MachinePath.Combine(BackupService.FolderOf(morning)!, info.BackupPath)));
+
+        // the entry chosen: both files are back in the recycle bin
+        var result = RevertService.RevertItems(morning.Id, [video.Id]);
+        Assert.Equal(2, result.Restored);
+        Assert.True(Machine.Files.FileExists(video.Location));
+        Assert.True(Machine.Files.FileExists(info.Location));
+        Assert.Equal("1 Element wiederhergestellt.", Texts.RevertOutcome(result));
         window.Close();
     }
 
@@ -297,7 +341,7 @@ public sealed class HistoryTests
         detail.Confirm = _ => Task.FromResult(true);
         PageDriver.Complete(detail.RevertRunAsync());
         PageDriver.Settle(window);
-        Assert.StartsWith("4 wiederhergestellt, 1 nicht", detail.Message.Text, StringComparison.Ordinal);
+        Assert.StartsWith("3 wiederhergestellt, 1 nicht", detail.Message.Text, StringComparison.Ordinal); // the $I file counts with its entry
         Assert.Contains("Die Sicherung dieses Elements fehlt.", detail.Message.Text, StringComparison.Ordinal);
         var failed = detail.ShownItems.Single(item => item.Id == setup.Id);
         Assert.Equal(RunItemOutcome.RestoreFailed, failed.Outcome);

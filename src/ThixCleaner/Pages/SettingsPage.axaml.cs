@@ -37,7 +37,9 @@ public partial class SettingsPage : UserControl
     public SettingsPage()
     {
         InitializeComponent();
-        PolicyText.Text = $"Administratoren können ThixCleaner per Richtlinie einschränken ({string.Join(", ", AccessPolicy.Names)}) – unter Windows in " +
+        // the place of the running program's icon (never both systems' words at once)
+        AutostartRow.Description = $"ThixCleaner startet unsichtbar {Ui.TrayPlace} – so laufen Zeitpläne und die Hinweise der intelligenten Reinigung.";
+        PolicyText.Text =$"Administratoren können ThixCleaner per Richtlinie einschränken ({string.Join(", ", AccessPolicy.Names)}) – unter Windows in " +
                           $"{AccessPolicy.WindowsPolicyKey}, unter macOS per Konfigurationsprofil {AccessPolicy.MacPolicyDomain}.";
 
         AutostartSwitch.IsCheckedChanged += (_, _) => Apply(() =>
@@ -128,8 +130,8 @@ public partial class SettingsPage : UserControl
             InstalledVersionText.Text = MatVersion.Value(AppInfo.Version, AppInfo.Channel);
             ChannelText.Text = AppInfo.Channel switch
             {
-                "release" => "Release (Branch main)",
-                "nightly" => "Nightly (Branch dev)",
+                "release" => "Release",
+                "nightly" => "Nightly (Vorabversion)",
                 _ => "Lokaler Build – keine Updates",
             };
             LastCheckText.Text = UpdateService.LastCheck is { } last ? Ui.FormatDateTime(last) : "–";

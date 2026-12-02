@@ -20,10 +20,11 @@ internal static class TableCells
         return block;
     }
 
+    /// <summary><see cref="DataTable.TwoLines"/> with the whole text of a long line (the name too) as its tool tip.</summary>
     public static StackPanel TwoLines(string first, string second, string? icon = null)
     {
         var panel = DataTable.TwoLines(first, second, icon);
-        foreach (var text in panel.Children.OfType<TextBlock>())
+        foreach (var text in panel.Children.OfType<TextBlock>().Prepend(DataTable.TitleOf(panel)))
         {
             text.TextWrapping = TextWrapping.NoWrap;
             ToolTip.SetTip(text, text.Text is { Length: > 40 } whole ? whole : null);

@@ -180,7 +180,8 @@ public static class InstallService
         {
             try
             {
-                if (!process.WaitForExit(TimeSpan.FromSeconds(15)))
+                // a ThixCleaner in the middle of a run finishes it first (App.ExitApplication waits up to 100 s for the journal)
+                if (!process.WaitForExit(TimeSpan.FromMinutes(2)))
                 {
                     process.Kill(entireProcessTree: true);
                     process.WaitForExit(TimeSpan.FromSeconds(10));

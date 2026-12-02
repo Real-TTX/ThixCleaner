@@ -48,7 +48,8 @@ public static class RevertService
         AccessGuard.EnsureBackupAvailable(run);
         using var gate = BackupService.BeginRevert(runId);
         var folder = BackupService.FolderOf(run)!;
-        var items = CleanerStore.LoadItems(runId).Where(item => itemIds.Contains(item.Id) && IsRevertible(item)).ToList();
+        var all = CleanerStore.LoadItems(runId).Where(IsRevertible).ToList();
+        var items = HistoryService.WithCompanions(all, all.Where(item => itemIds.Contains(item.Id)).ToList());
         if (items.Count == 0)
         {
             throw new BusinessException("Keines der ausgewählten Elemente kann wiederhergestellt werden.");
@@ -85,7 +86,14 @@ public static class RevertService
         // no pruning releases this backup while it goes back
         using var gate = BackupService.BeginRevert(runId);
         var folder = BackupService.FolderOf(run)!;
-        var chosen = CleanerStore.LoadItems(runId).Where(item => IsRevertible(item) && (itemIds is null || itemIds.Contains(item.Id))).ToList();
+        var all = CleanerStore.LoadItems(runId);
+        var chosen = all.Where(item => IsRevertible(item) && (itemIds is null || itemIds.Contains(item.Id))).ToList();
+        if (itemIds is not null)
+        {
+            // a recycle bin entry goes back with its $I file, never one of them alone
+            chosen = HistoryService.WithCompanions(all.Where(IsRevertible).ToList(), chosen);
+        }
+
         if (itemIds is not null && chosen.Count == 0)
         {
             throw new BusinessException("Keines der ausgewählten Elemente kann wiederhergestellt werden.");

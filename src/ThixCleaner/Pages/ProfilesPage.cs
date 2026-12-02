@@ -235,8 +235,7 @@ public sealed class ProfilesPage : UserControl, IPage
             return cell;
         }
 
-        var line = (StackPanel)cell.Children[0];
-        line.Children.Add(new Border { Child = new TextBlock { Text = "Eingebaut" }, VerticalAlignment = VerticalAlignment.Center }.Themed("MatBadge.Soft"));
+        DataTable.AddBadge(cell, new Border { Child = new TextBlock { Text = "Eingebaut" } }.Themed("MatBadge.Soft"));
         return cell;
     }
 
@@ -272,8 +271,9 @@ public sealed class ProfilesPage : UserControl, IPage
             return new Panel();
         }
 
-        var badge = DataTable.Badge("Jetzt reinigen");
-        ToolTip.SetTip(badge, "Dieses Profil nehmen „Jetzt reinigen“, „Alles bereinigen“ und die intelligente Reinigung auf diesem Gerät.");
-        return badge;
+        // a word that describes (the column says "Dieses Gerät"), not a command that looks like a button
+        var mark = new IconLabel { Icon = "check", Text = "Gewählt", IconSize = 14, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(mark, "Dieses Profil nehmen „Jetzt reinigen“, „Alles bereinigen“ und die intelligente Reinigung auf diesem Gerät.");
+        return mark;
     }
 }

@@ -88,7 +88,7 @@ internal static partial class Texts
         }
 
         parts.Add(result.Run.BackupExpiresAt is { } expiry && result.Run.BackedUpBytes > 0
-            ? $"in der Sicherung bis {expiry.ToLocalTime():d.M.}"
+            ? $"in der Sicherung bis {Until(expiry)}"
             : "ohne Sicherung");
         if (result.Skipped > 0)
         {

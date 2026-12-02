@@ -122,7 +122,32 @@ public static class BackupService
             RunLock.Take(run.Id, folder);
         }
 
-        CleanerStore.Save(run, SyncState.LocalOnly);
+        try
+        {
+            CleanerStore.Save(run, SyncState.LocalOnly);
+        }
+        catch
+        {
+            // no row, no run: nothing stays active (an update would wait for it forever) and no empty backup folder is left behind (the lock
+            // deletes itself when it is released)
+            lock (Gate)
+            {
+                ActiveRuns.Remove(run.Id);
+            }
+
+            RunLock.Release(run.Id);
+            try
+            {
+                Machine.Files.DeleteEmptyFolder(folder);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Infrastructure.Log.Warning($"The empty backup folder {folder} could not be removed: {exception.Message}");
+            }
+
+            throw;
+        }
+
         var session = new RunSession(run, folder, start, AccessGuard.EffectiveBackupMode, settings.BackupMaxBytes, settings.BackupRetentionDays,
             RemovalRules.Current(start.ExcludePatterns), persist: true);
         var profile = start.ProfileName.Length > 0 ? $", Profil „{start.ProfileName}“" : "";
@@ -235,6 +260,38 @@ public static class BackupService
     }
 
     /// <summary>
+    /// A run removes or changes something in this process right now: an update, "Beenden" and the setup's exit signal wait for it, so every removal
+    /// reaches the journal (also the elevated helper's, which only its run merges).
+    /// </summary>
+    public static bool HasActiveRuns
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return ActiveRuns.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Waits until no run is in progress any more, at most <paramref name="timeout"/>; true when none is left.</summary>
+    public static bool WaitForActiveRuns(TimeSpan timeout)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (HasActiveRuns)
+        {
+            if (watch.Elapsed >= timeout)
+            {
+                return false;
+            }
+
+            Thread.Sleep(100);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Releases backups: expired ones (BackupRetentionDays), then the oldest while all together exceed BackupMaxBytes (<paramref name="keep"/>
     /// stays: the run that just ended), and the folders whose protocol is older than <see cref="ProtocolRetentionDays"/> days. A run in progress
     /// (here or in another process) or being reverted is never touched; a backup that cannot be deleted completely is no longer counted as a
@@ -325,8 +382,9 @@ public static class BackupService
 
     /// <summary>
     /// Runs a program ended in the middle of (outcome Running, in progress neither here nor in another process) are closed as cancelled: an item that
-    /// was recorded before its files moved is counted again from what lies in the backup, the helper's results that never came back are taken in,
-    /// and the backup describes itself again (journal.json, registry.reg, the end of the protocol).
+    /// was recorded before its files moved is counted again from what lies in the backup, what the elevated helper did for the run is taken in (it
+    /// may have gone on after the program ended, and its items lie only in the run's jobs/ folder until they are merged here), and the backup
+    /// describes itself again (journal.json, registry.reg, the end of the protocol).
     /// </summary>
     public static void CloseInterruptedRuns()
     {
@@ -336,7 +394,13 @@ public static class BackupService
             var items = CleanerStore.LoadItems(run.Id);
             if (folder is not null)
             {
-                items = RecountPending(folder, [.. items, .. OrphanedJobItems(folder, items)]);
+                var helped = HelperItems(folder, run.Id, items);
+                if (helped.Count > 0)
+                {
+                    Infrastructure.Log.Info($"Merged {helped.Count} items of the elevated helper into the interrupted run {run.Id}");
+                }
+
+                items = RecountPending(folder, [.. items, .. helped]);
                 CleanerStore.SaveItems(items);
             }
 
@@ -348,7 +412,7 @@ public static class BackupService
                 UpdateDate = AppClock.Stamp(),
             };
             CleanerStore.Save(closed);
-            if (folder is not null)
+            if (folder is not null && SafeInfo(folder) is { Kind: FileEntryKind.Folder })
             {
                 WriteJournal(folder, closed, items);
             }
@@ -397,41 +461,71 @@ public static class BackupService
         return result;
     }
 
-    /// <summary>The items of elevated jobs whose result never came back (the program ended while the helper ran).</summary>
-    private static IEnumerable<RunItem> OrphanedJobItems(string folder, List<RunItem> known)
+    /// <summary>
+    /// The items of the elevated helper in the run's own jobs/ folder that the database does not know yet (the run ended before it merged them): per
+    /// job its result (&lt;job&gt;.result.json), else what it wrote as it went (&lt;job&gt;.partial.json of a helper that ended half way). Only files
+    /// inside that folder, only items of this run.
+    /// </summary>
+    private static List<RunItem> HelperItems(string folder, Guid runId, List<RunItem> known)
     {
         var jobs = MachinePath.Combine(folder, "jobs");
-        if (SafeInfo(jobs) is not { Kind: FileEntryKind.Folder })
+        List<FileEntry> files;
+        try
         {
+            files = SafeInfo(jobs) is { Kind: FileEntryKind.Folder } ? [.. Machine.Files.List(jobs).Where(file => file.IsFile)] : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Infrastructure.Log.Warning($"The jobs of the interrupted run {runId} could not be read: {exception.Message}");
             return [];
         }
 
+        const string Result = ".result.json";
+        const string Partial = ".partial.json";
+        var ids = known.Select(item => item.Id).ToHashSet();
         var found = new List<RunItem>();
-        foreach (var file in Machine.Files.List(jobs).Where(file => file.IsFile && file.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                                                                    && !file.Name.Contains(".result.", StringComparison.OrdinalIgnoreCase)
-                                                                    && !file.Name.Contains(".partial.", StringComparison.OrdinalIgnoreCase)))
+        var results = files.Where(file => file.Name.EndsWith(Result, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var file in results)
         {
-            var result = MachinePath.Combine(jobs, file.Name[..^".json".Length] + ".result.json");
-            var items = Machine.Files.FileExists(result) ? ReadResultItems(result) : ElevationService.ReadPartial(file.Path);
-            found.AddRange(items.Where(item => known.All(existing => existing.Id != item.Id) && found.All(existing => existing.Id != item.Id)));
+            found.AddRange(ReadItems(file.Path, runId, partial: false).Where(item => ids.Add(item.Id)));
+        }
+
+        // a partial file counts only for a job without its result (the result holds the same items, maybe merged differently)
+        foreach (var file in files.Where(file => file.Name.EndsWith(Partial, StringComparison.OrdinalIgnoreCase)))
+        {
+            var stem = file.Name[..^Partial.Length];
+            if (results.Any(result => string.Equals(result.Name[..^Result.Length], stem, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            found.AddRange(ReadItems(file.Path, runId, partial: true).Where(item => ids.Add(item.Id)));
         }
 
         return found;
     }
 
-    private static List<RunItem> ReadResultItems(string file)
+    private static IEnumerable<RunItem> ReadItems(string file, Guid runId, bool partial)
     {
         try
         {
-            return JsonSerializer.Deserialize<ElevationResult>(Machine.Files.ReadAllText(file), CleanerStore.Json)?.Items ?? [];
+            var text = Machine.Files.ReadAllText(file);
+            var items = partial
+                ? JsonSerializer.Deserialize<List<RunItem>>(text, CleanerStore.Json)
+                : JsonSerializer.Deserialize<ElevationResult>(text, CleanerStore.Json)?.Items;
+            return (items ?? []).Where(item => item.RunId == runId);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
+            Infrastructure.Log.Warning($"The helper result {MachinePath.GetFileName(file)} of the interrupted run {runId} could not be read: {exception.Message}");
             return [];
         }
     }
 
-    /// <summary>journal.json, registry.reg and the end of the protocol of a closed run (the backup describes itself).</summary>
+    /// <summary>
+    /// journal.json, registry.reg and the end of the protocol of a closed run (the backup describes itself, also with what the helper did after the
+    /// program ended).
+    /// </summary>
     private static void WriteJournal(string folder, CleanRun run, List<RunItem> items)
     {
         try

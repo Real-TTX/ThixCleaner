@@ -24,7 +24,7 @@ public sealed class LeftoversPage : UserControl, IPage
 
     public const string Intro = "Ordner und Einstellungen von Apps, die nicht mehr installiert sind – in der Library unter Application Support, Caches, " +
                                 "Preferences, Containers und weiteren Orten. Apps von Apple und alles von installierten Apps bleibt unberührt; was " +
-                                "entfernt wird, kommt zuerst in die Sicherung.";
+                                "entfernt wird, kommt – wie unter „Reinigung & Sicherung“ eingestellt – zuerst in die Sicherung.";
 
     public const string EmptyText = "Noch keine Suche. „Nach App-Resten suchen“ prüft die Library – entfernt wird dabei nichts.";
 
@@ -51,10 +51,10 @@ public sealed class LeftoversPage : UserControl, IPage
     private readonly Button _selectNone = PageLayout.Button("minus", "Keine auswählen");
     private readonly Button _rescan = PageLayout.Button("refresh", "Erneut suchen");
     private readonly Button _confirm = PageLayout.Primary("trash", "Jetzt entfernen");
-    private readonly Button _withoutBackup = PageLayout.Button("alert", "Ohne Sicherung fortfahren").Themed("MatButton.Warning");
+    private readonly Button _withoutBackup = ReviewSteps.WithoutBackupButton();
     private readonly Button _back = PageLayout.Back();
-    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
-    private readonly Button _history = PageLayout.Button("clock", "Im Verlauf ansehen");
+    private readonly Button _undo = ReviewSteps.UndoButton();
+    private readonly Button _history = ReviewSteps.HistoryButton();
 
     private IReadOnlyList<LeftoverGroup> _groups = [];
     private Step _step = Step.Start;
@@ -73,7 +73,7 @@ public sealed class LeftoversPage : UserControl, IPage
             new TableColumn("Ort", new GridLength(1.6, GridUnitType.Star), item => AreaCell((Row)item)),
             new TableColumn("Pfad", new GridLength(3, GridUnitType.Star), item => PathCell((Row)item)),
             new TableColumn("Größe", new GridLength(100), item => DataTable.Text(Ui.FormatSize(((Row)item).Item.Bytes)), HorizontalAlignment.Right),
-            new TableColumn("Zuletzt geändert", new GridLength(140), item => DataTable.Text(Texts.Ago(((Row)item).Item.LastWritten), muted: true)),
+            new TableColumn("Zuletzt geändert", new GridLength(140), item => DataTable.Text(Ui.FormatDate(((Row)item).Item.LastWritten), muted: true)),
         ], "App-Reste")
         {
             KeyOf = item => item is Row row ? row.Item.Path : item,
@@ -98,7 +98,7 @@ public sealed class LeftoversPage : UserControl, IPage
         _back.Click += (_, _) => Show(Step.Results);
         _undo.Click += (_, _) => _ = UndoAsync();
         _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _run);
-        _actions.Children.AddRange([_scan, _remove, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _undo, _history, _rescan, _cancel]);
+        _actions.Children.AddRange([_scan, _remove, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _rescan, _history, _undo, _cancel]);
 
         var body = new Grid { Children = { _empty, _nothing, _progress, _table, _cardHost } };
         Content = PageLayout.List(Heading, Intro, _toolbar, _message, body, _actions, _count);
@@ -137,6 +137,9 @@ public sealed class LeftoversPage : UserControl, IPage
     public Button ConfirmButton => _confirm;
 
     public Button UndoButton => _undo;
+
+    /// <summary>"Ohne Sicherung fortfahren" of a confirmation over the limit (hidden under the policy RequireBackup; tests).</summary>
+    public Button WithoutBackupButton => _withoutBackup;
 
     public bool IsBusy => _step is Step.Scanning or Step.Removing || _work is not null;
 
@@ -219,12 +222,12 @@ public sealed class LeftoversPage : UserControl, IPage
         if (plan.NeedsDecision)
         {
             return ReviewSteps.Note("alert", "Mat.WarningText", "Sicherung voll",
-                $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung. Ohne Sicherung fortfahren oder abbrechen?");
+                ReviewSteps.OverLimitNote(plan));
         }
 
         var released = plan.ReleasedBytes > 0 ? $" Dafür werden {Ui.FormatSize(plan.ReleasedBytes)} älterer Sicherungen freigegeben." : "";
         return ReviewSteps.Note("shield", "Mat.SuccessText", "Sicherung",
-            $"{Ui.FormatSize(plan.BackupBytes)} kommen in die Sicherung – bis {until:d.M.} lässt sich alles rückgängig machen; der Platz ist danach frei.{released}");
+            $"{Ui.FormatSize(plan.BackupBytes)} kommen in die Sicherung – bis {Texts.Until(until)} lässt sich alles rückgängig machen; der Platz ist danach frei.{released}");
     }
 
     private async Task ScanAsync()
@@ -268,7 +271,7 @@ public sealed class LeftoversPage : UserControl, IPage
 
         _work = new CancellationTokenSource();
         var plan = _plan;
-        _progress.Show("trash", $"Entferne die App-Reste von {Texts.Count(chosen.Count, "App", "Apps")} …", "Alles kommt zuerst in die Sicherung.");
+        _progress.Show("trash", $"Entferne die App-Reste von {Texts.Count(chosen.Count, "App", "Apps")} …", plan is { IsFinal: true } ? "Endgültig – ohne Sicherung." : "Erst in die Sicherung, dann entfernen.");
         Show(Step.Removing);
         try
         {
@@ -291,8 +294,9 @@ public sealed class LeftoversPage : UserControl, IPage
         var skipped = items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed).ToList();
         var title = removed == 0 ? "Nichts entfernt" : $"{Ui.FormatSize(run.RemovedBytes)} App-Reste entfernt";
         var subtitle = removed == 0 ? "Es wurde nichts geändert."
-            : run.HasBackup && run.BackupExpiresAt is { } expiry
-                ? $"{Ui.FormatSize(run.BackedUpBytes)} liegen in der Sicherung bis {expiry.ToLocalTime():d.M.} – erst dann ist der Platz frei. „Rückgängig machen“ legt alles zurück."
+            : run.BackupState == BackupState.Backed && run.BackupExpiresAt is { } expiry
+                ? $"{Ui.FormatSize(run.BackedUpBytes)} liegen in der Sicherung bis {Texts.Until(expiry)} – erst dann ist der Platz frei. „Rückgängig machen“ legt alles zurück."
+                : run.HasBackup ? Texts.BackupSentence(run)
                 : "Ohne Sicherung entfernt – das lässt sich nicht rückgängig machen.";
         var content = new List<Control>();
         if (skipped.Count > 0)

@@ -65,7 +65,8 @@ public sealed class DuplicatesPage : UserControl, IPage
     private readonly DataTable _table;
     private readonly Button _select = PageLayout.Button("check-square", "Auswählen");
     private readonly Button _reveal = PageLayout.Button("external", "Im Ordner zeigen");
-    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
+    private readonly Button _undo = ReviewSteps.UndoButton();
+    private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _newSearch = PageLayout.Button("search", "Suche ändern");
     private readonly Button _remove = PageLayout.Delete("Ausgewählte entfernen");
 
@@ -101,6 +102,8 @@ public sealed class DuplicatesPage : UserControl, IPage
         _select.Flyout = SelectionMenu();
         _reveal.Click += (_, _) => Reveal();
         _undo.Click += async (_, _) => await UndoAsync();
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _lastRemoval?.Run);
+        _history.IsVisible = false;
         _newSearch.Click += (_, _) => ShowSearch();
         _remove.Click += async (_, _) => await ConfirmRemoveAsync();
         ShowSearch();
@@ -490,7 +493,7 @@ public sealed class DuplicatesPage : UserControl, IPage
         grid.Children.Add(_message);
         Grid.SetRow(_table, 4);
         grid.Children.Add(_table);
-        var actions = new ActionBar { Margin = new Thickness(0, 12, 0, 0), Children = { _select, _reveal, _undo, _newSearch, _remove } };
+        var actions = new ActionBar { Margin = new Thickness(0, 12, 0, 0), Children = { _select, _reveal, _history, _undo, _newSearch, _remove } };
         Grid.SetRow(actions, 5);
         grid.Children.Add(actions);
         return grid;
@@ -637,6 +640,7 @@ public sealed class DuplicatesPage : UserControl, IPage
         }
 
         _undo.IsVisible = _lastRemoval is { } removal && removal.Run.HasBackup;
+        _history.IsVisible = _lastRemoval is not null;
         _undo.IsEnabled = !_busy;
         _newSearch.IsEnabled = !_busy;
     }

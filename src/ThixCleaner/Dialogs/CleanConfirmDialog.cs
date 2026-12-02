@@ -61,6 +61,9 @@ public sealed class CleanConfirmSheet : Grid
 
     public Button CancelButton { get; private set; } = null!;
 
+    /// <summary>The backup line with its icon (tests: "restore" only when something goes into the backup).</summary>
+    public DockPanel BackupLine { get; private set; } = null!;
+
     /// <summary>"Erneut prüfen" while a browser that must be closed runs (null otherwise).</summary>
     public Button? RecheckButton { get; private set; }
 
@@ -106,8 +109,11 @@ public sealed class CleanConfirmSheet : Grid
         };
         var subtitle = new TextBlock { Text = what.Length > 0 ? $"{what} – aus {areas}." : $"Aus {areas}.", Margin = new Thickness(0, 4, 0, 18) }.Themed("MatText.Muted");
         var lines = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 22) };
-        lines.Children.Add(Line("restore", preview.Plan.Mode == BackupMode.None ? "Mat.DangerText" : "Mat.SuccessText", Texts.BackupOf(preview)));
-        if (preview.Final.Count > 0 && preview.Plan.Mode != BackupMode.None)
+        // the green "restore" only when something really goes into the backup; when nothing does, the line itself says "endgültig"
+        var backsUp = Texts.BacksUp(preview);
+        BackupLine = Line(backsUp ? "restore" : "alert", backsUp ? "Mat.SuccessText" : "Mat.DangerText", Texts.BackupOf(preview));
+        lines.Children.Add(BackupLine);
+        if (preview.Final.Count > 0 && backsUp)
         {
             lines.Children.Add(Line("alert", "Mat.DangerText", $"Endgültig – lässt sich nicht zurückholen: {Texts.NamesOf(preview.Final)}."));
         }
@@ -124,8 +130,8 @@ public sealed class CleanConfirmSheet : Grid
             var names = string.Join(", ", group.Select(finding => finding.Cleaner.Name));
             var ask = settings.CloseBrowsers == BrowserCloseMode.Ask;
             lines.Children.Add(Line("pause", "Mat.WarningText", ask
-                ? $"{group.Key} läuft – bitte schließen, damit auch {names} bereinigt werden. Sonst wird es übersprungen."
-                : $"{group.Key} läuft – {names} wird übersprungen."));
+                ? $"{group.Key} läuft – bitte schließen, sonst wird Folgendes übersprungen: {names}."
+                : $"{group.Key} läuft – übersprungen wird: {names}."));
         }
 
         var unreadable = preview.Skipped.Where(finding => finding.State == FindingState.NoAccess).ToList();
@@ -154,7 +160,7 @@ public sealed class CleanConfirmSheet : Grid
         }
         else if (AccessGuard.CanRemoveWithoutBackup)
         {
-            ConfirmButton = new Button { Content = new IconLabel { Icon = "alert", Text = "Ohne Sicherung fortfahren" } }.Themed("MatButton.Danger");
+            ConfirmButton = Pages.ReviewSteps.WithoutBackupButton();
             ConfirmButton.Click += (_, _) => Decide(CleanDecision.CleanWithoutBackup);
             actions.Children.Add(ConfirmButton);
         }

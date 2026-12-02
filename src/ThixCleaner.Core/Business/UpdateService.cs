@@ -211,6 +211,7 @@ public static class UpdateService
         }
 
         Directory.CreateDirectory(AppPaths.UpdateDirectory);
+        RemoveOldPackages(package.File);
         var packagePath = Path.Combine(AppPaths.UpdateDirectory, package.File);
         var url = $"https://github.com/{AppInfo.Repository}/releases/download/{ReleaseTag(manifest.Channel)}/{package.File}";
 
@@ -308,6 +309,31 @@ public static class UpdateService
     }
 
     private static string ShowMarker => Path.Combine(AppPaths.UpdateDirectory, "show-window-after-update");
+
+    /// <summary>
+    /// Every build names its packages after itself (CI: a file a manifest names is never replaced): the packages of earlier updates in the
+    /// update folder go before the next one is downloaded. One that cannot go now (still open) goes next time; the markers stay.
+    /// </summary>
+    internal static void RemoveOldPackages(string keep)
+    {
+        foreach (var file in Directory.EnumerateFiles(AppPaths.UpdateDirectory))
+        {
+            var name = Path.GetFileName(file);
+            if (string.Equals(name, keep, StringComparison.OrdinalIgnoreCase) || !IsSafeFileName(name))
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Delete(file);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Log.Info($"The old update {name} stays until the next update: {exception.Message}");
+            }
+        }
+    }
 
     internal static bool IsSafeFileName(string fileName) =>
         fileName.Length > 0 &&

@@ -17,6 +17,17 @@ internal static partial class Texts
         _ => "Anmeldeobjekt",
     };
 
+    /// <summary>
+    /// The sentence a question about deleting backups adds on macOS when disabled startup entries live only in them: " 2 deaktivierte
+    /// Autostart-Einträge verschwinden dann endgültig – „Aktivieren“ geht danach nicht mehr." (empty when there is none).
+    /// </summary>
+    public static string DisabledStartupLoss(int count) => count switch
+    {
+        0 => "",
+        1 => " 1 deaktivierter Autostart-Eintrag verschwindet dann endgültig – „Aktivieren“ geht danach nicht mehr.",
+        _ => $" {Ui.FormatCount(count)} deaktivierte Autostart-Einträge verschwinden dann endgültig – „Aktivieren“ geht danach nicht mehr.",
+    };
+
     /// <summary>The icon of a source.</summary>
     public static string IconOf(StartupSource source) => source switch
     {

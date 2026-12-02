@@ -64,7 +64,8 @@ public static class HistoryService
         IEnumerable<RunItem> items = CleanerStore.LoadItems(runId);
         if (query.Search.Trim() is { Length: > 0 } search)
         {
-            items = items.Where(item => Contains(item.Location, search) || Contains(item.Message, search) || Contains(item.CleanerId, search));
+            items = items.Where(item => Contains(item.Location, search) || Contains(item.Message, search) || Contains(item.CleanerId, search)
+                                        || OriginalPathOf(item) is { } original && Contains(original, search));
         }
 
         if (query.Outcome is { } outcome)
@@ -86,6 +87,66 @@ public static class HistoryService
         var size = Math.Max(1, query.PageSize);
         var page = Math.Clamp(query.Page, 0, Math.Max(0, (all.Count - 1) / size));
         return new ItemPage([.. all.Skip(page * size).Take(size)], all.Count, page, size);
+    }
+
+    /// <summary>Where a recycle bin / Trash item was before it went into the recycle bin (null: no such item) – the name the history shows.</summary>
+    public static string? OriginalPathOf(RunItem item) => RecycleBinDataOf(item)?.OriginalPath;
+
+    /// <summary>
+    /// The "$I…" metadata file of a Windows recycle bin entry, removed together with its "$R…" file: it goes back with that file
+    /// (<see cref="WithCompanions"/>) and never alone, so the history offers no check box for it.
+    /// </summary>
+    public static bool IsCompanion(RunItem item) =>
+        RecycleBinDataOf(item) is { } data && (data.IsCompanion || RecycleBinPair(item.Location) is { Info: true });
+
+    /// <summary>
+    /// The items to put back for a choice: a recycle bin entry brings its "$I…" file along, a "$I…" file chosen without its entry stays (it would leave
+    /// an entry without content in the recycle bin).
+    /// </summary>
+    internal static List<RunItem> WithCompanions(IReadOnlyList<RunItem> all, IReadOnlyList<RunItem> chosen)
+    {
+        var result = chosen.Where(item => !IsCompanion(item) || chosen.Any(main => IsCompanionOf(item, main))).ToList();
+        foreach (var main in chosen.Where(item => !IsCompanion(item) && RecycleBinDataOf(item) is not null))
+        {
+            result.AddRange(all.Where(other => IsCompanionOf(other, main) && !result.Contains(other)));
+        }
+
+        return result;
+    }
+
+    private static bool IsCompanionOf(RunItem companion, RunItem main) =>
+        companion.Id != main.Id && IsCompanion(companion) && RecycleBinDataOf(main) is not null
+        && RecycleBinPair(companion.Location) is { Info: true } info && RecycleBinPair(main.Location) is { Info: false } entry
+        && string.Equals(info.Key, entry.Key, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"…\$Recycle.Bin\S-1-5-…\$RZ81KQ4.mp4" → (folder + "Z81KQ4.mp4", Info: false); "$IZ81KQ4.mp4" → (…, Info: true); anything else null.</summary>
+    private static (string Key, bool Info)? RecycleBinPair(string location)
+    {
+        var name = MachinePath.GetFileName(location);
+        if (name.Length < 3 || name[0] != '$' || char.ToUpperInvariant(name[1]) is not ('R' or 'I')
+            || !location.Contains("$Recycle.Bin", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return (MachinePath.Combine(MachinePath.GetParent(location) ?? "", name[2..]), char.ToUpperInvariant(name[1]) == 'I');
+    }
+
+    private static RecycleBinItemData? RecycleBinDataOf(RunItem item)
+    {
+        if (item.Data.Length == 0 || item.Kind is not (RunItemKind.File or RunItemKind.Folder))
+        {
+            return null;
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<RecycleBinItemData>(item.Data, CleanerStore.Json) is { OriginalPath.Length: > 0 } data ? data : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The devices of the history (the filter "Gerät"): this one first, then the others by name.</summary>

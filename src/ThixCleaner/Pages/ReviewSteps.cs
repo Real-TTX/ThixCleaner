@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using MatDesktop;
 using ThixCleaner.Controls;
+using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
@@ -33,6 +34,27 @@ internal static class ReviewSteps
         Log.Error("A step of the page Registry / App-Reste failed", exception);
         return $"Das hat nicht geklappt: {exception.Message}";
     }
+
+    /// <summary>
+    /// "Im Verlauf ansehen" – the same icon on every page. A result shows its actions in one order everywhere: the next step (Primary), "Im Verlauf
+    /// ansehen", "Rückgängig machen".
+    /// </summary>
+    public static Button HistoryButton() => PageLayout.Button("list", "Im Verlauf ansehen");
+
+    /// <summary>"Rückgängig machen" of a result – the same icon on every page.</summary>
+    public static Button UndoButton() => PageLayout.Button("restore", "Rückgängig machen");
+
+    /// <summary>"Ohne Sicherung fortfahren" – removes without a way back: the danger style on every page and in the confirmation of a clean.</summary>
+    public static Button WithoutBackupButton() =>
+        new Button { Content = new IconLabel { Icon = "alert", Text = "Ohne Sicherung fortfahren" } }.Themed("MatButton.Danger");
+
+    /// <summary>
+    /// The note of a confirmation whose backup would exceed its limit: the choice "Ohne Sicherung fortfahren" only where the policy RequireBackup
+    /// allows it (the button is hidden otherwise).
+    /// </summary>
+    public static string OverLimitNote(BackupPlan plan) => AccessGuard.CanRemoveWithoutBackup
+        ? $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung (höchstens {Ui.FormatSize(plan.LimitBytes)}). Ohne Sicherung fortfahren oder die Auswahl verkleinern?"
+        : $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung, und ein Administrator hat die Sicherung vorgeschrieben. Bitte die Auswahl verkleinern.";
 
     /// <summary>"Im Verlauf ansehen": the run of the page in its detail (without one the list of "Verlauf").</summary>
     public static void ShowInHistory(Control page, CleanRun? run)
@@ -66,27 +88,7 @@ internal static class ReviewSteps
     /// </summary>
     public static StackPanel TwoLines(string first, string second, string? icon = null, bool strong = true)
     {
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (icon is not null)
-        {
-            top.Children.Add(new MatIcon { Icon = icon, Size = 15, VerticalAlignment = VerticalAlignment.Center }.Use(MatIcon.ForegroundProperty, "Mat.AccentText"));
-        }
-
-        top.Children.Add(new TextBlock
-        {
-            Text = first,
-            FontWeight = strong ? FontWeight.SemiBold : FontWeight.Normal,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var panel = new StackPanel { Spacing = 2, Children = { top } };
-        if (second.Length > 0)
-        {
-            var line = new TextBlock { Text = second, FontSize = MatTokens.Type.FsXs, TextTrimming = TextTrimming.CharacterEllipsis }.Themed("MatText.Muted");
-            line.TextWrapping = TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
-            panel.Children.Add(line);
-        }
-
+        var panel = DataTable.TwoLines(first, second, icon, strong);
         ToolTip.SetTip(panel, second.Length > 0 ? $"{first}\n{second}" : first);
         return panel;
     }

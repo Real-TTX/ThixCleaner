@@ -2,12 +2,15 @@
 # Packs a published macOS build into ThixCleaner.app, a zip (for the update of installed versions) and a disk image
 # (for the first installation: drag ThixCleaner into "Programme").
 #
-#   scripts/package-macos.sh <publish folder> <rid: osx-arm64|osx-x64> <version> <build number> <output folder>
+#   [MAC_SIGN_IDENTITY=<certificate>] scripts/package-macos.sh <publish folder> <rid: osx-arm64|osx-x64> <version> <build number> <output folder>
 #
 # Runs on macOS (iconutil, codesign, ditto, hdiutil). The app has a window and a Dock icon and keeps a menu bar icon.
-# Without an Apple Developer ID the app is signed ad hoc (needed on Apple Silicon); Gatekeeper then asks once
+# Without an Apple Developer ID the app is signed with a certificate of our own or ad hoc (see the signature below); Gatekeeper then asks once
 # (right click > Öffnen, or System Settings > Privacy & Security). The disk analyzer and the duplicate finder read folders the user chooses,
-# also in Documents, Desktop or Downloads (the usage descriptions say why); Safari's history needs Full Disk Access, which the user grants.
+# also in Documents, Desktop, Downloads, on external and network drives (the usage descriptions say why); Safari's history and the Trash need
+# Full Disk Access, which the user grants. The login items of Autostart are Apple events to System Events (osascript): without
+# NSAppleEventsUsageDescription macOS refuses them (-1743) without ever asking, so the key must stay. A hardened-runtime signature would also
+# need the entitlement com.apple.security.automation.apple-events.
 set -eu
 
 publish="$1"
@@ -76,12 +79,36 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <string>ThixCleaner liest die Ordner, die du für die Speicheranalyse, die Duplikatsuche oder ein Reinigungsprofil wählst – auch auf dem Schreibtisch.</string>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>ThixCleaner liest die Ordner, die du für die Speicheranalyse, die Duplikatsuche oder ein Reinigungsprofil wählst – und alte Installationsdateien in „Downloads“.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>ThixCleaner liest die Ordner auf externen Laufwerken, die du für die Speicheranalyse oder die Duplikatsuche wählst.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>ThixCleaner liest die Ordner auf Netzlaufwerken, die du für die Speicheranalyse oder die Duplikatsuche wählst.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>ThixCleaner liest, deaktiviert und stellt deine Anmeldeobjekte („Bei der Anmeldung öffnen“) über „System Events“ wieder her.</string>
 </dict>
 </plist>
 PLIST
 
-# Ad-hoc signature: Apple Silicon runs only signed code. A Developer ID signature + notarization can replace it later.
-codesign --force --deep --sign - "$app"
+# The signature (Apple Silicon runs only signed code). macOS keeps every permission (Full Disk Access, Automation, the folders) for the
+# "designated requirement" of the app. An ad-hoc signature's requirement is its cdhash, which changes with every build: after each update
+# macOS no longer applies the permission although its switch still shows it on. MAC_SIGN_IDENTITY names a code-signing certificate of our
+# own (self-signed is enough, CI imports it from a secret – .github/workflows/desktop.yml): the requirement is then "identifier
+# info.schmoldt.thixcleaner and certificate …", the same for every build, so the permissions survive updates. Without it (a fork, a build
+# by hand) the app is signed ad hoc, and the permissions have to be switched off and on again after an update (README › Hinweise).
+# A Developer ID signature + notarization can replace both later (it then needs --options runtime and the entitlement
+# com.apple.security.automation.apple-events).
+identity="${MAC_SIGN_IDENTITY:-}"
+if [ -n "$identity" ]; then
+  codesign --force --deep --sign "$identity" --identifier info.schmoldt.thixcleaner "$app"
+  requirement=$(codesign -d -r- "$app" 2>&1)
+  echo "$requirement"
+  case "$requirement" in
+    *cdhash*) echo "The designated requirement still names a cdhash: the permissions would not survive an update." >&2; exit 1 ;;
+  esac
+else
+  echo "No MAC_SIGN_IDENTITY: signed ad hoc (the macOS permissions must be granted again after every update)."
+  codesign --force --deep --sign - "$app"
+fi
 codesign --verify --deep --strict "$app"
 
 # Update package (MacAppBundle unpacks it with ditto) and disk image for the first installation.

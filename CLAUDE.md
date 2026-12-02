@@ -45,7 +45,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   word mark, version, tray with its own items, no colour of its own, the copies of MatDesktop and MatCloud unchanged), `ControlTests`
   (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the browser and from ThixLauncher against `FakeCloud`, a
   round, a removed device, two computers sharing profiles, exclusions, cookies and the summaries of runs without a path), `PlatformTests`
-  (setup, autostart, updates), `MachineTests` (paths of both systems, the file system in memory, real files in a sandbox into the backup and
+  (setup, autostart, updates; an update never cuts a run, an interrupted run keeps what the elevated helper did, the update channel script
+  `scripts/update-channel.sh` and its per-build packages, every branch builds, the Mac bundle's Info.plist asks for System Events and its
+  signature keeps the permissions), `MachineTests` (paths of both systems, the file system in memory, real files in a sandbox into the backup and
   back, a junction / symbolic link never entered, the registry snapshot and .reg, the programs, the demo computers with the catalog),
   `BackupTests` (every SafetyGuard rule, the backup modes, the limit and the pre-check, pruning, deleting a backup, registry in a run and
   back, the elevated job file, an interrupted run), `FoundationTests` (store and tombstones, "Standard", the checks of the services, the
@@ -58,22 +60,28 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   recycle bin with original paths and its revert, BackupMode Important / None, the macOS Trash and the DNS cache through the in-process
   elevated job, one elevated job for all admin cleaners, quiet runs, a declined prompt, a running Edge and Refresh, kept cookies and the
   Firefox history without its bookmarks on real SQLite files in a sandbox, profile runs with own folders, only the chosen findings, the
-  health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning, the command line, releasing
-  the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark),
+  health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
+  start is tried once per due moment), the command line, releasing
+  the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark, the overview's
+  promise by backup mode without the question, the confirmation's "Alles" only when nothing is final),
   `HistoryTests` (the history of both demos: filters Art / Gerät / Sicherung, search, order, pages; a whole run and checked items put back
-  with the outcome of every item and a taken place; a missing backup and the marked protocol line; a run of another device; deleting a
+  with the outcome of every item and a taken place; a recycle bin entry by its original name, back only with its $I file; "Bereinigt"
+  counts what went; a missing backup and the marked protocol line; a run of another device; deleting a
   backup; an expired backup and the export of the protocol; opening a backup; deleting all backups), `ProfileSettingsTests` (a profile
   created / changed / deleted with the errors at their field and tab, "Standard" protected and following the defaults, the cleaners of the
   other system kept, the schedule fields; exclusions and cookies CRUD in the settings; backup mode and limits, all backups deleted; this
   device's profile and the smart cleaning; LockConfiguration and RequireBackup in every view and in the business layer; the Mac demo),
   `RegistryTests` (every kind found, the careful cases never, fix → backup → revert with HKLM through the helper, a declined prompt, the
   policies and the recheck, the demo computer, a real .lnk read in the sandbox, the page), `LeftoverTests` (the Mac demo, remove → revert,
-  every item checked again, Spotlight, ForBundle, the page), `StartupTests` (StartupApproved like Task Manager, disable / enable / delete and
+  every item checked again, Spotlight, ForBundle, the page, RequireBackup over the limit), `StartupTests` (StartupApproved like Task
+  Manager, disable / enable / delete and
   their revert, BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused,
-  schtasks with German and English headers, command lines, LaunchAgents with bootout / bootstrap, login items through osascript, the page),
+  schtasks with German and English headers, command lines, LaunchAgents with bootout / bootstrap, login items through osascript and the
+  Automation hint of a refused Apple event, the page and its way back after "Löschen"),
   `ProgramTests` (uninstall entries of both views, an orphaned entry into the backup and back, DisableUninstall and the protected ones, the
   vendor's uninstaller through the shell as final, a Mac app with its leftovers into the backup and back, a running / Apple / forged app
-  refused, the page), `SoftwareUpdateTests` (winget with German and English headers, a missing or failing winget, Homebrew JSON and mas, the
+  refused, the page and its way back after "Eintrag entfernen"), `SoftwareUpdateTests` (winget with German and English headers, a missing
+  or failing winget, Homebrew JSON and mas, the
   kept check and the final commands, only programs of the last check, the macOS demo, the page), `DiskTests` (categories by extension, tree
   sizes, both demo computers, a link never entered, cancel and the folder checks, removal → backup → revert with the scan counted down, a
   drive or the Windows folder never lets the system go, exclusions and BackupMode None, the page), `DuplicateTests` (content only after a
@@ -94,7 +102,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   `tray-icon-{windows,macos}`. **Every page lists its own pictures** in `public static IEnumerable<SnapshotScene> Scenes()` in its file;
   `Snapshot.MainScenes` only lists the pages. Look at the pictures after a UI change.
 - `ThixCleaner.exe --self-test <report>` checks the published (trimmed) program on the demo computer: JSON, SQLite with the samples and the
-  demo history, a revert with journal.json, install options, the token store, COM shortcut, every section of the window, the setup window.
+  demo history, a revert with journal.json, a profile run whose administrator part goes as a real job file with its SHA-256 through the
+  elevated helper and back, `--health-check`, install options, the token store, COM shortcut, every section of the window, the setup window.
   CI runs it after every Windows publish.
 - `ThixCleaner --elevated-job <job.json> <sha256>` is the elevated helper run (ElevationService; Program handles it before Avalonia).
 - `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors, 2 arguments or profile, 3 cancelled) and
@@ -107,7 +116,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - Icons: `cd tools && npm install && node render-icons.js` renders `branding/*.svg` into `branding/png` and `src/ThixCleaner/Assets`
   (see branding/README.md). The logo: a broom with two sparkles on a lime tile.
 - `THIXCLEANER_DATA_DIR=<folder>` runs an own instance with its own data.
-- `scripts/package-macos.sh` builds `ThixCleaner.app` (Dock icon, ad-hoc signature), the update zip and the dmg.
+- `scripts/package-macos.sh` builds `ThixCleaner.app` (Dock icon; Info.plist with the usage descriptions – NSAppleEventsUsageDescription for
+  the login items must stay; signed with `MAC_SIGN_IDENTITY`, a code-signing certificate of our own, so the macOS permissions survive
+  updates, else ad hoc), the update zip and the dmg. `scripts/update-channel.sh` holds the decisions of the CI's channel publish (tested).
 
 ## Map
 
@@ -193,7 +204,8 @@ src/ThixCleaner          (Avalonia app)
                          (IPage); foot: cloud state, version = About; Show(Section), ShowRun(runId, tab) ("Im Verlauf ansehen" of every page and
                          notification), ShowSettings(tab), ShowAbout(), ShowMachine() (title and menu of the machine now – the pictures of a page
                          of the other system)
-  Scheduler              the schedule in the tray process (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning) and the
+  Scheduler              the schedule in the tray process (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning; a run that
+                         cannot start is told once and tried again at the next due moment; IsBusy holds an automatic update) and the
                          notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a click opens the run in Verlauf)
   Pages/                 OverviewPage (Zustandsprüfung: hero "Zustand prüfen" → four tiles with links, "Alles bereinigen", last run, backups +
                          "Sicherungen freigeben"), CleanPage (CleanerTree + profile, "Analysieren", result table with toolbar and pagination,
@@ -217,7 +229,7 @@ src/ThixCleaner          (Avalonia app)
                          DataColors, SegmentedBar, StatTile, TilePanel, IconLabel, InfoBar, FormErrors, CleanerTree (shared by Reinigung and the
                          profile: category › group › cleaner with check boxes, "Vorsicht", "Teilweise" / "Endgültig", the quiet revert mark with its
                          legend, admin hint, ShowFindings; AllIds, SelectedIds; scroll: false inside a page that scrolls)
-  Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzte Reinigung rückgängig machen, quit), ThixCleanerSetup, ConfirmDialog,
+  Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzten Lauf rückgängig machen, quit), ThixCleanerSetup, ConfirmDialog,
                          CleanConfirmSheet (the confirmation of a clean over a page), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)
   Texts                  static partial class: the German words of the model values (Texts.Of(value) for every enum, BackupLine), one file per area:
@@ -270,12 +282,15 @@ file, one test file per area.
 ## Versioning, branches, CI
 
 - `Directory.Build.props` holds major/minor (0.1). CI sets `Channel`, `BuildNumber` (GitHub run number), `BuildDate`: release
-  `0.1.42-20261201` (main), nightly `nightly-43-20261201` (dev), local `local-20261201` (everything else).
+  `0.1.42-20261201` (main), nightly `nightly-43-20261201` (dev), local `local-20261201` (every other branch, pull requests, manual runs).
 - Branches: `main` = release, `dev` = nightly. **Commits are authored by Matthias Schmoldt only – no co-author trailers, no other
   names, no "generated with" lines.**
 - `.github/workflows/desktop.yml`: Windows (test, publish win-x64 single file = `ThixCleanerSetup.exe`, self test), macOS (test, publish
-  osx-arm64 + osx-x64, `package-macos.sh` → dmg/zip), publish (manifest `thixcleaner-update.json` with `installer`, rolling releases
-  `release-channel` / `nightly-channel`, versioned release `v<version>` on main). GitHub Actions must be enabled for the repository
+  osx-arm64 + osx-x64, `package-macos.sh` → dmg/zip, signed with the secrets `MAC_SIGN_CERTIFICATE` / `MAC_SIGN_PASSWORD` when they
+  exist), publish (manifest `thixcleaner-update.json` with `installer` naming the per-build packages `<name>-<build>.<attempt>`, uploaded
+  after them; a re-run older than the channel's build publishes nothing; `scripts/update-channel.sh` keeps the newest two; rolling releases
+  `release-channel` / `nightly-channel`, versioned release `v<version>` on main, replaced on a re-run). Every branch builds and tests; only
+  main and dev publish. GitHub Actions must be enabled for the repository
   (Settings › Actions › General) before the first push builds anything.
 - Repository `Real-TTX/ThixCleaner` (`AssemblyMetadata ThixCleanerRepository`), macOS bundle id / policy domain `info.schmoldt.thixcleaner`,
   Windows policy key `HKLM\SOFTWARE\Policies\ThixCleaner`.

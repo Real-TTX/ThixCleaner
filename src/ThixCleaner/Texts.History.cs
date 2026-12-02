@@ -82,7 +82,7 @@ internal static partial class Texts
             return "";
         }
 
-        return run.BackedUpBytes > 0 ? $"{Ui.FormatSize(run.BackedUpBytes)} bis {expiry.ToLocalTime():d.M.}" : $"bis {expiry.ToLocalTime():d.M.}";
+        return run.BackedUpBytes > 0 ? $"{Ui.FormatSize(run.BackedUpBytes)} bis {Until(expiry)}" : $"bis {Until(expiry)}";
     }
 
     /// <summary>What a run's backup means now (the overview of a run): what "Rückgängig machen" does, or why it is not possible.</summary>
@@ -105,6 +105,14 @@ internal static partial class Texts
         };
     }
 
+    /// <summary>
+    /// How many elements a run removed – what "Bereinigt" counts, the same number as its summary: skipped and failed items are not, items put back
+    /// since are (they were removed). A run of another device has no items: its counts tell.
+    /// </summary>
+    public static int RemovedCountOf(CleanRun run) => run.IsRemote
+        ? Math.Max(0, run.ItemCount - run.SkippedCount - run.FailedCount)
+        : HistoryService.Items(run.Id).Count(item => item.Outcome is RunItemOutcome.Removed or RunItemOutcome.Restored or RunItemOutcome.RestoreFailed);
+
     /// <summary>The name of an item and where it was: a file and its folder, a registry value and its key.</summary>
     public static (string Name, string Where) NameOf(RunItem item)
     {
@@ -117,6 +125,15 @@ internal static partial class Texts
             }
 
             return (data.ValueName.Length == 0 ? "(Standard)" : data.ValueName, data.Key);
+        }
+
+        // a recycle bin / Trash entry is named as the person knows it, not "$RZ81KQ4.mp4" (the tool tip keeps the place in the recycle bin)
+        if (HistoryService.OriginalPathOf(item) is { } original)
+        {
+            var file = MachinePath.GetFileName(original);
+            return HistoryService.IsCompanion(item)
+                ? ($"Angaben zu „{file}“", "Papierkorb · kommt mit der Datei zurück")
+                : (file, $"Papierkorb · {MachinePath.GetParent(original)}");
         }
 
         if (!MachinePath.IsRooted(item.Location))
@@ -142,13 +159,15 @@ internal static partial class Texts
     /// <summary>What a revert did: "6 Elemente wiederhergestellt." / "5 wiederhergestellt, 1 nicht – …".</summary>
     public static string RevertOutcome(RevertResult result)
     {
+        // the $I file of a recycle bin entry goes back with it and is not counted as an element of its own (a failure always is)
+        var restored = result.Items.Count(item => item.Outcome == RunItemOutcome.Restored && !HistoryService.IsCompanion(item));
         if (result.Failed == 0)
         {
-            return result.Restored == 0 ? "Es gab nichts zurückzulegen." : $"{Count(result.Restored, "Element", "Elemente")} wiederhergestellt.";
+            return restored == 0 ? "Es gab nichts zurückzulegen." : $"{Count(restored, "Element", "Elemente")} wiederhergestellt.";
         }
 
         var first = result.Items.First(item => item.Outcome == RunItemOutcome.RestoreFailed);
-        return $"{Ui.FormatCount(result.Restored)} wiederhergestellt, {Ui.FormatCount(result.Failed)} nicht – zum Beispiel „{NameOf(first).Name}“: {first.Message} " +
+        return $"{Ui.FormatCount(restored)} wiederhergestellt, {Ui.FormatCount(result.Failed)} nicht – zum Beispiel „{NameOf(first).Name}“: {first.Message} " +
                "Die Elemente zeigen, was mit jedem geschah.";
     }
 

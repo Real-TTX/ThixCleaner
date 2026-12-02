@@ -35,7 +35,8 @@ public sealed class CleanResultView : Border
             FontSize = 26,
             FontWeight = FontWeight.SemiBold,
         };
-        var backup = new TextBlock { Text = BackupSentence(run), Margin = new Thickness(0, 4, 0, 0) }.Themed("MatText.Muted");
+        BackupText = Texts.BackupSentence(run);
+        var backup = new TextBlock { Text = BackupText, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap }.Themed("MatText.Muted");
         var head = new DockPanel { Children = { mark, new StackPanel { Children = { Headline, backup } } } };
         DockPanel.SetDock(mark, Dock.Left);
 
@@ -87,24 +88,8 @@ public sealed class CleanResultView : Border
 
     public TextBlock Headline { get; }
 
-    /// <summary>"1,8 GB liegen bis Mittwoch, 9.12. in der Sicherung – du kannst alles zurückholen." / "Ohne Sicherung …".</summary>
-    private static string BackupSentence(CleanRun run)
-    {
-        if (run.HasBackup && run.BackupExpiresAt is { } expiry)
-        {
-            var date = expiry.ToLocalTime().ToString("dddd, d.M.", System.Globalization.CultureInfo.GetCultureInfo("de-DE"));
-            return run.BackupState == BackupState.Backed
-                ? $"Alles liegt bis {date} in der Sicherung – du kannst es zurückholen."
-                : $"{Ui.FormatSize(run.BackedUpBytes)} liegen bis {date} in der Sicherung; der Rest (Caches, Befehle) war ohne Sicherung.";
-        }
-
-        return run.BackupState switch
-        {
-            BackupState.Restored => "Alles wurde wiederhergestellt.",
-            BackupState.PartlyRestored => "Ein Teil wurde wiederhergestellt.",
-            _ => "Ohne Sicherung – das lässt sich nicht zurückholen.",
-        };
-    }
+    /// <summary>What lies in the backup now (<see cref="Texts.BackupSentence"/>; tests).</summary>
+    public string BackupText { get; }
 
     /// <summary>The end of a long path ("…\User Data\Default\Network\Cookies").</summary>
     private static string ShortPlace(string location)

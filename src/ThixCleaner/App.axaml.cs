@@ -134,7 +134,8 @@ public partial class App : Application
         _ = Task.Run(BackupService.Housekeeping);
         AutostartService.RepairEntry(ExecutablePath);
 
-        // the schedule of the profiles and the smart cleaning run in this (tray) process; "Bei der Anmeldung" when it started with the log-in
+        // the schedule of the profiles and the smart cleaning run in this (tray) process; "Bei der Anmeldung" when it started with the log-in (an
+        // automatic update waits until that ran: its restart says "--tray")
         _scheduler = new Scheduler(this, atLogin: args.Contains(AutostartService.StartupArgument));
         _scheduler.Start();
 
@@ -217,8 +218,20 @@ public partial class App : Application
     });
 
     /// <summary>
+    /// Something is being removed or changed now (a run between BeginRun and Complete – also the elevated helper's part, which only its run merges into
+    /// the journal), or the schedule is busy or has still to run "Bei der Anmeldung": an automatic update waits for it.
+    /// </summary>
+    public bool IsBusy => BackupService.HasActiveRuns || _scheduler is { IsBusy: true };
+
+    /// <summary>How long "Beenden" waits for a run in progress (a big clean); the setup's exit signal waits less (the setup kills after 2 minutes).</summary>
+    private static readonly TimeSpan QuitWait = TimeSpan.FromMinutes(10);
+
+    private static readonly TimeSpan UpdateWait = TimeSpan.FromSeconds(100);
+
+    /// <summary>
     /// Ends the application ("Beenden", or <paramref name="forUpdate"/>: the update of the window or the automatic one, the setup that asks a
-    /// running ThixCleaner to end).
+    /// running ThixCleaner to end). Nothing new starts; a run in progress finishes first (bounded), so what it removed reaches the journal – the
+    /// schedule's run is cancelled and completes as "Abgebrochen".
     /// </summary>
     public void ExitApplication(bool forUpdate = false)
     {
@@ -230,6 +243,40 @@ public partial class App : Application
         _isExiting = true;
         UiWatchdog.Stop();
         Log.Info(forUpdate ? "ThixCleaner exiting for an update" : "ThixCleaner exiting");
+        _scheduler?.Stop();
+        if (!BackupService.HasActiveRuns)
+        {
+            EndApplication();
+            return;
+        }
+
+        Log.Info("ThixCleaner waits for the run in progress before it ends");
+        _trayIcon?.ShowNotification("ThixCleaner wird beendet", "ThixCleaner beendet sich, sobald die Reinigung oder Änderung fertig ist, die gerade läuft – damit alles im Verlauf steht.");
+        _ = EndAfterRunsAsync(forUpdate ? UpdateWait : QuitWait);
+    }
+
+    private async Task EndAfterRunsAsync(TimeSpan wait)
+    {
+        try
+        {
+            if (!await Task.Run(() => BackupService.WaitForActiveRuns(wait)))
+            {
+                Log.Warning("A run was still in progress when ThixCleaner ended: the next start closes it as interrupted");
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Waiting for the run in progress failed", exception);
+        }
+        finally
+        {
+            EndApplication();
+        }
+    }
+
+    /// <summary>The end itself: sync, schedule, tray, window, database, single instance, the lifetime.</summary>
+    private void EndApplication()
+    {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         void Step(string name, Action action)
         {
