@@ -105,12 +105,14 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
             @"C:\System Volume Information",
             @"C:\Windows\SoftwareDistribution\DeliveryOptimization",
         ];
+        // IFileSystem's contract: a place that may not be looked at is not "nothing" – Info throws UnauthorizedAccessException for it and TryInfo
+        // answers "denied"; any other exception is a failure
         foreach (var path in paths)
         {
             try
             {
-                var entry = Machine.Files.Info(path);
-                Line($"  Info({path}) = {(entry is null ? "null" : entry.Kind.ToString())}");
+                var entry = Machine.Files.TryInfo(path, out var denied);
+                Line($"  Info({path}) = {(denied ? "denied" : entry is null ? "null" : entry.Kind.ToString())}");
             }
             catch (Exception exception)
             {
@@ -406,6 +408,9 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
         public string ReadAllText(string path) => inner.ReadAllText(path);
 
         public IReadOnlyList<DriveSpace> Drives() => inner.Drives();
+
+        // where a path really is (SafetyGuard and the duplicates ask): the computer's answer, not the interface's default (the path itself)
+        public string? FinalPath(string path) => inner.FinalPath(path);
 
         public void CreateFolder(string path) => Allow(nameof(CreateFolder), path, () => inner.CreateFolder(path));
 
