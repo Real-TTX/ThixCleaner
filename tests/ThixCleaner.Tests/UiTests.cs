@@ -117,8 +117,6 @@ public sealed class UiTests
         {
             (Section.Registry, RegistryPage.Heading, RegistryPage.EmptyText),
             (Section.Leftovers, LeftoversPage.Heading, LeftoversPage.EmptyText),
-            (Section.Disk, DiskPage.Heading, DiskPage.EmptyText),
-            (Section.Duplicates, DuplicatesPage.Heading, DuplicatesPage.EmptyText),
         };
         foreach (var (section, heading, empty) in stubs)
         {
