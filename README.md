@@ -60,7 +60,7 @@ Sicherung, damit du es zurückholen kannst.**
   globale Ausnahmen und die Cookies, die bleiben sollen (eine eingetippte Adresse wird zur Domain); die intelligente Reinigung.
 - **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start), die smarte
   Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
-  Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzte Reinigung rückgängig machen“.
+  Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“.
 - **Kommandozeile:** `ThixCleaner --clean [Profil]` reinigt ohne Fenster (Exit-Code), `ThixCleaner --health-check` gibt die Zustandsprüfung aus.
 
 Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, und der Verlauf zeigt auch die
@@ -182,5 +182,13 @@ dotnet run --project src/ThixCleaner
 
 ## Hinweise
 
-- macOS: Das DMG ist nur ad-hoc signiert, denn es gibt kein Apple-Developer-Konto. Beim ersten Start mit Rechtsklick auf die App „Öffnen“ wählen.
+- macOS: Es gibt kein Apple-Developer-Konto. Beim ersten Start mit Rechtsklick auf die App „Öffnen“ wählen.
+- macOS-Signatur: macOS merkt sich Festplattenvollzugriff, Automation („System Events“ für die Anmeldeobjekte) und die Ordnerfreigaben
+  für die Signatur der App. Damit sie ein Update überstehen, signiert die CI mit einem eigenen Code-Signing-Zertifikat (selbst signiert
+  genügt): einmal in der Schlüsselbundverwaltung über „Zertifikatsassistent › Zertifikat erstellen“ (Typ „Codesignierung“) anlegen, als
+  .p12 exportieren und als Repository-Secrets `MAC_SIGN_CERTIFICATE` (die .p12 base64-kodiert) und `MAC_SIGN_PASSWORD` hinterlegen.
+  `codesign -d -r- ThixCleaner.app` darf danach kein `cdhash` mehr zeigen. Ohne die Secrets ist die App nur ad-hoc signiert: dann nach
+  jedem Update unter Systemeinstellungen › Datenschutz & Sicherheit › Festplattenvollzugriff (und Automation) ThixCleaner einmal aus-
+  und wieder einschalten – der Schalter steht sonst auf „an“, wirkt aber nicht mehr. Beim Wechsel von ad hoc auf das Zertifikat fragt
+  macOS die Erlaubnisse einmal neu ab.
 - Windows: Setup und Exe sind nicht signiert. SmartScreen kann beim ersten Start nachfragen.

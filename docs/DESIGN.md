@@ -28,11 +28,16 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
 - Files are **moved** into the backup file by file (rename on the same volume; copy + delete across volumes; a file in use stays and is
   counted), links as links. Registry keys and values are exported before they are deleted (JSON snapshot in the item + `registry.reg`). Every
   item is in the database the moment it happens (a crash loses nothing: the next run closes the interrupted one as "Abgebrochen" with what
-  it did); the journal is written every 100 items and at the end.
+  it did – also what the elevated helper did after the program ended: `CloseInterruptedRuns` merges the results in the run's `jobs/` folder
+  and writes the journal); the journal is written every 100 items and at the end. A run is never cut on purpose: an automatic update waits
+  while a run is in progress (`BackupService.HasActiveRuns`) or the schedule is busy or "Bei der Anmeldung" has still to run, an install
+  from the settings is refused then, and "Beenden" and the setup's exit signal let the run finish first (bounded; the schedule's run is
+  cancelled and completes as "Abgebrochen"; the setup waits up to 2 minutes before it kills).
 - **Revert** (`RevertService`): a whole run or chosen items. Files go back to their original place; if that place is taken now, the file is
   restored next to it as `name (wiederhergestellt).ext`. Registry values/keys are written back. Startup entries are enabled again.
   Each item reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or
-  "Teilweise wiederhergestellt".
+  "Teilweise wiederhergestellt". A recycle bin entry goes back only with its `$I` file (`HistoryService.WithCompanions`): chosen alone the
+  `$I` file is refused, chosen with its `$R` file it comes along; the history names such items by their original path ("Papierkorb · …").
 - **Retention**: backups expire after `BackupRetentionDays` (default 7) or when all backups together exceed `BackupMaxBytes` (default
   10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept). The space of a backed-up item is only free once its
   backup is gone: the UI says so ("1,8 GB bereinigt · 1,8 GB in der Sicherung bis 9.12.", `Texts.BackupLine`) and offers "Sicherung jetzt
@@ -301,7 +306,8 @@ page chooses every place by default (all goes into the backup); its action is "A
 - Startup (Autostart): Windows `HKCU`/`HKLM` `Run` and `RunOnce` (+ `WOW6432Node`), the startup folders (user, all users), scheduled tasks
   that start at log-on (read only). Disable = the `StartupApproved` value like Task Manager (revertible); delete = value / shortcut into the
   backup. macOS `~/Library/LaunchAgents` (disable = plist moved into the backup + `launchctl bootout`), `/Library/LaunchAgents` and
-  `LaunchDaemons` (read only, admin), login items (System Events via `osascript`; removal and re-adding).
+  `LaunchDaemons` (read only, admin), login items (System Events via `osascript`; removal and re-adding – Apple events: the app's Info.plist
+  carries `NSAppleEventsUsageDescription`, without it macOS refuses them (-1743) without asking; a refusal names the Automation switch).
 - Programs: Windows uninstall entries (HKLM/HKCU + WOW6432Node: name, publisher, version, install date, size, uninstall command), action
   "Deinstallieren" (the vendor's uninstaller, `None`), "Eintrag entfernen" for an orphaned entry (registry, revertible). macOS apps in
   `/Applications` and `~/Applications` (Info.plist: name, version, bundle id, size): "Deinstallieren" moves the bundle and its leftovers into
@@ -355,7 +361,9 @@ Details as built:
 
 - Profiles (Reinigungsprofile): which cleaners, own folders, exclusions, schedule. The default profile "Standard" is the cleaner defaults.
 - Global exclusions and the cookie keep list.
-- Schedule: the tray process runs a due profile (also missed ones after start-up, at most once), "Quiet" shows only a notification.
+- Schedule: the tray process runs a due profile (also missed ones after start-up, at most once), "Quiet" shows only a notification. A run
+  that fails before it starts (a broken data folder) is told once ("Geplante Reinigung nicht gelaufen") and tried again at the next due
+  moment, not every minute; the other due profiles still run.
   Schedules belong to the profiles: Einstellungen › Zeitplan has none of its own – it holds this device's profile (`DefaultProfileId`), the
   smart cleaning with its threshold and the list of the profiles that run by themselves with a button to "Profile".
 - Smart cleaning: at most daily, a quick scan of the default profile; above the threshold a notification "1,2 GB können bereinigt werden".
@@ -375,7 +383,10 @@ shows the sign-in (browser), the state and what is synced. History shows runs of
 Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Profile, +, for Einstellungen (MatNav's settings slot):
 
 1. **Übersicht** – Zustandsprüfung: one button "Zustand prüfen", then tiles Datenschutz, Speicherplatz, Geschwindigkeit, Sicherheit with
-   what was found, "Alles bereinigen" (the default profile's safe part) and links into the pages; last run, backups (size, "freigeben").
+   what was found, "Alles bereinigen" (the default profile's safe part) and links into the pages; "Letzter Lauf", backups (size,
+   "freigeben"). The hero promises only what the plan of "Alles bereinigen" keeps (the backup mode, re-creatable caches; under "Nichts
+   sichern" an "Endgültig" line) – with the confirmation switched off it is the only text before the clean; the result says what lies in the
+   backup by the run's state ("Alles liegt …" only when all of it does) and its "Rückgängig machen" goes through the helper where needed.
    Geschwindigkeit counts the programs that start with the computer (worth a look when a heavy one starts or a program is gone), Sicherheit
    the outdated programs of the last search on "Software-Updates" ("Nicht geprüft" until there was one).
 2. **Reinigung** – the cleaner tree (category › group › cleaner, check boxes, risk and revert badges), profile chooser, "Analysieren",
@@ -385,14 +396,19 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
    not fit). The confirmation is a sheet over the page (`CleanConfirmSheet`: the same look, Esc cancels); the tray's "Jetzt reinigen" uses
    the general `ConfirmDialog`.
 3. **Registry** (Windows only) / **App-Reste** (macOS only) – scan, issue table with toolbar, select, "Ausgewählte beheben" (App-Reste:
-   "Ausgewählte entfernen"), a confirmation card (count, backup, administrator prompt), the result with "Rückgängig machen".
-4. **Autostart** – list with toolbar (filter Quelle/Status), detail with Aktivieren/Deaktivieren, Im Ordner zeigen, <gap> Löschen.
-5. **Programme** – list with toolbar, detail (facts; on macOS a tab "Reste"), Deinstallieren, Eintrag entfernen.
+   "Ausgewählte entfernen"), a confirmation card (count, backup, administrator prompt), the result with "Erneut suchen", "Im Verlauf
+   ansehen", "Rückgängig machen" – the order of every result (next step, Im Verlauf ansehen, Rückgängig machen; `ReviewSteps.HistoryButton`,
+   `UndoButton`, `WithoutBackupButton`).
+4. **Autostart** – list with toolbar (filter Quelle/Status), detail with Aktivieren/Deaktivieren, Im Ordner zeigen, <gap> Löschen. After a
+   "Löschen" that went into the backup the actions offer "Im Verlauf ansehen" and "Rückgängig machen" (`StartupService.RevertAsync`).
+5. **Programme** – list with toolbar, detail (facts; on macOS a tab "Reste"), Deinstallieren, Eintrag entfernen; after a removal that went
+   into the backup "Im Verlauf ansehen" and "Rückgängig machen" (`ProgramService.RevertAsync`).
 6. **Software-Updates** – list of outdated programs with check boxes, Aktualisieren / Alle aktualisieren.
 7. **Speicher** – disk analyzer: drive cards (`SegmentedBar` Belegt / Frei with their words and sizes) and a folder card (path field with
    the system's folder picker beside it, "Analysieren" for a typed path), the scan with progress, then tabs Kategorien (one horizontal bar per
    category in the data palette, "Sonstige" quiet grey and last – `CategoryBars` instead of the column `BarChart`, whose axis shows plain
-   counts) | Größte Ordner | Größte Dateien with "Im Ordner zeigen" and "Entfernen".
+   counts) | Größte Ordner | Größte Dateien with "Im Ordner zeigen" and "Entfernen"; after a removal "Im Verlauf ansehen" and "Rückgängig
+   machen" (Duplikate too).
 8. **Duplikate** – duplicate finder: the search form is its own view ("Suche ändern" goes back, "Zum Ergebnis" returns); the groups with a
    "Bleibt" / "Wird entfernt" word per file; the selection helpers ("alle außer der neuesten / ältesten / im ersten Ordner", "Auswahl
    aufheben") are one button "Auswählen" with a menu, so the row of actions fits one line.
@@ -401,7 +417,11 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
    "Ausgewählte wiederherstellen") | **Protokoll** (the log). The filter "Sicherung" offers the backup states of the model; the items are
    filtered by Ergebnis, where "Wiederherstellbar" is one of the choices. "Im Verlauf ansehen" of every page and the notification open
    the run's detail (`MainWindow.ShowRun`). On the demo computer an exported protocol and "Sicherung öffnen" stay in memory (the message
-   says so).
+   says so). A recycle bin / Trash item is named by its original file and folder ("Papierkorb · …"); its `$I` file has no check box (it
+   goes back with its entry). The tile "Bereinigt" counts what was removed, as the summary does (not the skipped and failed items).
+   The words: a **Lauf** is a run of any kind (Verlauf, Übersicht "Letzter Lauf", tray "Letzten Lauf rückgängig machen", "N Läufe lassen sich
+   rückgängig machen"); **Reinigung** is a run of kind Clean and the page; a **Sicherung** is the backup of a run. Every backup deadline is
+   written one way, "bis 7.12." (`Texts.Until`), table dates as "12.11.2026" (`Ui.FormatDate`).
 10. **Profile** – list page + create/update page (tabs Allgemein | Bereiche | Eigene Ordner | Ausnahmen | Zeitplan) with delete.
 11. **Einstellungen** – tabs Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. Ausnahmen and
     Cookies are list + create/update with delete (CRUD rule).
@@ -412,7 +432,7 @@ actions below, left-aligned, one line, positive to negative, delete with a gap; 
 does not apply (Windows-only things on macOS and vice versa, the time of a schedule "Bei der Anmeldung"); cards keep their distance; colours
 only from MatDesktop's theme; several instances of a control on one page must work.
 
-Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzte Reinigung rückgängig machen, ThixCleaner öffnen, Beenden.
+Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzten Lauf rückgängig machen, ThixCleaner öffnen, Beenden.
 Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig"; a click opens the run in Verlauf).
 
 ## Build structure and ownership
@@ -435,6 +455,9 @@ own file (Snapshot.cs only lists the pages), one test file per area.
 
 As ThixDock: `Directory.Build.props` (major 0, minor 1), release `0.1.<run>-<yyyyMMdd>` on main, nightly `nightly-<run>-<yyyyMMdd>` on dev,
 local `local-<yyyyMMdd>`. `.github/workflows/desktop.yml`: Windows (test, publish win-x64 single file = `ThixCleanerSetup.exe`, self test),
-macOS (test, publish osx-arm64 + osx-x64, `scripts/package-macos.sh` → dmg/zip), publish (manifest `thixcleaner-update.json`, rolling
-releases `release-channel` / `nightly-channel`, versioned release `v<version>` on main). Commits are authored by Matthias Schmoldt only –
+macOS (test, publish osx-arm64 + osx-x64, `scripts/package-macos.sh` → dmg/zip, signed with the certificate of the secrets
+`MAC_SIGN_CERTIFICATE` / `MAC_SIGN_PASSWORD` so the macOS permissions survive updates, else ad hoc), publish (manifest `thixcleaner-update.json`
+naming per-build packages `<name>-<build>.<attempt>`, uploaded last; an older re-run publishes nothing; `scripts/update-channel.sh`; rolling
+releases `release-channel` / `nightly-channel`, versioned release `v<version>` on main). Every branch builds; only main and dev publish.
+Commits are authored by Matthias Schmoldt only –
 no co-author trailers, no other names, no "generated with" lines.
