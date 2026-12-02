@@ -23,7 +23,7 @@ internal static class VerifiedPaths
     private const uint OpenExisting = 3;
     private const uint OpenReparsePoint = 0x00200000;
     private const uint BackupSemantics = 0x02000000;
-    private const int FileRenameInfo = 3;
+    private const int FileRenameInformation = 10;
     private const int FileDispositionInfo = 4;
     private const int FileDispositionInfoEx = 21;
     private const int ErrorNotSameDevice = 17;
@@ -186,9 +186,11 @@ internal static class VerifiedPaths
             Marshal.WriteIntPtr(buffer, rootOffset, folder.DangerousGetHandle());
             Marshal.WriteInt32(buffer, lengthOffset, nameBytes.Length);
             Marshal.Copy(nameBytes, 0, buffer + nameOffset, nameBytes.Length);
-            if (!SetFileInformationByHandle(handle, FileRenameInfo, buffer, (uint)size))
+            // the API of kernel32 refuses a root folder: the call it makes, with the folder as root (FileRenameInformation)
+            var status = NtSetInformationFile(handle, out _, buffer, (uint)size, FileRenameInformation);
+            if (status != 0)
             {
-                ThrowLast();
+                throw Win32((int)RtlNtStatusToDosError(status));
             }
         }
         finally
@@ -263,6 +265,19 @@ internal static class VerifiedPaths
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref int info, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock
+    {
+        public nint Status;
+        public nint Information;
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatusBlock status, nint information, uint length, int informationClass);
+
+    [DllImport("ntdll.dll")]
+    private static extern uint RtlNtStatusToDosError(int status);
 
     [DllImport("libc", SetLastError = true)]
     private static extern nint realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, nint resolved);

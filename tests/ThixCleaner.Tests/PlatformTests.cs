@@ -134,6 +134,58 @@ public sealed class PlatformTests : IDisposable
     }
 
     [Fact]
+    public void The_launch_agent_starts_the_app_only_while_it_is_there_and_is_repaired_after_a_move()
+    {
+        var plist = AutostartService.LaunchAgent("/Applications/ThixCleaner.app/Contents/MacOS/ThixCleaner");
+        Assert.Contains("<string>/bin/sh</string>", plist);
+        Assert.Contains("rm -f", plist);
+        Assert.Contains("<key>AssociatedBundleIdentifiers</key>", plist);
+        Assert.Contains($"<string>{System.Security.SecurityElement.Escape(AutostartService.LaunchAgentFile)}</string>", plist);
+
+        Assert.True(MacAppBundle.IsInstalledLocation("/Applications/ThixCleaner.app"));
+        Assert.True(MacAppBundle.IsInstalledLocation("/Users/anna/Applications/ThixCleaner.app"));
+        Assert.False(MacAppBundle.IsInstalledLocation("/Volumes/ThixCleaner/ThixCleaner.app"));
+        Assert.False(MacAppBundle.IsInstalledLocation("/private/var/folders/x/T/AppTranslocation/1234/d/ThixCleaner.app"));
+
+        // a LaunchAgent written for another place of the bundle is written again for the one that runs now
+        AutostartService.UseLaunchAgentFolderForTests(_data.Folder);
+        File.WriteAllText(AutostartService.LaunchAgentFile, AutostartService.LaunchAgent("/Users/anna/Downloads/ThixCleaner.app/Contents/MacOS/ThixCleaner"));
+        AutostartService.RepairLaunchAgent("/Volumes/ThixCleaner/ThixCleaner.app/Contents/MacOS/ThixCleaner"); // the disk image: left as it is
+        Assert.Contains("Downloads", File.ReadAllText(AutostartService.LaunchAgentFile));
+        AutostartService.RepairLaunchAgent("/Applications/ThixCleaner.app/Contents/MacOS/ThixCleaner");
+        Assert.Equal(AutostartService.LaunchAgent("/Applications/ThixCleaner.app/Contents/MacOS/ThixCleaner"), File.ReadAllText(AutostartService.LaunchAgentFile));
+    }
+
+    [Fact]
+    public void A_failed_full_auto_update_is_not_tried_again_until_a_newer_version_or_after_twelve_hours()
+    {
+        AppInfo.Pin("0.1.40-20261201", "release", 40);
+        try
+        {
+            var failed = new UpdateManifest("0.1.50-20261201", "release", 50, "ThixCleanerSetup.exe", "AB", DateTimeOffset.UtcNow);
+            Assert.False(UpdateService.FailedBefore(failed));
+            UpdateService.RememberAttempt(failed);
+
+            // the old version came back: not again, no loop of downloads and restarts
+            Assert.True(UpdateService.FailedBefore(failed));
+            Assert.False(UpdateService.FailedBefore(failed with { BuildNumber = 51 }));
+            AppClock.Pin(DateTimeOffset.Now.AddHours(13));
+            Assert.False(UpdateService.FailedBefore(failed));
+            AppClock.Pin(null);
+
+            // the update worked: the build that runs now forgets the attempt
+            AppInfo.Pin("0.1.50-20261201", "release", 50);
+            Assert.False(UpdateService.FailedBefore(failed));
+            AppInfo.Pin("0.1.40-20261201", "release", 40);
+            Assert.False(UpdateService.FailedBefore(failed));
+        }
+        finally
+        {
+            AppInfo.Pin(null);
+        }
+    }
+
+    [Fact]
     public void Autostart_on_macos_writes_and_removes_the_launch_agent()
     {
         if (!OperatingSystem.IsMacOS())

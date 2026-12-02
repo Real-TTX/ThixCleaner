@@ -471,4 +471,323 @@ public sealed class BackupTests : IDisposable
         Assert.Equal(2, RevertService.RevertRun(run.Id).Restored);
         Assert.True(Files.FileExists(MachinePath.Combine(Temp, "b.tmp")));
     }
+
+    [Fact]
+    public void A_folder_whose_removal_ends_in_the_middle_is_in_the_run_and_what_moved_comes_back()
+    {
+        var folder = MachinePath.Combine(Temp, "Fotos");
+        for (var index = 0; index < 6; index++)
+        {
+            Files.AddFile(MachinePath.Combine(folder, $"IMG_{index}.jpg"), MB);
+        }
+
+        // the program dies while the fourth file moves (power loss, a kill): nothing after it is recorded by the program itself
+        var moves = 0;
+        Files.BeforeMove = (_, _) =>
+        {
+            if (++moves == 4)
+            {
+                throw new InvalidOperationException("the program ended");
+            }
+        };
+        var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup));
+        Assert.Throws<InvalidOperationException>(() => session.RemoveFolder(folder, Temp, ItemOptions.For("disk")));
+        Files.BeforeMove = null;
+
+        // the item was in the database before the first file moved
+        var pending = Assert.Single(HistoryService.Items(session.RunId));
+        Assert.True(pending is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true });
+
+        BackupService.ForgetActiveRunsForTests(); // the program ended
+        BackupService.CloseInterruptedRuns();
+        var run = HistoryService.Get(session.RunId)!;
+        var item = Assert.Single(HistoryService.Items(run.Id));
+        Assert.Equal((3, 3 * MB), (item.FileCount, item.Bytes));
+        Assert.Contains("Unterbrochen", item.Message, StringComparison.Ordinal);
+        Assert.Equal((RunOutcome.Cancelled, BackupState.Backed, 3 * MB), (run.Outcome, run.BackupState, run.BackedUpBytes));
+        // the backup describes itself again
+        var journal = BackupService.ReadJournal(BackupService.FolderOf(run)!)!;
+        Assert.Equal(RunOutcome.Cancelled, journal.Run!.Outcome);
+        Assert.Single(journal.Items);
+        Assert.Contains("Ende: Unterbrochen", Files.ReadAllText(MachinePath.Combine(BackupService.FolderOf(run)!, "log.txt")), StringComparison.Ordinal);
+
+        Assert.Equal(1, RevertService.RevertRun(run.Id).Restored);
+        Assert.Equal(6, Files.Enumerate(folder).Count(entry => entry.IsFile));
+    }
+
+    [Fact]
+    public void Over_the_limit_a_folder_is_backed_up_while_the_limit_lasts_and_only_the_rest_goes_without_as_the_plan_said()
+    {
+        SettingsService.Update(settings => settings with { BackupMaxBytes = SettingsService.MinBackupBytes });
+        var folder = MachinePath.Combine(Temp, "Projekt");
+        for (var index = 0; index < 5; index++)
+        {
+            Files.AddFile(MachinePath.Combine(folder, $"teil{index}.bin"), 64 * MB);
+        }
+
+        var plan = BackupService.Plan([new BackupNeed(5 * 64 * MB, Divisible: true)]);
+        Assert.Equal((256 * MB, 64 * MB), (plan.BackupBytes, plan.OverLimitBytes));
+        var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup) { Plan = plan, AllowWithoutBackup = true });
+        var item = session.RemoveFolder(folder, Temp, ItemOptions.For("disk"));
+        var run = session.Complete();
+
+        Assert.Equal(plan.BackupBytes, run.BackedUpBytes);
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true, FileCount: 4 });
+        var direct = Assert.Single(session.Items, other => other.Id != item.Id);
+        Assert.True(direct is { Outcome: RunItemOutcome.Removed, BackedUp: false, Revertible: false, FileCount: 1 });
+        Assert.Equal(plan.OverLimitBytes, direct.Bytes);
+        Assert.Equal(BackupState.Partial, run.BackupState);
+        Assert.False(Files.FolderExists(folder));
+
+        // what is in the backup comes back
+        Assert.Equal(1, RevertService.RevertRun(run.Id).Restored);
+        Assert.Equal(4, Files.Enumerate(folder).Count(entry => entry.IsFile));
+
+        // a single file goes whole or not at all: the confirmation names all of it
+        Assert.Equal(300 * MB, BackupService.Plan([new BackupNeed(300 * MB)]).OverLimitBytes);
+    }
+
+    [Fact]
+    public void An_empty_folder_goes_into_the_backup_and_comes_back()
+    {
+        var empty = MachinePath.Combine(Temp, "Leer");
+        Files.AddFolder(empty);
+        var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup));
+        var item = session.RemoveFolder(empty, Temp, ItemOptions.For("disk"));
+        var run = session.Complete();
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true, FileCount: 0 });
+        Assert.False(Files.FolderExists(empty));
+        Assert.True(Files.FolderExists(MachinePath.Combine(BackupService.FolderOf(run)!, item.BackupPath)));
+
+        var result = RevertService.RevertRun(run.Id);
+        Assert.Equal(RunItemOutcome.Restored, Assert.Single(result.Items).Outcome);
+        Assert.True(Files.FolderExists(empty));
+    }
+
+    [Fact]
+    public void A_rule_removes_only_the_folders_it_emptied_that_are_old_enough_and_they_come_back()
+    {
+        var old = DateTimeOffset.UtcNow.AddDays(-10);
+        Files.AddFolder(MachinePath.Combine(Temp, "Alt"), old);
+        Files.AddFile(MachinePath.Combine(Temp, @"Alt\x.tmp"), 1000, old);
+        Files.AddFolder(MachinePath.Combine(Temp, "Leer seit langem"), old);   // empty before the run: not this run's
+        Files.AddFolder(MachinePath.Combine(Temp, "Gerade angelegt"));         // a program's fresh working folder
+        Files.AddFile(MachinePath.Combine(Temp, @"Jung\y.tmp"), 1000, old);   // an old file in a folder made a minute ago (unpacked)
+        Files.SetWritten(MachinePath.Combine(Temp, @"Jung\y.tmp"), old);
+
+        var rule = FileRule.Below(KnownFolder.UserTemp, minAge: TimeSpan.FromDays(1), removeEmptyFolders: true);
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+        var item = session.RemoveRuleMatches(rule, Temp, ItemOptions.For("win.system.temp"));
+        var run = session.Complete();
+
+        Assert.Equal(RunItemOutcome.Removed, item.Outcome);
+        Assert.Equal(2, item.FileCount);
+        Assert.False(Files.FolderExists(MachinePath.Combine(Temp, "Alt")));
+        Assert.True(Files.FolderExists(MachinePath.Combine(Temp, "Leer seit langem")));
+        Assert.True(Files.FolderExists(MachinePath.Combine(Temp, "Gerade angelegt")));
+        Assert.True(Files.FolderExists(MachinePath.Combine(Temp, "Jung")));
+        Assert.Contains("leerer Ordner entfernt", item.Message, StringComparison.Ordinal);
+
+        Assert.Equal(1, RevertService.RevertRun(run.Id).Restored);
+        Assert.True(Files.FileExists(MachinePath.Combine(Temp, @"Alt\x.tmp")));
+        Assert.True(Files.FileExists(MachinePath.Combine(Temp, @"Jung\y.tmp")));
+    }
+
+    [Fact]
+    public void A_file_copied_a_minute_ago_is_not_old_although_it_was_written_long_ago()
+    {
+        var old = DateTimeOffset.UtcNow.AddDays(-30);
+        Files.AddFile(MachinePath.Combine(Temp, "alt.tmp"), 1000, old);
+        Files.AddFile(MachinePath.Combine(Temp, @"Setup\payload.dll"), 1000, old);
+        Files.CopyFile(MachinePath.Combine(Temp, @"Setup\payload.dll"), MachinePath.Combine(Temp, @"Setup\entpackt.dll")); // written long ago, here now
+        var rule = FileRule.Below(KnownFolder.UserTemp, minAge: TimeSpan.FromDays(1));
+        var matches = FileRules.Matches(rule, Temp).Select(entry => entry.Name).ToList();
+        Assert.Contains("alt.tmp", matches);
+        Assert.Contains("payload.dll", matches);
+        Assert.DoesNotContain("entpackt.dll", matches);
+    }
+
+    [Fact]
+    public void A_registry_value_or_key_written_again_since_the_fix_is_never_overwritten_by_the_revert()
+    {
+        const string run = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        const string uninstall = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\OldTool";
+        Registry.Seed(run, RegistryValue.String("OldTool", @"C:\Tools\old.exe"));
+        Registry.Seed(uninstall, RegistryValue.String("UninstallString", @"C:\Tools\unins000.exe"));
+        var session = BackupService.BeginRun(new RunStart(RunKind.Registry));
+        session.RemoveRegistryValue(run, "OldTool");
+        session.RemoveRegistryKey(uninstall);
+        var done = session.Complete();
+
+        // the program is installed again: the same names with new data
+        Registry.Seed(run, RegistryValue.String("OldTool", @"C:\Tools\v2\new.exe"));
+        Registry.Seed(uninstall, RegistryValue.String("UninstallString", @"C:\Tools\v2\unins000.exe"));
+        var result = RevertService.RevertRun(done.Id);
+
+        Assert.Equal(0, result.Restored);
+        Assert.All(result.Items, item => Assert.True(item is { Outcome: RunItemOutcome.RestoreFailed, Revertible: false }, item.Message));
+        Assert.All(result.Items, item => Assert.StartsWith("Seit der Änderung verändert", item.Message, StringComparison.Ordinal));
+        Assert.Equal(@"C:\Tools\v2\new.exe", Registry.GetValue(run, "OldTool")!.Text);
+        Assert.Equal(@"C:\Tools\v2\unins000.exe", Registry.GetValue(uninstall, "UninstallString")!.Text);
+        Assert.Single(Registry.Values(uninstall));
+    }
+
+    [Fact]
+    public void A_key_deleted_only_in_part_keeps_its_snapshot_and_the_revert_brings_the_deleted_part_back()
+    {
+        const string key = @"HKCU\Software\Classes\.oldproj";
+        Registry.Seed(key, RegistryValue.String("", "Old.Project"));
+        Registry.Seed(key + @"\A", RegistryValue.String("", "a"));
+        Registry.Seed(key + @"\B", RegistryValue.String("", "b"));
+        Registry.Seed(key + @"\Z", RegistryValue.String("", "z"));
+        Registry.Protect(key + @"\Z");
+
+        var session = BackupService.BeginRun(new RunStart(RunKind.Registry));
+        var item = session.RemoveRegistryKey(key);
+        var done = session.Complete();
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true }, item.Message);
+        Assert.StartsWith("Teilweise entfernt", item.Message, StringComparison.Ordinal);
+        Assert.False(Registry.KeyExists(key + @"\A"));
+        Assert.True(Registry.KeyExists(key + @"\Z"));
+        Assert.Contains(@"[HKEY_CURRENT_USER\Software\Classes\.oldproj\A]", TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(done)!, "registry.reg")),
+            StringComparison.Ordinal);
+
+        Assert.Equal(1, RevertService.RevertRun(done.Id).Restored);
+        Assert.Equal("a", Registry.GetValue(key + @"\A", "")!.Text);
+        Assert.Equal("b", Registry.GetValue(key + @"\B", "")!.Text);
+    }
+
+    [Fact]
+    public void Other_names_of_registry_keys_and_the_policies_are_never_changed()
+    {
+        Assert.NotNull(SafetyGuard.CheckRegistryKey(@"HKU\S-1-5-21-1-2-3-1001\Software\Policies\Microsoft\x"));
+        Assert.NotNull(SafetyGuard.CheckRegistryKey(@"HKCC\System\CurrentControlSet\x\y"));
+        Assert.NotNull(SafetyGuard.CheckRegistryKey(@"HKCR\.xyz\shell\open"));
+        Assert.NotNull(SafetyGuard.CheckRegistryValue(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "EnableLUA"));
+        Assert.NotNull(SafetyGuard.CheckRegistryValue(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoRun"));
+        Assert.NotNull(SafetyGuard.CheckRegistryValue(@"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "Shell"));
+        Assert.NotNull(SafetyGuard.CheckRegistryValue(@"HKLM\SOFTWARE\WOW6432Node\Policies\Vendor", "x"));
+        Assert.Null(SafetyGuard.CheckRegistryValue(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "Steam"));
+    }
+
+    [Fact]
+    public void Device_paths_shares_of_this_computer_and_links_above_a_chosen_folder_never_reach_a_protected_place()
+    {
+        var local = Machine.Paths[KnownFolder.LocalAppData]!;
+        Assert.NotNull(SafetyGuard.CheckChosenFolder(@"\\?\" + MachinePath.Combine(local, "ThixCleaner")));
+        Assert.NotNull(SafetyGuard.CheckChosenFolder(@"\\?\C:\Program Files"));
+        Assert.NotNull(SafetyGuard.CheckChosenFolder(@"\\?\UNC\localhost\C$\Windows"));
+        Assert.NotNull(SafetyGuard.CheckChosenFolder(@"\\localhost\C$\Windows"));
+        Assert.NotNull(SafetyGuard.CheckChosenFolder(@"\\.\C:\Users"));
+        Assert.NotNull(SafetyGuard.Check(@"\\?\C:\Users\Anna\AppData\Local\x\a.db", @"\\?\C:\Users\Anna\AppData\Local\x"));
+        Assert.Null(SafetyGuard.CheckChosenFolder(@"\\nas\fotos\2024"));
+
+        // a folder reached through a link: checked where it really is
+        Files.AddFile(@"C:\Program Files\Vendor\app.exe", 1000);
+        Files.AddLink(@"C:\Users\Anna\Programme", @"C:\Program Files");
+        Assert.Null(SafetyGuard.CheckChosenFolder(@"C:\Users\Anna\Programme\Vendor"));
+        Assert.Contains("Programmordner", SafetyGuard.CheckChosenRoot(@"C:\Users\Anna\Programme\Vendor"));
+        Assert.Contains("Programmordner", DiskAnalyzerService.CheckFolder(@"C:\Users\Anna\Programme\Vendor"));
+    }
+
+    [Fact]
+    public void The_helper_takes_only_the_catalogs_admin_rules_fixed_commands_and_the_registry_places_of_the_features()
+    {
+        var windowsTemp = Machine.Paths[KnownFolder.WindowsTemp]!;
+        Files.AddFile(MachinePath.Combine(windowsTemp, "cbs.log"), MB, DateTimeOffset.UtcNow.AddDays(-5));
+        var programData = Machine.Paths[KnownFolder.ProgramData]!;
+        Files.AddFile(MachinePath.Combine(programData, @"Vendor\license.dat"), MB, DateTimeOffset.UtcNow.AddDays(-5));
+        const string ifeo = @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe";
+        const string appPath = @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Old.exe";
+        Registry.Seed(appPath, RegistryValue.String("", @"C:\Old\old.exe"));
+        Files.IsElevated = Registry.IsElevated = true;
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+        var job = ElevationService.CreateJob(session,
+        [
+            // a forged rule "everything of ProgramData" under the name of a cleaner that needs no rights, and one of an admin cleaner
+            JobOperation.RemoveRuleMatches(FileRule.Below(KnownFolder.ProgramData), programData, ItemOptions.For("win.system.temp")),
+            JobOperation.RemoveRuleMatches(FileRule.Below(KnownFolder.ProgramData), windowsTemp, ItemOptions.For("win.system.windowstemp")),
+            JobOperation.RunCommand("x", @"C:\Users\Anna\winget.exe", ["install", "evil"], ItemOptions.For("x")),
+            JobOperation.RunCommand("x", "ipconfig", ["/all"], ItemOptions.For("x")),
+            JobOperation.SetRegistryValue(ifeo, RegistryValue.String("Debugger", @"C:\evil.exe"), ItemOptions.For("x")),
+            JobOperation.RemoveRegistryKey(appPath, ItemOptions.For("registry.apppaths")),
+        ]);
+        var result = ElevationService.Execute(job);
+        session.Complete();
+        Files.IsElevated = Registry.IsElevated = false;
+
+        Assert.True(Files.FileExists(MachinePath.Combine(programData, @"Vendor\license.dat")));
+        Assert.False(Files.FileExists(MachinePath.Combine(windowsTemp, "cbs.log"))); // the catalog's rule of the Windows temp, not the job's
+        Assert.Null(Registry.GetValue(ifeo, "Debugger"));
+        Assert.False(Registry.KeyExists(appPath));
+        Assert.Equal(4, result.Items.Count(item => item.Outcome == RunItemOutcome.Skipped));
+        Assert.Empty(((ScriptedCommandRunner)Machine.Commands).Calls);
+        Assert.False(ElevationService.IsJobRegistryKey(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"));
+        Assert.True(ElevationService.IsJobRegistryKey(@"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\x"));
+    }
+
+    [Fact]
+    public void On_macOS_the_helper_gives_back_only_the_folders_it_made_never_recursively_and_never_a_file()
+    {
+        Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
+        var commands = (ScriptedCommandRunner)Machine.Commands;
+        var app = MachinePath.Combine(Machine.Paths[KnownFolder.Applications]!, "Tool.app");
+        Files.AddFile(MachinePath.Combine(app, "Contents/MacOS/Tool"), MB);
+        Files.AddFile(MachinePath.Combine(app, "Contents/Info.plist"), 1000);
+        var session = BackupService.BeginRun(new RunStart(RunKind.Programs));
+        // a process of the user planted something in the backup already: it is never handed over
+        Files.AddFile(MachinePath.Combine(session.BackupFolder, "items/planted/hardlink"), 10);
+        var job = ElevationService.CreateJob(session,
+            [JobOperation.RemoveFolder(app, Machine.Paths[KnownFolder.Applications]!, new ItemOptions { CleanerId = "programs.app", Kind = RunItemKind.Program })]);
+        job = job with { OwnerUserId = 501 };
+        Files.IsElevated = true;
+        var result = ElevationService.Execute(job);
+        Files.IsElevated = false;
+        session.Complete();
+
+        Assert.Contains(result.Items, item => item is { Outcome: RunItemOutcome.Removed, BackedUp: true });
+        var chown = Assert.Single(commands.Calls, call => call.Program == "/usr/sbin/chown");
+        Assert.Equal("-h", chown.Arguments[0]);
+        Assert.DoesNotContain("-R", chown.Arguments);
+        var folders = chown.Arguments.Skip(2).ToList();
+        Assert.NotEmpty(folders);
+        Assert.All(folders, folder => Assert.True(Files.FolderExists(folder), folder));
+        Assert.DoesNotContain(folders, folder => folder.Contains("planted", StringComparison.Ordinal));
+        Assert.DoesNotContain(folders, folder => MachinePath.AreEqual(folder, MachinePath.Combine(session.BackupFolder, "items")));
+    }
+
+    [Fact]
+    public void A_failed_release_never_releases_newer_backups_and_the_stuck_one_is_no_backup_any_more()
+    {
+        SettingsService.Update(settings => settings with { BackupMaxBytes = SettingsService.MinBackupBytes });
+        CleanRun RunWith(string name, long bytes)
+        {
+            Files.AddFile(MachinePath.Combine(Temp, name), bytes);
+            var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+            session.RemoveFile(MachinePath.Combine(Temp, name), Temp);
+            return session.Complete();
+        }
+
+        var oldest = RunWith("a.bin", 120 * MB);
+        AppClock.Pin(DateTimeOffset.Now.AddMinutes(1));
+        var newer = RunWith("b.bin", 120 * MB);
+        // a file of the oldest backup is open (a program opened it from "Sicherung öffnen")
+        var stuck = Assert.Single(Files.Enumerate(BackupService.FolderOf(oldest)!), entry => entry.IsFile && entry.Name == "a.bin");
+        Files.SetInUse(stuck.Path);
+        AppClock.Pin(DateTimeOffset.Now.AddMinutes(2));
+        RunWith("c.bin", 120 * MB);
+
+        // over the limit: the oldest goes (half), it is no backup any more – the newer one stays revertible
+        var released = HistoryService.Get(oldest.Id)!;
+        Assert.False(released.HasBackup);
+        Assert.Equal(0, released.BackedUpBytes);
+        Assert.True(HistoryService.Get(newer.Id)!.HasBackup);
+        Assert.False(RevertService.CanRevert(released));
+
+        // the rest goes once the file is closed again
+        Files.SetInUse(stuck.Path, inUse: false);
+        BackupService.Prune();
+        Assert.False(Files.FileExists(stuck.Path));
+        Assert.Throws<BusinessException>(() => BackupService.DeleteBackup(oldest.Id));
+    }
 }

@@ -139,6 +139,38 @@ public sealed class CatalogTests : IDisposable
         }
     }
 
+    [Fact]
+    public void The_recent_lists_never_take_explorers_quick_access_nor_the_finders_sidebar()
+    {
+        Machine.UseDemo(OsPlatform.Windows);
+        var files = (MemoryFileSystem)Machine.Files;
+        var automatic = Machine.Paths.Resolve(KnownFolder.Recent, "AutomaticDestinations")!;
+        files.AddFile(MachinePath.Combine(automatic, CleanerCatalog.QuickAccessList), 512 * 1024, DateTimeOffset.UtcNow.AddDays(-3));
+        files.AddFile(MachinePath.Combine(automatic, "5f7b5f1e01b83767.automaticDestinations-ms"), 20 * 1024, DateTimeOffset.UtcNow.AddDays(-3));
+        var taken = Matches("win.privacy.recent");
+        Assert.Contains("5f7b5f1e01b83767.automaticDestinations-ms", taken);
+        Assert.DoesNotContain(CleanerCatalog.QuickAccessList, taken);
+
+        Machine.UseDemo(OsPlatform.MacOS);
+        files = (MemoryFileSystem)Machine.Files;
+        var lists = Machine.Paths.Resolve(KnownFolder.ApplicationSupport, "com.apple.sharedfilelist")!;
+        foreach (var name in new[] { "FavoriteItems", "FavoriteVolumes", "FavoriteServers", "ProjectsItems", "iCloudItems", "RecentDocuments" })
+        {
+            files.AddFile(MachinePath.Combine(lists, $"com.apple.LSSharedFileList.{name}.sfl3"), 4 * 1024);
+        }
+
+        taken = Matches("mac.privacy.recent");
+        Assert.Contains("com.apple.LSSharedFileList.RecentDocuments.sfl3", taken);
+        Assert.DoesNotContain(taken, name => name.Contains("Favorite", StringComparison.Ordinal) || name.Contains("ProjectsItems", StringComparison.Ordinal)
+                                             || name.Contains("iCloudItems", StringComparison.Ordinal));
+
+        static List<string> Matches(string id)
+        {
+            var cleaner = CleanerCatalog.ById(id)!;
+            return [.. cleaner.Rules.SelectMany(rule => FileRules.Roots(rule).SelectMany(root => FileRules.Matches(rule, root))).Select(entry => entry.Name)];
+        }
+    }
+
     [Theory]
     [InlineData(OsPlatform.Windows)]
     [InlineData(OsPlatform.MacOS)]

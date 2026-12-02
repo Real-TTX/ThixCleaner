@@ -164,7 +164,7 @@ public static class SafetyGuard
             return spelling;
         }
 
-        var reason = ProtectedTreeOf(real, asRoot: true) ?? (MachinePath.IsRoot(real) ? null : ProtectionOf(real));
+        var reason = ProtectedTreeOf(real, asRoot: true);
         return reason is null ? null : $"{reason} (der Ordner führt über eine Verknüpfung nach „{real}“)";
     }
 

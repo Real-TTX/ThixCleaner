@@ -226,6 +226,28 @@ public sealed class CleanTests : IDisposable
         Assert.All(declined.Items, item => Assert.Equal("Administratorrechte abgelehnt.", item.Message));
     }
 
+    [Fact]
+    public async Task A_place_below_a_folder_that_may_not_even_be_looked_at_needs_administrator_rights_instead_of_failing_the_analysis()
+    {
+        // like a real computer: below C:\Windows\ServiceProfiles nothing can even be looked at without the rights (lstat throws)
+        Machine.UseDemo(OsPlatform.Windows);
+        Files.DeniesLookupsBelowDenied = true;
+        var everything = ScanService.Scan(new ScanRequest { Cleaners = CleanerCatalog.For(OsPlatform.Windows) });
+        var delivery = everything.Find("win.system.deliveryoptimization")!;
+        Assert.Equal(FindingState.NeedsAdmin, delivery.State);
+        Assert.True(delivery.HasUnreadable);
+
+        // the clean gives the place to the elevated helper, which looks again with the rights
+        var result = await CleanService.CleanAsync(ScanOf("win.system.deliveryoptimization"));
+        Assert.Single(Commands.Calls, call => call.Elevated);
+        var item = Assert.Single(result.Items, item => item.CleanerId == "win.system.deliveryoptimization");
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: true }, item.Message);
+        Assert.Throws<UnauthorizedAccessException>(() => Machine.Files.Info(MachinePath.Combine(Machine.Paths[KnownFolder.Windows]!,
+            @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache")));
+        Assert.Contains("Kein Zugriff", DiskAnalyzerService.CheckFolder(MachinePath.Combine(Machine.Paths[KnownFolder.Windows]!,
+            @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache")));
+    }
+
     // ---- Browsers -------------------------------------------------------------------------------------------------
 
     [Fact]

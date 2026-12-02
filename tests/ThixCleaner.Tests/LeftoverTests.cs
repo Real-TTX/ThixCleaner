@@ -191,6 +191,30 @@ public sealed class LeftoverTests : IDisposable
         Assert.False(LeftoverService.IsBundleId("com.apple"));
     }
 
+    [Fact]
+    public void The_uninstall_of_an_app_never_takes_the_data_of_another_installed_edition_or_copy()
+    {
+        var applications = Machine.Paths[KnownFolder.Applications]!;
+        var chrome = Assert.Single(Files.List(applications), entry => entry.Name == "Google Chrome.app").Path;
+        var canary = MachinePath.Combine(applications, "Google Chrome Canary.app");
+        Files.AddText(MachinePath.Combine(canary, "Contents/Info.plist"), DemoMachine.InfoPlist("com.google.Chrome.canary", "Google Chrome Canary", "133.0", "Google Chrome Canary"));
+        var preferences = MachinePath.Combine(Library, "Preferences");
+        Files.AddText(MachinePath.Combine(preferences, "com.google.Chrome.plist"), "<plist/>");
+        Files.AddText(MachinePath.Combine(preferences, "com.google.Chrome.canary.plist"), "<plist/>");
+        Files.AddFile(MachinePath.Combine(Library, "Caches/com.google.Chrome.canary/cache.db"), MB);
+
+        // Chrome goes, Canary stays installed: Canary's preferences and caches stay
+        var leftovers = LeftoverService.ForUninstall("com.google.Chrome", chrome);
+        Assert.Contains(leftovers.Items, item => item.Path.EndsWith("com.google.Chrome.plist", StringComparison.Ordinal));
+        Assert.DoesNotContain(leftovers.Items, item => item.Path.Contains("com.google.Chrome.canary", StringComparison.Ordinal));
+        Assert.Contains(LeftoverService.ForBundle("com.google.Chrome").Items, item => item.Path.Contains("com.google.Chrome.canary", StringComparison.Ordinal));
+
+        // a second copy of the same app is installed: its data is shared, nothing goes with this one
+        var copy = MachinePath.Combine(Machine.Paths[KnownFolder.UserApplications]!, "Google Chrome.app");
+        Files.AddText(MachinePath.Combine(copy, "Contents/Info.plist"), DemoMachine.InfoPlist("com.google.Chrome", "Google Chrome", "133.0", "Google Chrome"));
+        Assert.Empty(LeftoverService.ForUninstall("com.google.Chrome", chrome).Items);
+    }
+
     [AvaloniaFact]
     public void The_page_finds_confirms_removes_and_puts_back_on_the_mac_demo()
     {

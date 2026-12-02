@@ -103,6 +103,10 @@ public sealed class MemoryRegistry : IRegistry
         }
     }
 
+    /// <summary>
+    /// Like the real registry: a key whose tree holds a protected sub key (<see cref="Protect"/>) is deleted one sub key after the other until
+    /// the protected one – then it throws, and what went before is gone.
+    /// </summary>
     public bool DeleteKey(string key)
     {
         lock (_gate)
@@ -113,8 +117,54 @@ public sealed class MemoryRegistry : IRegistry
             }
 
             EnsureWritable(key);
-            return parent.Children.Remove(node.Name);
+            if (DeleteTree(node))
+            {
+                parent.Children.Remove(node.Name);
+            }
+
+            return true;
         }
+    }
+
+    /// <summary>A key that cannot be deleted (owned by TrustedInstaller): deleting a tree with it stops there with <see cref="UnauthorizedAccessException"/>.</summary>
+    public void Protect(string key)
+    {
+        lock (_gate)
+        {
+            _protected.Add(RegistryPath.Normalize(key));
+        }
+    }
+
+    private readonly HashSet<string> _protected = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Deletes the sub keys depth first (true: the node itself may go now).</summary>
+    private bool DeleteTree(Node node)
+    {
+        foreach (var child in node.Children.Values.OrderBy(child => child.Name, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            if (DeleteTree(child))
+            {
+                node.Children.Remove(child.Name);
+            }
+        }
+
+        if (_protected.Contains(PathOf(node)))
+        {
+            throw new UnauthorizedAccessException($"Zugriff verweigert: {PathOf(node)}");
+        }
+
+        return true;
+    }
+
+    private static string PathOf(Node node)
+    {
+        var names = new Stack<string>();
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            names.Push(current.Name);
+        }
+
+        return string.Join('\\', names);
     }
 
     private void EnsureWritable(string key)
