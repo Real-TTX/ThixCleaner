@@ -33,7 +33,8 @@ not in a test, not in a development run, not "just to try". Tests work in temp s
 store in memory, no policies, `ProcessRunner.ForTests` answers every program, `FileSystemActions.ForTests`, `Ui.OpenExternalForTests`, and
 **the machine is an empty one in memory**: `Machine.Use(MachineContext.InMemory())` – a test fills its `MemoryFileSystem` / `MemoryRegistry`
 / `ScriptedCommandRunner`, uses `Machine.UseDemo(platform)`, or real files in `TestData.Sandbox` with `KnownPaths.ForSandbox`). The snapshots,
-the self test and `THIXCLEANER_DEMO` run on the demo computer. Reading (an analysis) in a development run is fine. The setup test writes and
+the self test and `THIXCLEANER_DEMO` run on the demo computer. Reading (an analysis) in a development run is fine; the opt-in
+`ReadOnlyEndToEndTests` read this computer behind guards that refuse every change. The setup test writes and
 removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 
 ## Build / run / test
@@ -44,22 +45,34 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   light/dark, every section with its title and the search pages before their first search, the settings tabs and policies, the snapshot,
   word mark, version, tray with its own items, no colour of its own, the copies of MatDesktop and MatCloud unchanged), `ControlTests`
   (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the browser and from ThixLauncher against `FakeCloud`, a
-  round, a removed device, two computers sharing profiles, exclusions, cookies and the summaries of runs without a path), `PlatformTests`
-  (setup, autostart, updates; an update never cuts a run, an interrupted run keeps what the elevated helper did, the update channel script
-  `scripts/update-channel.sh` and its per-build packages, every branch builds, the Mac bundle's Info.plist asks for System Events and its
-  signature keeps the permissions), `MachineTests` (paths of both systems, the file system in memory, real files in a sandbox into the backup and
-  back, a junction / symbolic link never entered, the registry snapshot and .reg, the programs, the demo computers with the catalog),
-  `BackupTests` (every SafetyGuard rule, the backup modes, the limit and the pre-check, pruning, deleting a backup, registry in a run and
-  back, the elevated job file, an interrupted run), `FoundationTests` (store and tombstones, "Standard", the checks of the services, the
-  policies, the catalog tree, the history, the samples).
+  round, a removed device, two computers sharing profiles, exclusions, cookies and the summaries of runs without a path; a delete made while
+  a push reads its rows, an own run the cloud holds newer is stamped again; the token goes into the Keychain through the input of
+  `security -i`), `PlatformTests` (setup, autostart, updates; an update never cuts a run, an interrupted run keeps what the elevated helper
+  did, a failed full auto update is not tried again for 12 hours, the update channel script `scripts/update-channel.sh` and its per-build
+  packages, every branch builds, the Mac bundle's Info.plist asks for System Events and its signature keeps the permissions, the
+  LaunchAgent starts the app only while it is there and is repaired after a move), `MachineTests` (paths of both systems, the file system
+  in memory, real files in a sandbox into the backup and back, a junction / symbolic link never entered, the registry snapshot and .reg,
+  the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles on real files – a folder
+  swapped for a link leads nowhere), `BackupTests` (every SafetyGuard rule – also device paths, local admin shares and links above a chosen
+  folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), pruning (a failed
+  release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
+  overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed), the elevated job file (only
+  the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
+  macOS it gives back only the folders it made), an interrupted run (a folder removed half way is in the run and comes back), empty folders
+  into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
+  decomposed umlauts of a Mac, an app removed whole or not at all), `FoundationTests` (store and tombstones, "Standard", the checks of the
+  services, the policies, the catalog tree, the history, the samples).
   The areas: `CatalogTests` (ids unique and described; every browser with cache / cookies / history / session, its risk, blocking processes
   and revertibility; developer, admin and caution cleaners never selected by default; every root of both demos inside its known folder and
   never in a protected tree; never passwords, autofill, bookmarks, the browsers' databases or another Thix app's data; every Chromium profile;
-  the Thix apps lose only old logs and update leftovers), `CleanTests` (+ `CleanUiTests`: each file once for the most specific cleaner, a
-  cancelled analysis, admin cleaners and Safari without full disk access, a clean through one run with journal, backup, progress and the
+  the Thix apps lose only old logs and update leftovers; the recent lists keep Explorer's Quick Access and the Finder's sidebar),
+  `CleanTests` (+ `CleanUiTests`: each file once for the most specific cleaner, the cleaners not chosen inside a chosen root spared before
+  the analysis as after it, a place below a folder that may not even be looked at needs administrator rights instead of failing the
+  analysis, a cancelled analysis, admin cleaners and Safari without full disk access, a clean through one run with journal, backup, progress and the
   recycle bin with original paths and its revert, BackupMode Important / None, the macOS Trash and the DNS cache through the in-process
   elevated job, one elevated job for all admin cleaners, quiet runs, a declined prompt, a running Edge and Refresh, kept cookies and the
-  Firefox history without its bookmarks on real SQLite files in a sandbox, profile runs with own folders, only the chosen findings, the
+  Firefox history without its bookmarks on real SQLite files in a sandbox (the revert merges the rows into the database as it is now: a
+  new bookmark stays, a left -wal refuses), profile runs with own folders, only the chosen findings, the
   health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
   start is tried once per due moment), the command line, releasing
   the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark, the overview's
@@ -73,11 +86,12 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   device's profile and the smart cleaning; LockConfiguration and RequireBackup in every view and in the business layer; the Mac demo),
   `RegistryTests` (every kind found, the careful cases never, fix → backup → revert with HKLM through the helper, a declined prompt, the
   policies and the recheck, the demo computer, a real .lnk read in the sandbox, the page), `LeftoverTests` (the Mac demo, remove → revert,
-  every item checked again, Spotlight, ForBundle, the page, RequireBackup over the limit), `StartupTests` (StartupApproved like Task
-  Manager, disable / enable / delete and
-  their revert, BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused,
-  schtasks with German and English headers, command lines, LaunchAgents with bootout / bootstrap, login items through osascript and the
-  Automation hint of a refused Apple event, the page and its way back after "Löschen"),
+  every item checked again, Spotlight (nothing when it cannot answer), ForBundle (never the data of another installed edition or copy), the
+  page, RequireBackup over the limit), `StartupTests` (StartupApproved like Task Manager, disable / enable / delete and their revert,
+  BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused, ThixCleaner's
+  own autostart only shown, schtasks with German and English headers in the console's code page, command lines, LaunchAgents with
+  bootout / bootstrap, login items through osascript and the Automation hint of a refused Apple event, the page and its way back after
+  "Löschen"),
   `ProgramTests` (uninstall entries of both views, an orphaned entry into the backup and back, DisableUninstall and the protected ones, the
   vendor's uninstaller through the shell as final, a Mac app with its leftovers into the backup and back, a running / Apple / forged app
   refused, the page and its way back after "Eintrag entfernen"), `SoftwareUpdateTests` (winget with German and English headers, a missing
@@ -86,7 +100,13 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   sizes, both demo computers, a link never entered, cancel and the folder checks, removal → backup → revert with the scan counted down, a
   drive or the Windows folder never lets the system go, exclusions and BackupMode None, the page), `DuplicateTests` (content only after a
   size match, every criterion, hidden / system / links / unreadable, the checks of a search, the selection helpers and never a whole group,
-  removal → backup → revert, a changed file or one without its other copy stays, both demo computers, the page).
+  removal → backup → revert, a changed file or one without its other copy stays, a macOS package never entered, the same folder under two
+  names is one folder and a file is never its own other copy, both demo computers, the page).
+  `ReadOnlyEndToEndTests` is **opt-in** (`THIXCLEANER_E2E_READONLY=1`, Windows; without it the test returns at once): the read-only
+  analyses against THIS computer – every cleaner of the catalog, the health check, the registry scan, the startup list with the real
+  `schtasks /query`, the programs, the real `winget upgrade` listing parsed, the disk analysis of %TEMP% – behind guards that refuse every
+  file write outside the test's data folder, every registry write, every elevated start and every other command, with a before/after
+  snapshot of what a clean would take; `THIXCLEANER_E2E_REPORT=<file>` also writes the summary there. Never turn a guard off.
   `THIXCLEANER_SCREENSHOTS=<folder>` keeps the screenshots. One test file per area.
 - `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on the demo computer (`DemoMachine`, DESIGN.md) with a data folder of its own in
   the temp folder (fresh at every start) and the samples with their history.
@@ -106,7 +126,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   elevated helper and back, `--health-check`, install options, the token store, COM shortcut, every section of the window, the setup window.
   CI runs it after every Windows publish.
 - `ThixCleaner --elevated-job <job.json> <sha256>` is the elevated helper run (ElevationService; Program handles it before Avalonia).
-- `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors, 2 arguments or profile, 3 cancelled) and
+- `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors – also when another ThixCleaner process cleans
+  right now (`BackupService.IsAnyRunActive`, the run's `running.lock`) –, 2 arguments or profile, 3 cancelled, also by Ctrl+C; it runs the
+  housekeeping of the backups first) and
   `ThixCleaner --health-check` prints the four areas of the health check; with `THIXCLEANER_DEMO=1` on the demo computer. On Windows the
   output appears in cmd / PowerShell or when redirected to a file or pipe (not under `dotnet run` in Git Bash / mintty).
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
@@ -239,8 +261,8 @@ src/ThixCleaner          (Avalonia app)
                          IconOf, ColorOf, Share, Of(DuplicateCriteria), Describe, Of(DuplicateKeep), DiskRemovalLine, DiskPlanLine)
 tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, FoundationTests,
                          CatalogTests, CleanTests (+ CleanUiTests), HistoryTests (+ PageDriver), ProfileSettingsTests, RegistryTests (+ PageWindow),
-                         LeftoverTests, StartupTests, ProgramTests, SoftwareUpdateTests, DiskTests, DuplicateTests; FakeCloud = MatCloud's general sync
-                         in memory; TestData (+ Sandbox)
+                         LeftoverTests, StartupTests, ProgramTests, SoftwareUpdateTests, DiskTests, DuplicateTests; ReadOnlyEndToEndTests (opt-in,
+                         this computer read behind guards); FakeCloud = MatCloud's general sync in memory; TestData (+ Sandbox)
 ```
 
 Extension points that keep parallel work apart (DESIGN.md): `static partial class Texts` (one file per area), `static partial class

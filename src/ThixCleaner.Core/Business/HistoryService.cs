@@ -6,7 +6,7 @@ namespace ThixCleaner.Core.Business;
 
 /// <summary>
 /// The history ("Verlauf"): the runs of this device and – from the cloud – of the others, with search, filters, order and pages; the items of a run;
-/// its protocol; the totals of the overview and the tray ("Letzte Reinigung rückgängig machen").
+/// its protocol; the totals of the overview and the tray ("Letzten Lauf rückgängig machen").
 /// </summary>
 public static class HistoryService
 {
@@ -176,7 +176,7 @@ public static class HistoryService
     public static CleanRun? LastRun(RunKind? kind = null) =>
         BackupService.LocalRuns().Where(run => run.Outcome != RunOutcome.Running && (kind is null || run.Kind == kind)).MaxBy(run => run.StartedAt);
 
-    /// <summary>The newest run of this device that can still be reverted (the tray: "Letzte Reinigung rückgängig machen").</summary>
+    /// <summary>The newest run of this device that can still be reverted (the tray: "Letzten Lauf rückgängig machen").</summary>
     public static CleanRun? LastRevertibleRun() =>
         BackupService.LocalRuns().Where(RevertService.CanRevert).MaxBy(run => run.StartedAt);
 
