@@ -5,6 +5,7 @@ using Microsoft.Win32.SafeHandles;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
+using ThixCleaner.Core.Platform.Mac;
 
 namespace ThixCleaner.Tests;
 
@@ -371,6 +372,60 @@ public sealed class MachineTests : IDisposable
         Assert.Null(files.ReadPlainFile(_data.Sandbox, 100));
     }
 
+    [Fact]
+    public void On_macOS_the_helpers_move_across_volumes_keeps_bytes_times_and_extended_attributes_never_a_set_id_bit_and_never_overwrites()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return; // the copy through descriptors (fcopyfile, futimens …): the macOS job of CI tries it on one volume, where a rename would do
+        }
+
+        const string tag = "info.schmoldt.thixcleaner.test";
+        var temp = UseSandbox();
+        var work = Path.Combine(temp, "Work");
+        var backup = Path.Combine(_data.Sandbox, "backup-items");
+        Directory.CreateDirectory(backup);
+        var written = new DateTime(2026, 10, 1, 12, 30, 15, DateTimeKind.Utc);
+        var tool = Path.Combine(work, "tool");
+        Write(tool, "Werkzeug", written);
+        File.SetUnixFileMode(tool, (UnixFileMode)Convert.ToInt32("4750", 8));
+        Links.SetExtendedAttribute(tool, tag, "Etikett"u8.ToArray());
+        var link = Path.Combine(work, "tool-link");
+        File.CreateSymbolicLink(link, "tool");
+        var me = ElevationCheck.CurrentUserId()!.Value;
+
+        // a symbolic link: made again, pointing where it pointed (never what it points to copied); the original is gone
+        MacVerifiedPaths.MoveByCopyForTests(link, Path.Combine(backup, "tool-link"), Machine.Files.Info(link)!);
+        Assert.Equal("tool", new FileInfo(Path.Combine(backup, "tool-link")).LinkTarget);
+        Assert.Null(Machine.Files.Info(link));
+
+        // a file: its bytes, its write time and extended attributes, its owner and mode – without the set-user-id bit; the original is gone
+        var copy = Path.Combine(backup, "tool");
+        MacVerifiedPaths.MoveByCopyForTests(tool, copy, Machine.Files.Info(tool)!);
+        Assert.Null(Machine.Files.Info(tool));
+        Assert.Equal("Werkzeug", File.ReadAllText(copy));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(copy));
+        Assert.Equal("Etikett"u8.ToArray(), Links.GetExtendedAttribute(copy, tag));
+        Assert.Equal((UnixFileMode)Convert.ToInt32("750", 8), File.GetUnixFileMode(copy));
+        Assert.Equal(me, Machine.Files.OwnerOf(copy)!.UserId);
+
+        // never over an entry that is there: the copy and the original both stay as they are
+        Write(tool, "neu", DateTime.UtcNow);
+        IOException? refused = null;
+        try
+        {
+            MacVerifiedPaths.MoveByCopyForTests(tool, copy, Machine.Files.Info(tool)!); // not in a lambda: the platform check sees the guard above
+        }
+        catch (IOException exception)
+        {
+            refused = exception;
+        }
+
+        Assert.NotNull(refused);
+        Assert.Equal("neu", File.ReadAllText(tool));
+        Assert.Equal("Werkzeug", File.ReadAllText(copy));
+    }
+
     [Theory]
     [InlineData("/var/folders/20/xy/T/Work", "/private/var/folders/20/xy/T/Work")]
     [InlineData("/tmp", "/private/tmp")]
@@ -579,6 +634,23 @@ internal static class Links
         }
     }
 
+    /// <summary>macOS: an extended attribute of the entry (setxattr(2)) – .NET has no call for it.</summary>
+    public static void SetExtendedAttribute(string path, string name, byte[] value)
+    {
+        if (SetXattr(path, name, value, (nuint)value.Length, 0, 0) != 0)
+        {
+            throw new IOException($"{name} could not be set on {path} ({Marshal.GetLastPInvokeError()}).");
+        }
+    }
+
+    /// <summary>macOS: an extended attribute of the entry (getxattr(2)); null when it has none.</summary>
+    public static byte[]? GetExtendedAttribute(string path, string name)
+    {
+        var buffer = new byte[4096];
+        var length = GetXattr(path, name, buffer, (nuint)buffer.Length, 0, 0);
+        return length < 0 ? null : buffer[..(int)length];
+    }
+
     private static void CreateJunction(string link, string target)
     {
         Directory.CreateDirectory(link);
@@ -625,5 +697,13 @@ internal static class Links
 
     [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
     private static extern int MakeFifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ushort mode);
+
+    [DllImport("libc", EntryPoint = "setxattr", SetLastError = true)]
+    private static extern int SetXattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, byte[] value,
+        nuint size, uint position, int options);
+
+    [DllImport("libc", EntryPoint = "getxattr", SetLastError = true)]
+    private static extern nint GetXattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] value,
+        nuint size, uint position, int options);
 #pragma warning restore SYSLIB1054
 }

@@ -12,9 +12,10 @@ namespace ThixCleaner.Core.Platform.Mac;
 /// file system folder by folder, each with O_DIRECTORY | O_NOFOLLOW – a link anywhere on the way is refused, never followed – and checked: fstat
 /// says it is a folder, F_GETPATH that it is the folder its path names (/var, /tmp and /etc spelled through /private as the system's own links
 /// lead, <see cref="VerifiedPaths.ThroughSystemLinks"/>). The call then goes relative to that descriptor: renameatx_np (never over an entry that is
-/// there), unlinkat, mkdirat, a new file opened with O_EXCL | O_NOFOLLOW (a file is replaced by a rename, never written into: a hard link to
-/// another file only loses its name), an append only to a file of its own (one link), or fchown / fchmod of a folder opened itself (never a
-/// set-user-id or set-group-id bit). What fails a check is refused with <see cref="UnauthorizedAccessException"/>.
+/// there; across volumes a copy with the bytes, extended attributes, access list, owner, permission bits and times of the original), unlinkat,
+/// mkdirat, a new file opened with O_EXCL | O_NOFOLLOW (a file is replaced by a rename, never written into: a hard link to another file only loses
+/// its name), an append only to a file of its own (one link), or fchown / fchmod of a folder opened itself (never a set-user-id or set-group-id
+/// bit). What fails a check is refused with <see cref="UnauthorizedAccessException"/>.
 ///
 /// fcntl and openat are variadic: on Apple silicon a variadic argument goes on the stack, so their declarations there fill the free registers
 /// first; on Intel it goes in the next register, as declared.
@@ -40,7 +41,8 @@ internal static unsafe partial class MacVerifiedPaths
     private const uint RenameExclusive = 0x4;
     private const uint KeepId = uint.MaxValue;
 
-    // struct stat of Darwin with 64-bit inodes (st_mode at 4, st_nlink at 6, st_uid at 16, st_gid at 20, st_size at 96)
+    // struct stat of Darwin with 64-bit inodes (st_mode at 4, st_nlink at 6, st_uid at 16, st_gid at 20, st_atimespec at 32, st_mtimespec at 48,
+    // st_size at 96)
     private const int StatBytes = 144;
     private const int TypeMask = 0xF000;
     private const int FolderType = 0x4000;
@@ -72,6 +74,9 @@ internal static unsafe partial class MacVerifiedPaths
     /// <summary>A copy while it is written: 0600, its own mode once it is complete.</summary>
     private const int CopyMode = 0x180;
 
+    /// <summary>What fcopyfile adds to a copy: the access list and the extended attributes (COPYFILE_ACL | COPYFILE_XATTR) – never mode or owner.</summary>
+    private const uint CopyAccessListAndExtendedAttributes = 0x1 | 0x4;
+
     private static bool IsAppleSilicon => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     /// <summary>Moves a file or a link (the link itself) to the target – never over an entry that is there; across volumes a copy, then the original goes.</summary>
@@ -79,9 +84,7 @@ internal static unsafe partial class MacVerifiedPaths
     {
         using var from = OpenFolder(ParentOf(source));
         using var to = OpenFolder(ParentOf(target));
-        var name = NameOf(source);
-        var newName = NameOf(target);
-        if (renameatx_np(from.Value, name, to.Value, newName, RenameExclusive) == 0)
+        if (renameatx_np(from.Value, NameOf(source), to.Value, NameOf(target), RenameExclusive) == 0)
         {
             return;
         }
@@ -92,7 +95,22 @@ internal static unsafe partial class MacVerifiedPaths
             throw ErrorOf(error, source);
         }
 
-        // another volume: a copy into the checked folder (a link made again), then the original goes from its checked folder
+        MoveByCopy(from, to, source, target, entry);
+    }
+
+    /// <summary>Tests: the move across volumes (a copy, then the original goes) – tried on one volume, where a rename would do.</summary>
+    internal static void MoveByCopyForTests(string source, string target, FileEntry entry)
+    {
+        using var from = OpenFolder(ParentOf(source));
+        using var to = OpenFolder(ParentOf(target));
+        MoveByCopy(from, to, source, target, entry);
+    }
+
+    /// <summary>Another volume: a copy into the checked folder (a link made again), then the original goes from its checked folder.</summary>
+    private static void MoveByCopy(Descriptor from, Descriptor to, string source, string target, FileEntry entry)
+    {
+        var name = NameOf(source);
+        var newName = NameOf(target);
         switch (entry.Kind)
         {
             case FileEntryKind.File:
@@ -325,8 +343,9 @@ internal static unsafe partial class MacVerifiedPaths
     // ---- Across volumes -------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// A copy of a regular file into the checked folder (never over an entry): with the owner and the permission bits of the original – never a
-    /// set-user-id or set-group-id bit on a copy root made. A copy that failed goes again.
+    /// A copy of a regular file into the checked folder (never over an entry): its bytes, its extended attributes and access list, the owner and
+    /// the permission bits and the times of the original – as the copy of File.Move did – but never a set-user-id or set-group-id bit on a copy
+    /// root made. A copy that failed goes again.
     /// </summary>
     private static void CopyFile(Descriptor from, string name, Descriptor to, string newName, string target)
     {
@@ -347,12 +366,19 @@ internal static unsafe partial class MacVerifiedPaths
                 WriteAll(copy, buffer.AsSpan(0, read), target);
             }
 
+            // what the file carries besides its bytes (a resource fork, Finder's tags and comments, an access list) – as far as the volume takes it
+            _ = fcopyfile(source.Value, copy.Value, 0, CopyAccessListAndExtendedAttributes);
+
             // the owner first (a change of owner may clear bits), then the mode; a copy whose owner could not be given keeps root – the revert says so
             _ = fchown(copy.Value, stat.UserId, stat.GroupId);
             if (fchmod(copy.Value, (ushort)(stat.Mode & Permissions)) != 0)
             {
                 throw ErrorOf(Marshal.GetLastPInvokeError(), target);
             }
+
+            // the times last (the writes above changed them): last read and last written as the original
+            TimeSpec* times = stackalloc TimeSpec[] { stat.AccessTime, stat.WriteTime };
+            _ = futimens(copy.Value, times);
         }
         catch
         {
@@ -396,7 +422,11 @@ internal static unsafe partial class MacVerifiedPaths
         }
     }
 
-    private readonly record struct Stat(int Type, int Mode, int Links, uint UserId, uint GroupId, long Size);
+    private readonly record struct Stat(int Type, int Mode, int Links, uint UserId, uint GroupId, long Size, TimeSpec AccessTime, TimeSpec WriteTime);
+
+    /// <summary>struct timespec of Darwin (64-bit): seconds and nanoseconds, as fstat gives them and futimens takes them.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct TimeSpec(long Seconds, long Nanoseconds);
 
     private static Descriptor OpenAt(Descriptor? folder, string name, int flags, int mode, string path) =>
         TryOpenAt(folder?.Value ?? WorkingFolder, name, flags, mode, out var error) ?? throw ErrorOf(error, path);
@@ -420,8 +450,11 @@ internal static unsafe partial class MacVerifiedPaths
         var stat = new ReadOnlySpan<byte>(buffer, StatBytes);
         var mode = BinaryPrimitives.ReadUInt16LittleEndian(stat[4..]);
         return new Stat(mode & TypeMask, mode & 0xFFF, BinaryPrimitives.ReadUInt16LittleEndian(stat[6..]), BinaryPrimitives.ReadUInt32LittleEndian(stat[16..]),
-            BinaryPrimitives.ReadUInt32LittleEndian(stat[20..]), BinaryPrimitives.ReadInt64LittleEndian(stat[96..]));
+            BinaryPrimitives.ReadUInt32LittleEndian(stat[20..]), BinaryPrimitives.ReadInt64LittleEndian(stat[96..]), TimeAt(stat, 32), TimeAt(stat, 48));
     }
+
+    private static TimeSpec TimeAt(ReadOnlySpan<byte> stat, int offset) =>
+        new(BinaryPrimitives.ReadInt64LittleEndian(stat[offset..]), BinaryPrimitives.ReadInt64LittleEndian(stat[(offset + 8)..]));
 
     private static int ReadSome(Descriptor file, Span<byte> buffer, string path)
     {
@@ -518,6 +551,12 @@ internal static unsafe partial class MacVerifiedPaths
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int fchmod(int descriptor, ushort mode);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int fcopyfile(int from, int to, nint state, uint flags);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int futimens(int descriptor, TimeSpec* times);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial nint read(int descriptor, byte* buffer, nuint count);

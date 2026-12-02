@@ -54,8 +54,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   in memory, real files in a sandbox into the backup and back, a junction / symbolic link never entered, the registry snapshot and .reg,
   the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles (Windows) or descriptors (macOS) on
   real files – a folder swapped for a link leads nowhere; on a Mac also its folders made, files written (a hard or symbolic link in their place
-  replaced, never written into; an append to one refused) and owners given through descriptors, a link above refused, and a small file read as
-  data never through a link or a FIFO; the drive and free space of a folder not made yet), `BackupTests` (every SafetyGuard rule – also device
+  replaced, never written into; an append to one refused) and owners given through descriptors, a link above refused, a small file read as
+  data never through a link or a FIFO, and the move across volumes (tried on one volume) keeping bytes, write time and extended attributes,
+  a link made again, never a set-id bit, never over an entry; the drive and free space of a folder not made yet), `BackupTests` (every SafetyGuard rule – also device
   paths, local admin shares and links above a chosen folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
   backup's drive (a shortfall answered like the limit, also by a run without a plan and by the elevated helper's part, the drive named;
   1 GB or 5 % stays free), pruning (a failed
@@ -376,7 +377,9 @@ file, one test file per area.
   password prompt more). The helper still reads its job file (checked by its hash) and, after a failure, its partial result by path: a FIFO
   swapped in there by a process of the user could block that helper run (it acts on nothing through it); a crash report of an unhandled error
   (`ProblemReports`, never on the way of a job's own errors) is still written by path. A folder of an item whose owner could
-  not be read when the record was taken (nobody) comes back with the owner of the restore, not its own.
+  not be read when the record was taken (nobody) comes back with the owner of the restore, not its own. A move of the helper across volumes
+  (a backup on another drive) keeps a file's bytes, extended attributes, access list, owner, permission bits and times, but not its creation
+  date or file flags (e.g. hidden), and a link made again belongs to root (the item's message names a changed owner).
 - **Windows registry, raw kinds:** the raw write-back (RegSetValueEx of `RegistryKind.Raw`) is tested only with `MemoryRegistry` – nothing may
   be written to this computer; the raw read side was checked read-only. A DWORD or QWORD shorter than its size is written back at full size
   (kept as its number on purpose: the registry cleaner checks numbers such as SystemComponent=1). A key that is itself a registry link is not

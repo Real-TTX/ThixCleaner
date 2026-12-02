@@ -218,7 +218,8 @@ junction swapped in after the check leads nowhere. On macOS it works through des
 delete, new folder and written file – and every folder it gives an owner – is opened from the root folder by folder with O_DIRECTORY |
 O_NOFOLLOW (a link anywhere on the way is refused; /var, /tmp and /etc are spelled through /private as the system's own links lead), checked
 (fstat: a folder; F_GETPATH: where its path says), and the call goes relative to it – renameatx_np (never over an entry that is there; across
-volumes a copy without set-id bits, then unlinkat), unlinkat, mkdirat, fchown / fchmod of the folder opened itself. A file it writes (its
+volumes a copy with the bytes, extended attributes, access list, owner, permission bits and times of the original – never a set-id bit –, a
+link made again, then unlinkat), unlinkat, mkdirat, fchown / fchmod of the folder opened itself. A file it writes (its
 result, the partial items, an owner record) is a new file renamed over the name – a link or a second name of another file (a hard link) in its
 place is replaced, never written into –, it appends (the protocol, its log in the user's data folder) only to a file with no other name. It
 writes its items as they happen (`<job>.partial.json`), stops between operations when `<job>.cancel` appears (a cancel waits for it and merges
