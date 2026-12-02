@@ -925,6 +925,9 @@ public sealed class BackupTests : IDisposable
         var folders = chown.Arguments.Skip(2).ToList();
         Assert.NotEmpty(folders);
         Assert.All(folders, folder => Assert.True(Files.FolderExists(folder), folder));
+        // the deepest first: a folder handed to the user never lies on the way of one still to come (she could swap what is below it for a link)
+        Assert.All(folders.Select((folder, index) => (Folder: folder, Index: index)),
+            pair => Assert.DoesNotContain(folders.Take(pair.Index), earlier => MachinePath.IsInside(pair.Folder, earlier)));
         Assert.DoesNotContain(folders, folder => folder.Contains("planted", StringComparison.Ordinal));
         Assert.DoesNotContain(folders, folder => MachinePath.AreEqual(folder, MachinePath.Combine(session.BackupFolder, "items")));
     }

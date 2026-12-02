@@ -70,6 +70,8 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
 - **Programme**: die installierten Programme mit Version, Herausgeber, Größe und Datum. „Deinstallieren“ startet unter Windows das
   Deinstallationsprogramm des Herstellers (endgültig); „Eintrag entfernen“ räumt verwaiste Einträge weg (rückgängig machbar). Unter macOS kommen
   die App und ihre Reste in ~/Library in die Sicherung – ganz oder gar nicht, und nie die Daten einer anderen installierten Ausgabe oder Kopie.
+  Eine App, die einem anderen Benutzer gehört (etwa root, wie die Apps aus dem App Store), holt „Rückgängig machen“ mit Administratorrechten
+  zurück – mit dem Besitzer und den Rechten von vorher.
 - **Software-Updates**: veraltete Programme über winget (Windows) bzw. Homebrew und – mit `mas` – den App Store (macOS) finden und einzeln,
   ausgewählt oder alle aktualisieren. Ein Update lässt sich nicht rückgängig machen; das Protokoll steht im Verlauf.
 - **Speicher**: was den Platz belegt – je Laufwerk belegt und frei, dann nach Art (Bilder, Musik, Videos, Dokumente, Archive,

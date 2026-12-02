@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using ThixCleaner.Core.Platform.Mac;
 
 namespace ThixCleaner.Core.Machines;
 
@@ -51,6 +52,10 @@ public sealed class PhysicalFileSystem : IFileSystem
     }
 
     public string? FinalPath(string path) => VerifiedPaths.Resolve(path);
+
+    public UnixOwner? OwnerOf(string path) => OperatingSystem.IsMacOS() ? MacOwner.Of(path) : null;
+
+    public bool CanWrite(string folder) => !OperatingSystem.IsMacOS() || MacOwner.CanWrite(folder);
 
     public bool FileExists(string path) => Info(path) is { Kind: FileEntryKind.File };
 

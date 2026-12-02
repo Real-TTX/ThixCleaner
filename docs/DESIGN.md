@@ -149,11 +149,14 @@ hide the class from all code in `ThixCleaner.Core.*`):
   unreadable folder goes to `onError`), `SizeOf`, `CreateFolder`, `MoveFile` (a file or a link; folders are moved file by file by
   `RunSession`), `CopyFile`, `DeleteFile` (a link as a link), `DeleteEmptyFolder`, `DeleteFolder` (links as links), read/write/append small
   files, `Drives`, `DriveOf` (the drive or volume of a path with its free space: Windows GetVolumePathName + GetDiskFreeSpaceEx, elsewhere
-  statvfs; in memory the deepest drive added; null when unknown), `FinalPath` (where a path really is). `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
+  statvfs; in memory the deepest drive added; null when unknown), `FinalPath` (where a path really is), on macOS `OwnerOf` (owner, group and
+  mode by lstat – `UnixOwner`; `MacOwner` reads Darwin's struct stat and trusts it only where it agrees with .NET) and `CanWrite` (access
+  W_OK). `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
   that may not even be looked at (`TryInfo` answers without throwing). `PhysicalFileSystem` (real: every reparse point of a folder is a link) and `MemoryFileSystem` (in memory:
   separator-agnostic, case-insensitive, files with size and optional content – without content a pattern of their size, the same
-  `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`; used
-  by the demo, the snapshots and unit tests).
+  `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`, the owners
+  of macOS with `UserId` and `SetOwner` – what is made while elevated belongs to root, a move keeps the owner; used by the demo, the snapshots
+  and unit tests).
 - `IRegistry` – keys written "HKCU\Software\…", "HKLM\SOFTWARE\WOW6432Node\…" (the 32-bit view by its name, the real registry opened in its
   64-bit view), values (`RegistryValue`: kind and data, JSON-friendly; `RegistryKind.Raw` = type number + bytes for the kinds .NET cannot
   read), the names of all values (`ValueNames`, also of one that cannot be read), sub keys, set/delete values, create/delete keys.
@@ -173,14 +176,16 @@ hide the class from all code in `ThixCleaner.Core.*`):
   SystemLaunchAgents, SystemLaunchDaemons, ThixCleanerData); `DataFolder`, `BackupFolder`, `Resolve(folder, relative)`; `ForThisComputer()`,
   `ForDemo(platform)`, `ForSandbox(folder, platform)`.
 - `Machine` static: `Files`, `Registry`, `Processes`, `Commands`, `Paths`, `Platform` (`OsPlatform.Windows` / `OsPlatform.MacOS` – a
-  test or the demo may simulate macOS on Windows), `IsWindows`, `IsMacOS`, `IsElevated`, `ComputerName` (the title bar shows it), `IsDemo`,
+  test or the demo may simulate macOS on Windows), `IsWindows`, `IsMacOS`, `IsElevated`, `UserId` (macOS), `ComputerName` (the title bar shows it), `IsDemo`,
   `BackupFolder`; `Machine.UseThisComputer()`, `Machine.UseDemo(platform?)`, `Machine.Use(MachineContext)` (tests:
   `MachineContext.InMemory(platform)`), `Machine.Changed`.
 - `DemoMachine` builds a believable demo computer (Windows "ANNA-PC" and "Annas MacBook Pro") in memory: temp files, browser caches and
   real SQLite cookie / history databases of Edge/Chrome/Firefox (`DemoBrowserData`), crash dumps, logs, a full recycle bin ($I metadata) /
-  Trash, registry issues, startup entries with StartupApproved, packaged apps with startup tasks (Teams on, Xbox off by the person), installed programs (uninstall entries, app bundles with Info.plist),
-  LaunchAgents, app leftovers, big folders and duplicates; folders that need administrator rights, files in use, Edge running. Its
-  elevation runs the helper's job in-process. `SampleData` adds the history: real runs at earlier moments with real backups in memory.
+  Trash, registry issues, startup entries with StartupApproved, packaged apps with startup tasks (Teams on, Xbox off by the person),
+  installed programs (uninstall entries, app bundles with Info.plist), LaunchAgents, app leftovers, big folders and duplicates; folders that
+  need administrator rights, files in use, Edge running; on the Mac the owners (Anna 501, `/Applications` of root and admin, Slack and Xcode
+  of root). Its elevation runs the helper's job in-process. `SampleData` adds the history: real runs at earlier moments with real backups in
+  memory.
   `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on it with a data folder of its own; the snapshots and the self test always do.
 
 **Tests never touch this computer**: no real file outside a temp sandbox, no real registry, no real process, no real command.
@@ -206,8 +211,28 @@ fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP 
 system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
 junction swapped in after the check leads nowhere. It writes its items as they happen (`<job>.partial.json`), stops between operations when
 `<job>.cancel` appears (a cancel waits for it and merges what it did) and always leaves a result. On macOS it gives back exactly the folders it
-made (`chown -h`, never recursive, never a file: what root moved keeps its owner). Items that need administrator rights to go back are restored
-the same way (`RevertService.RevertElevatedAsync`); a folder put back in part as the user asks for them too.
+made (`chown -h`, never recursive, never a file: what root moved keeps its owner; the deepest first, so a folder handed back never lies on the
+way of one still to come; in batches a command line takes). Items that need
+administrator rights to go back are restored the same way (`RevertService.RevertElevatedAsync`); a folder put back in part as the user asks for
+them too.
+
+**Owners on macOS** (`MacOwnership`): for everything the helper moves, and for every item moved out of a folder of root (the user's process
+removing from `/Applications`), the backup keeps a record next to the item – `items/<id>/<name>.owner.json` with owner, group and mode (lstat,
+`IFileSystem.OwnerOf`) of the item and of the entries inside that differ from it (folders also by their mode; at most 10 000 – a record that
+had to leave some out says so (`Incomplete`): an entry it does not name is then not known, never given the top's owner), taken before
+anything moves; never in the database or the cloud. A revert of the user never moves an item that – or something inside which – belonged to
+another user (or whose record is incomplete), nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
+pages ask for the rights as for every such item), so an app of root never comes back as the user's. A backup without a record (made before, or
+the record could not be written) of something in a folder of root is judged by the owners its files kept. The helper puts the item back and
+gives exactly the folders of the item it made again the owner and mode of the record – the top's, or the entry's where one differed – with
+`chown -h` and `chmod -h`, level by level from the deepest (a folder only after every folder below it: one already handed over to the user, or
+opened to a group, never lies on the way of a later call – `-h` spares only the last part of a path), each level checked right before to be
+folders with no link on the way (never recursive, never a set-user-id or set-group-id bit, never write for everybody, never a folder that was
+there already, never one above the item; a folder whose owner the record does not know, or that is no real folder any more, stays as the helper
+made it and the item's message says so); files and links
+keep their owner and mode by the move (a rename) and are only checked (a copy across volumes that lost its owner is said in the item's message,
+as a failing chown is). The record is data: one written for another item or place, or a link in its place, is not read. Windows records
+nothing. This has not run on a real Mac yet (CLAUDE.md › Open points).
 
 ## Model
 
@@ -241,7 +266,8 @@ the same way (`RevertService.RevertElevatedAsync`); a folder put back in part as
   the backup folder: `items/<id>/<name>`), Bytes, FileCount, Outcome (`Removed`, `Skipped`, `Failed`, `Restored`, `RestoreFailed`),
   Revertible, BackedUp, Message, Data (JSON: `RegistryItemData` – key, value name, value before / after, key before – or a feature's own).
 - Backup models: `BackupNeed`, `BackupPlan` (the pre-check), `RunStart`, `ItemOptions`, `RunProgress`, `RevertResult`, `PruneResult`,
-  `BackupJournal`; the elevated helper: `ElevationJob`, `JobOperation`, `ElevationResult`; history: `RunQuery`, `RunPage`, `ItemQuery`,
+  `BackupJournal`; the elevated helper: `ElevationJob`, `JobOperation`, `ElevationResult`, `OwnershipRecord` + `OwnedEntry` (macOS, a file
+  in the backup next to the item – never a column, never synced); history: `RunQuery`, `RunPage`, `ItemQuery`,
   `ItemPage`, `HistoryTotals`.
 - `AppSettings` (JSON settings store of the scaffolding): window, BackupMode, BackupRetentionDays (1–90), BackupMaxBytes (256 MB–2 TB),
   ConfirmBeforeCleaning, CloseBrowsers (`Skip` / `Ask`), DefaultProfileId (this device's profile of "Jetzt reinigen", null = "Standard"),
@@ -268,6 +294,7 @@ its run). The app is not live yet: no migrations, schema version 1.
   `ReadJournal`, `CloseInterruptedRuns`), `RevertService`
   (`RevertRun`, `RevertItems`, `RevertElevatedAsync`, `CanRevert`, `FreeName`, `RegisterHandler(kind, …)` for a feature's own way back),
   `ElevationService` (`CreateJob(session, operations)`, `RunElevatedAsync(session, job)`, `ExecuteJobFile` = `--elevated-job`),
+  `MacOwnership` (macOS: the owners of what goes into the backup and back – `NeedsHelper`, `Settle`),
   `FileRules` (`Roots(rule)`, `Matches(rule, root)`), `HistoryService` (`Runs(query)`, `Get`, `Items(run[, query])`, `Devices`, `Totals`,
   `LastRun`, `LastRevertibleRun`, `Protocol`, `BackupFolderOf`), `HistoryActions` (the protocol as lines with the errors marked,
   "Protokoll exportieren…" through `Machine.Files` and never into a protected tree, "Alle Sicherungen löschen"), `SettingsService`,

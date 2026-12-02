@@ -61,10 +61,14 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed, such a value never removed,
   written over or written back over), the elevated job file (only
   the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
-  macOS it gives back only the folders it made), an interrupted run (a folder removed half way is in the run and comes back), empty folders
+  macOS it gives back only the folders it made, the deepest first), an interrupted run (a folder removed half way is in the run and comes back), empty folders
   into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
-  decomposed umlauts of a Mac, an app removed whole or not at all), `FoundationTests` (store and tombstones, "Standard", the checks of the
-  services, the policies, the catalog tree, the history, the samples).
+  decomposed umlauts of a Mac, an app removed whole or not at all), `OwnershipTests` (the owners of macOS: the helper's record next to the item,
+  a user revert of an item of root or into a folder the user may not write waits for the helper, the helper's chown -h / chmod -h of exactly the
+  folders it made, level by level from the deepest (nothing handed over lies on the way of a later call), never a set-id bit, a record of
+  another item or a link not read, an incomplete record or an entry it cannot give leaves those folders as made and says so, a declined
+  prompt, a backup without a record, Windows untouched, batches; the lstat of this computer read in the sandbox only on a Mac), `FoundationTests` (store and tombstones, "Standard", the
+  checks of the services, the policies, the catalog tree, the history, the samples).
   The areas: `CatalogTests` (ids unique and described; every browser with cache / cookies / history / session, its risk, blocking processes
   and revertibility; developer, admin and caution cleaners never selected by default; every root of both demos inside its known folder and
   never in a protected tree; never passwords, autofill, bookmarks, the browsers' databases or another Thix app's data; every Chromium profile;
@@ -165,8 +169,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
   Machine/               namespace ThixCleaner.Core.Machines (plural: a namespace "Machine" would hide the class Machine in ThixCleaner.Core.*):
                          Machine (static: Files, Registry, Processes, Commands, Paths, Platform, IsElevated, ComputerName, IsDemo, BackupFolder;
                          UseThisComputer / UseDemo / Use) + MachineContext (ThisComputer, InMemory), OsPlatform, MachinePath + Wildcard (paths of
-                         both systems), IFileSystem + FileEntry + DriveSpace (DriveOf: the drive of a path with its free space; PhysicalFileSystem +
-                         VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
+                         both systems), IFileSystem + FileEntry + DriveSpace (DriveOf: the drive of a path with its free space) + UnixOwner
+                         (PhysicalFileSystem + VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
                          RegistryPath + RegistrySnapshots + IncompleteSnapshotException (WindowsRegistry: the kinds .NET cannot read raw through
                          RegQueryValueEx / RegSetValueEx, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
@@ -181,7 +185,7 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          ScheduleKind, ProfileInput, ExclusionRule, ExclusionKind, ExclusionInput, CookieKeep, CookieKeepInput), CleanRun (+ RunKind,
                          RunTrigger, BackupState, RunOutcome, RunItem, RunItemKind, RunItemOutcome), Backup (BackupMode, BrowserCloseMode, BackupNeed,
                          BackupPlan, RunStart, RunProgress, ItemOptions, RevertResult, PruneResult, BackupJournal, RegistryItemData), ElevationJob
-                         (+ JobOperation, JobOperationKind, ElevationResult), HistoryQuery (RunQuery, RunSort, RunPage, ItemQuery, ItemPage,
+                         (+ JobOperation, JobOperationKind, ElevationResult), Ownership (OwnershipRecord, OwnedEntry), HistoryQuery (RunQuery, RunSort, RunPage, ItemQuery, ItemPage,
                          HistoryTotals), CleanScan (ScanRequest, ScanFinding + FindingState, ScanLocation + ScanLocationKind, ScanResult (Only,
                          Spared, Find), ScanProgress, CleanOptions, CleanPreview, CleanResult, RecycleBinItemData, HealthReport + HealthSection +
                          HealthArea + HealthState, DueRun, SmartCleaningResult), RegistryIssue (+ RegistryIssueType, RegistryFix), AppLeftover
@@ -191,7 +195,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
                          DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
                          (+ CloudSettings, ThemeChoice), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
-  Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService, MacPackages,
+  Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService,
+                         MacOwnership (+ RestoreTrace: the owners of macOS through the backup and back), MacPackages,
                          FileRules, HistoryService, HistoryActions (the protocol as lines with the errors marked, "Protokoll exportieren…" through
                          Machine.Files and never into a protected tree, "Alle Sicherungen löschen"), ProfileService, ExclusionService,
                          CookieKeepService, SettingsService, SyncService (+ CleanerSyncItems: the items of the general sync; runs as summaries),
@@ -238,7 +243,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          (version, channel, CloudAppId), AppClock, Log, ProblemReports (+ the log of the command line, never shown by the window),
                          RunLock (running.lock: a run alive in another process)
   Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper),
-                         Windows/PackageResources ("ms-resource:" names of packaged apps), Mac/ObjC, Mac/MacTrash
+                         Windows/PackageResources ("ms-resource:" names of packaged apps), Mac/ObjC, Mac/MacTrash, Mac/MacOwner (lstat and access
+                         of macOS)
 src/ThixCleaner          (Avalonia app)
   App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
                          Program handles --elevated-job, --clean and --health-check before Avalonia
@@ -286,7 +292,7 @@ src/ThixCleaner          (Avalonia app)
                          DoesNotFit (the limit or the full drive of the backup), NextExpiry, the backup mode hints, the weekdays, the lock
                          text), Texts.Registry (kinds, areas of ~/Library, icons), Texts.Startup, Texts.Disk (Of(FileCategory),
                          IconOf, ColorOf, Share, Of(DuplicateCriteria), Describe, Of(DuplicateKeep), DiskRemovalLine, DiskPlanLine)
-tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, FoundationTests,
+tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, OwnershipTests, FoundationTests,
                          CatalogTests, CleanTests (+ CleanUiTests), HistoryTests (+ PageDriver), ProfileSettingsTests, RegistryTests (+ PageWindow),
                          LeftoverTests, StartupTests, ProgramTests, SoftwareUpdateTests, DiskTests, DuplicateTests; ReadOnlyEndToEndTests (opt-in,
                          this computer read behind guards); FakeCloud = MatCloud's general sync in memory; TestData (+ Sandbox)
@@ -343,3 +349,17 @@ file, one test file per area.
   (Settings › Actions › General) before the first push builds anything.
 - Repository `Real-TTX/ThixCleaner` (`AssemblyMetadata ThixCleanerRepository`), macOS bundle id / policy domain `info.schmoldt.thixcleaner`,
   Windows policy key `HKLM\SOFTWARE\Policies\ThixCleaner`.
+
+## Open points
+
+- **Needs a real Mac: the owners through the backup and back** (`MacOwnership`, `MacOwner`, DESIGN.md › Elevation). Built and tested only in
+  memory, on the macOS demo and with the scripted command runner; the sandbox test of `MacOwner` (lstat of Darwin's struct stat, `lstat$INODE64`
+  on Intel, `lstat` on Apple silicon) runs only in the macOS job of CI. To try on a Mac (an administrator account, a throwaway app): uninstall an
+  app of root from /Applications in "Programme" (e.g. one of the App Store; `ls -le@`/`stat -f '%Su:%Sg %Sp'` before), look at
+  `items/<id>/<App>.app.owner.json` in its backup, then "Rückgängig machen": the system must ask for the password, and the app must come back
+  with its owner, group and mode as before (also a folder of it with another owner); a revert of the user's own caches must not ask.
+- **Paths, not handles, on macOS** (the helper's moves, its chown -h / chmod -h of the folders it made, the give-back of the backup folders):
+  each is checked right before (realpath, a real folder), and owners are given from the deepest folder up, so nothing handed over lies on the
+  way of a later call – but each call still takes a path. A process of the user that swaps a folder above the item it may write (its home, /Applications for an
+  administrator, the backup's own items/) at exactly that moment could still redirect one call. Closing it needs fchownat / fchmodat / renameat
+  relative to a folder opened with O_NOFOLLOW whose path was checked (F_GETPATH).
