@@ -114,7 +114,10 @@ public sealed class StartupPage : UserControl, IPage
         UpdateButtons();
     }
 
-    /// <summary>The pictures of the page: the list and the detail of an entry ("Spotify": disabled in Task Manager's way).</summary>
+    /// <summary>
+    /// The pictures of the page: the list, the detail of an entry ("Spotify": disabled in Task Manager's way) and, on Windows, the startup task
+    /// of a packaged app (the new Teams; on a Mac the login item of Spotify instead).
+    /// </summary>
     public static IEnumerable<SnapshotScene> Scenes() =>
     [
         new("main-startup", window => window.Show(Section.Startup)),
@@ -122,6 +125,14 @@ public sealed class StartupPage : UserControl, IPage
         {
             window.Show(Section.Startup);
             window.StartupPage.ShowEntry(Machine.IsMacOS ? "SpotifyWebHelper" : "Spotify");
+        })
+        {
+            Leave = window => window.StartupPage.ShowList(),
+        },
+        new("main-startup-package", window =>
+        {
+            window.Show(Section.Startup);
+            window.StartupPage.ShowEntry(Machine.IsMacOS ? "Spotify" : "Microsoft Teams");
         })
         {
             Leave = window => window.StartupPage.ShowList(),
