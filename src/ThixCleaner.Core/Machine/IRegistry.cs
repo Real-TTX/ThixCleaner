@@ -17,7 +17,7 @@ public enum RegistryKind
     /// <summary>
     /// A kind .NET cannot read, kept as it is stored: its type number (<see cref="RegistryValue.RawType"/>) and its bytes – REG_DWORD_BIG_ENDIAN (5),
     /// REG_LINK (6), REG_RESOURCE_LIST (8), REG_FULL_RESOURCE_DESCRIPTOR (9), REG_RESOURCE_REQUIREMENTS_LIST (10), any other number, and a DWORD or
-    /// QWORD whose data has not the size of one.
+    /// QWORD with more bytes than one holds (a shorter one is read as the number it holds and written back in its full size).
     /// </summary>
     Raw,
 }
@@ -261,6 +261,17 @@ public static class RegistrySnapshots
 
     /// <summary>The keys and values of a snapshot together (the key itself included).</summary>
     public static int Count(RegistryKeySnapshot snapshot) => 1 + snapshot.Values.Count + snapshot.SubKeys.Sum(Count);
+
+    /// <summary>
+    /// Whether the key holds a value of that name although <see cref="IRegistry.GetValue"/> gave nothing for it: it is there, but cannot be read – so it
+    /// is neither "missing" nor "none before", and nothing may overwrite or remove it without its data.
+    /// </summary>
+    public static bool IsUnreadable(IRegistry registry, string key, string name, RegistryValue? read) =>
+        read is null && registry.ValueNames(key).Any(candidate => candidate.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Why a value that cannot be read is left as it is.</summary>
+    public static string UnreadableReason(string name) =>
+        $"Der Wert „{(name.Length == 0 ? "(Standard)" : name)}“ ist da, lässt sich aber nicht lesen und damit nicht sichern – er bleibt, wie er ist.";
 
     /// <summary>Whether two values hold the same data (record equality compares the arrays by reference, so not with ==).</summary>
     public static bool SameData(RegistryValue? first, RegistryValue? second)

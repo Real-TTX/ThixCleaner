@@ -400,6 +400,39 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void A_registry_value_that_is_there_but_cannot_be_read_is_never_removed_written_over_or_reverted_over()
+    {
+        const string key = @"HKCU\Software\OldVendor\Settings";
+        Registry.SeedUnreadable(key, "Mystery");
+        Registry.Seed(key, RegistryValue.String("Path", @"C:\OldVendor"));
+
+        var session = BackupService.BeginRun(new RunStart(RunKind.Registry));
+        var removing = session.RemoveRegistryValue(key, "Mystery");
+        var setting = session.SetRegistryValue(key, RegistryValue.DWord("Mystery", 1));
+        var removed = session.RemoveRegistryValue(key, "Path");
+        var run = session.Complete();
+
+        // neither "Nicht mehr vorhanden" nor "no value before": it is there, its data cannot be kept, so it stays as it is
+        Assert.True(removing is { Outcome: RunItemOutcome.Skipped, Revertible: false });
+        Assert.Contains("„Mystery“", removing.Message, StringComparison.Ordinal);
+        Assert.Contains("nicht lesen", removing.Message, StringComparison.Ordinal);
+        Assert.True(setting is { Outcome: RunItemOutcome.Skipped, Revertible: false });
+        Assert.Contains("nicht lesen", setting.Message, StringComparison.Ordinal);
+        Assert.Contains("Mystery", Registry.ValueNames(key));
+        Assert.Null(Registry.GetValue(key, "Mystery"));
+        Assert.Equal(RunItemOutcome.Removed, removed.Outcome);
+
+        // a value written since under the removed one's name that cannot be read is not "still gone": the way back leaves it
+        Registry.SeedUnreadable(key, "Path");
+        var result = RevertService.RevertRun(run.Id);
+        var item = result.Items.Single(candidate => candidate.Id == removed.Id);
+        Assert.Equal(RunItemOutcome.RestoreFailed, item.Outcome);
+        Assert.Contains("Seit der Änderung verändert", item.Message, StringComparison.Ordinal);
+        Assert.Null(Registry.GetValue(key, "Path"));
+        Assert.Contains("Path", Registry.ValueNames(key));
+    }
+
+    [Fact]
     public async Task The_elevated_helper_runs_its_job_file_into_the_same_backup_and_the_run_takes_its_items()
     {
         var windowsTemp = Machine.Paths[KnownFolder.WindowsTemp]!;

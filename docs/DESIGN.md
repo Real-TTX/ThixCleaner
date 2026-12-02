@@ -30,8 +30,11 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   Registry keys and values are exported before they are deleted (JSON snapshot in the item + `registry.reg`, UTF-16 with its BOM as regedit
   reads it; a key whose delete stopped at a protected sub key keeps its snapshot and stays revertible). Every kind of value comes along – the
   kinds .NET cannot read (REG_LINK, REG_RESOURCE_LIST, REG_FULL_RESOURCE_DESCRIPTOR, REG_RESOURCE_REQUIREMENTS_LIST, REG_DWORD_BIG_ENDIAN, a
-  DWORD of another size) raw, as type number and bytes (`RegistryKind.Raw`, `hex(n):…` in `registry.reg`, written back with RegSetValueEx); a
-  key with a value that cannot be read at all is never removed (`IncompleteSnapshotException`: no key goes without a full snapshot). Every item is in the database the
+  DWORD or QWORD with more bytes than one holds – a shorter one .NET reads as its number) raw, as type number and bytes (`RegistryKind.Raw`,
+  `hex(n):…` in `registry.reg`, written back with RegSetValueEx); a key with a value that cannot be read at all is never removed
+  (`IncompleteSnapshotException`: no key goes without a full snapshot), and such a value itself is never removed or written over
+  (`RegistrySnapshots.IsUnreadable`: it is neither "missing" nor "no value before", whose way back would delete it) – nor written back over by a
+  revert. Every item is in the database the
   moment it happens – a folder or a rule's root is recorded *before* its first file moves and saves its progress; a crash loses nothing:
   `BackupService.CloseInterruptedRuns` (at the next run, at the start of the app and of `--clean`) closes the interrupted run as "Abgebrochen",
   counts such an item again from what lies in the backup, takes in the elevated helper's results that never came back and writes journal.json,
@@ -385,9 +388,11 @@ Details as built:
   `HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\<package family>\<task id>`:
   0 off, 1 off by the person, 2 on, 3 off by a policy, 4 on by a policy (`PackagedTaskState`); no value (or another) = the manifest's
   Enabled. "Aktivieren" / "Deaktivieren" write only that value – 2 / 1 like Task Manager – through `RunSession.SetRegistryValue` (journaled,
-  the value before or none comes back); a policy's state is read only with its reason; such a task is never deleted (it belongs to its app and
-  goes with it), and "Im Ordner zeigen" stays off (Explorer does not open WindowsApps for the person). A change reads the packages again: a
-  page can only name a task, never a key. Get-AppxPackage and schtasks run at the same time.
+  the value before or none comes back; a value `State` that is there but cannot be read is left alone); Verlauf names the item by the task
+  (`RegistryItemData.Name`: every such value is called "State"); a policy's state is read only with its reason; such a task is never deleted
+  (it belongs to its app and goes with it), and "Im Ordner zeigen" stays off (Explorer does not open WindowsApps for the person). A change
+  reads the packages again: a page can only name a task, never a key. A task whose state key cannot be read is a note, the rest of the list
+  stays. Get-AppxPackage and schtasks run at the same time.
 - Programs: the Windows uninstall runs through PowerShell `Start-Process -Wait` (`powershell -NoProfile -NonInteractive -EncodedCommand …`)
   instead of starting the uninstaller directly: like Windows' own "Apps" page it uses the shell, so an uninstaller that needs administrator
   rights asks for them itself and shows its window, and the run waits for it; it is recorded as a `Program` item (`None`); exit codes

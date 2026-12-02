@@ -428,6 +428,9 @@ public sealed class StartupTests : IDisposable
         var item = Assert.Single(disabled.Items);
         Assert.True(item is { Kind: RunItemKind.StartupEntry, Outcome: RunItemOutcome.Removed, Revertible: true, BackedUp: true, CleanerId: StartupService.CleanerId });
         Assert.Equal($@"{teamsKey}\State", item.Location);
+        // Verlauf names the item by its task – the value's own name "State" is the same for every packaged task
+        Assert.Equal(("Microsoft Teams", RegistryPath.Normalize(teamsKey)), Texts.NameOf(item));
+        Assert.Equal("Microsoft Teams", Texts.NameOf(HistoryService.Items(disabled.Run.Id).Single()).Name);
         Assert.True((await Entry("Microsoft Teams")) is { IsEnabled: false, TaskState: PackagedTaskState.DisabledByUser });
         await Assert.ThrowsAsync<BusinessException>(async () => await StartupService.DisableAsync(await Entry("Microsoft Teams")));
 
@@ -462,6 +465,63 @@ public sealed class StartupTests : IDisposable
         Assert.Equal($@"{xboxKey}\State", result.Items.Single().Location);
         Assert.Equal(2, Registry.GetValue(xboxKey, StartupService.PackagedStateValue)!.Number);
         Assert.Equal(@"C:\Tools\tool.exe", Registry.GetValue(RunKey, "Tool")!.Text);
+    }
+
+    [Fact]
+    public async Task A_packaged_apps_state_that_cannot_be_read_is_never_written_over_and_never_takes_the_list_with_it()
+    {
+        SeedPackages(
+            Package("MSTeams", "TeamsTfwStartupTask", enabled: true, taskName: "Microsoft Teams", taskExecutable: "msteams_autostarter.exe"),
+            Package("Contoso.Hidden", "HiddenTask", enabled: true, taskName: "Versteckt"));
+        Registry.Seed(RunKey, RegistryValue.String("Tool", @"C:\Tools\tool.exe"));
+        var teamsKey = StartupService.PackagedStateKey("MSTeams_8wekyb3d8bbwe", "TeamsTfwStartupTask");
+
+        // a value "State" that is there but cannot be read: the manifest's "on" is shown, but "Deaktivieren" never writes over it – the way back would
+        // take it for "no value before" and delete it, and its data were gone
+        Registry.SeedUnreadable(teamsKey, StartupService.PackagedStateValue);
+        var teams = (await StartupService.ListAsync()).Entries.Single(entry => entry.Name == "Microsoft Teams");
+        var result = await StartupService.DisableAsync(teams);
+        Assert.False(result.Succeeded);
+        var skipped = Assert.Single(result.Items);
+        Assert.Equal(RunItemOutcome.Skipped, skipped.Outcome);
+        Assert.Contains("nicht lesen", skipped.Message, StringComparison.Ordinal);
+        Assert.Equal("Autostart: „Microsoft Teams“ nicht deaktiviert", result.Run.Summary);
+        Assert.Null(Registry.GetValue(teamsKey, StartupService.PackagedStateValue));
+        Assert.Contains(StartupService.PackagedStateValue, Registry.ValueNames(teamsKey));
+
+        // a task whose state key may not be read: a note, the rest of the list stays
+        var hiddenKey = StartupService.PackagedStateKey("Contoso.Hidden_8wekyb3d8bbwe", "HiddenTask");
+        Machine.Use(Machine.Current with { Registry = new DeniedKey(Registry, hiddenKey) });
+        var list = await StartupService.ListAsync();
+        Assert.Contains(list.Entries, entry => entry.Name == "Microsoft Teams");
+        Assert.Contains(list.Entries, entry => entry.Name == "Tool");
+        Assert.DoesNotContain(list.Entries, entry => entry.Name == "Versteckt");
+        Assert.Contains(list.Notes, note => note.Contains("„Contoso.Hidden“", StringComparison.Ordinal));
+    }
+
+    /// <summary>The registry in memory with one key that may not be read (a strict ACL): every access to it is denied.</summary>
+    private sealed class DeniedKey(IRegistry inner, string denied) : IRegistry
+    {
+        public bool KeyExists(string key) => inner.KeyExists(Check(key));
+
+        public IReadOnlyList<string> SubKeyNames(string key) => inner.SubKeyNames(Check(key));
+
+        public IReadOnlyList<RegistryValue> Values(string key) => inner.Values(Check(key));
+
+        public IReadOnlyList<string> ValueNames(string key) => inner.ValueNames(Check(key));
+
+        public RegistryValue? GetValue(string key, string name) => inner.GetValue(Check(key), name);
+
+        public void SetValue(string key, RegistryValue value) => inner.SetValue(Check(key), value);
+
+        public bool DeleteValue(string key, string name) => inner.DeleteValue(Check(key), name);
+
+        public void CreateKey(string key) => inner.CreateKey(Check(key));
+
+        public bool DeleteKey(string key) => inner.DeleteKey(Check(key));
+
+        private string Check(string key) =>
+            RegistryPath.IsAtOrInside(key, denied) ? throw new UnauthorizedAccessException($"Zugriff verweigert: {key}") : key;
     }
 
     /// <summary>The packages of Get-AppxPackage (the answer of PowerShell), their manifests, programs and states.</summary>

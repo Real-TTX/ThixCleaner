@@ -1,3 +1,5 @@
+using System.Text.Json;
+using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 
@@ -49,11 +51,27 @@ public static partial class StartupService
             cancellationToken.ThrowIfCancellationRequested();
             if (ManifestOf(package) is { } manifest)
             {
-                entries.AddRange(manifest.StartupTasks.Where(task => IsPlainName(task.TaskId)).Select(task => PackagedEntry(package, manifest, task)));
+                entries.AddRange(manifest.StartupTasks.Where(task => IsPlainName(task.TaskId))
+                    .Select(task => ReadPackagedEntry(package, manifest, task, notes)).OfType<StartupEntry>());
             }
         }
 
         return entries;
+    }
+
+    /// <summary>The entry of one task; null with a note when its state cannot be read (one such key never takes the whole list with it).</summary>
+    private static StartupEntry? ReadPackagedEntry(AppPackages.Package package, AppPackages.Manifest manifest, AppPackages.StartupTask task, List<string> notes)
+    {
+        try
+        {
+            return PackagedEntry(package, manifest, task);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            var app = manifest.DisplayName.Length > 0 && !AppPackages.IsResourceReference(manifest.DisplayName) ? manifest.DisplayName : package.Name;
+            notes.Add($"Der Autostart der App „{app}“ (App-Paket) ließ sich nicht lesen: {exception.Message}");
+            return null;
+        }
     }
 
     /// <summary>The manifest in the package's folder (null: none, unreadable, or without a startup task).</summary>
@@ -118,7 +136,13 @@ public static partial class StartupService
         var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.StartupEntry, Message = message };
         return RunAsync(entry, enabled ? "aktiviert" : "deaktiviert", null, session =>
         {
-            session.SetRegistryValue(key, value, options);
+            var item = session.SetRegistryValue(key, value, options);
+            if (RunSession.DataOf(item) is { } data)
+            {
+                // the value's own name ("State") would name every such item in Verlauf the same: it carries the task's name
+                session.Update(item with { Data = JsonSerializer.Serialize(data with { Name = entry.Name }, CleanerStore.Json) });
+            }
+
             return Task.CompletedTask;
         }, cancellationToken);
     }

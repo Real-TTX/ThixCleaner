@@ -57,7 +57,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), pruning (a failed
   release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed; the kinds .NET cannot read raw
-  into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed), the elevated job file (only
+  into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed, such a value never removed,
+  written over or written back over), the elevated job file (only
   the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
   macOS it gives back only the folders it made), an interrupted run (a folder removed half way is in the run and comes back), empty folders
   into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
@@ -92,8 +93,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   page, RequireBackup over the limit), `StartupTests` (StartupApproved like Task Manager, disable / enable / delete and their revert,
   BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused, ThixCleaner's
   own autostart only shown, schtasks with German and English headers in the console's code page, the startup tasks of packaged apps
-  (Get-AppxPackage + manifests, the five states and the manifest's default, only `State` written and back, a policy read only, never deleted,
-  forged tasks refused), command lines, LaunchAgents with
+  (Get-AppxPackage + manifests, the five states and the manifest's default, only `State` written and back, named by the task in Verlauf, a
+  policy read only, never deleted, forged tasks refused, a `State` that cannot be read left alone, a state key that may not be read a note),
+  command lines, LaunchAgents with
   bootout / bootstrap, login items through osascript and the Automation hint of a refused Apple event, the page and its way back after
   "Löschen"),
   `ProgramTests` (uninstall entries of both views, an orphaned entry into the backup and back, DisableUninstall and the protected ones, the
@@ -108,9 +110,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   names is one folder and a file is never its own other copy, both demo computers, the page).
   `ReadOnlyEndToEndTests` is **opt-in** (`THIXCLEANER_E2E_READONLY=1`, Windows; without it the test returns at once): the read-only
   analyses against THIS computer – every cleaner of the catalog, the health check, the registry scan, the value kinds .NET cannot read
-  (HARDWARE\DESCRIPTION\System), the startup list with the real `schtasks /query` and the Get-AppxPackage listing (every task Windows keeps a
-  state for is listed), the programs, the real `winget upgrade` listing parsed, the disk analysis of %TEMP% – behind guards that refuse every
-  file write outside the test's data folder, every registry write, every elevated start and every other command, with a before/after
+  (HARDWARE\DESCRIPTION\System), the startup list with the real `schtasks /query` and the Get-AppxPackage listing (a state Windows keeps for a
+  task the manifest of an installed package declares and that is not listed fails it), the programs, the real `winget upgrade` listing
+  parsed, the disk analysis of %TEMP% – behind guards that refuse every file write outside the test's data folder, every registry write, every elevated start and every other command, with a before/after
   snapshot of what a clean would take; `THIXCLEANER_E2E_REPORT=<file>` also writes the summary there. Never turn a guard off.
   `THIXCLEANER_SCREENSHOTS=<folder>` keeps the screenshots. One test file per area.
 - `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on the demo computer (`DemoMachine`, DESIGN.md) with a data folder of its own in

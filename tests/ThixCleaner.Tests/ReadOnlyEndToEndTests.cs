@@ -258,6 +258,8 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
             Line($"  PACKAGED {entry.Name} · {entry.TaskState} · {entry.PackageFamilyName} \\ {entry.TaskId} · publisher={entry.Publisher} · exists={entry.ProgramExists?.ToString() ?? "?"} · impact={entry.Impact} · {entry.ProgramPath}");
         }
 
+        // the packages installed now: a state of a task their manifest still declares (read as text, not through the parser under test) must be listed
+        var installed = AppPackages.Parse((await Machine.Commands.RunAsync("powershell", AppPackages.ListArguments)).Output);
         foreach (var package in Machine.Registry.SubKeyNames(StartupService.PackagedStateRoot))
         {
             foreach (var task in Machine.Registry.SubKeyNames(RegistryPath.Combine(StartupService.PackagedStateRoot, package)))
@@ -270,7 +272,31 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
 
                 var listed = packaged.Any(entry => entry.PackageFamilyName.Equals(package, StringComparison.OrdinalIgnoreCase) && entry.TaskId.Equals(task, StringComparison.OrdinalIgnoreCase));
                 Line($"  STATE {package} \\ {task} State={state} · {(listed ? "listed" : "NOT LISTED")}");
+                if (!listed && DeclaresTask(installed, package, task))
+                {
+                    Fail($"The startup task {package} \\ {task} (State={state}) of an installed package is not in the startup list");
+                }
             }
+        }
+    }
+
+    /// <summary>Whether the installed package of that family declares the task in its AppxManifest.xml (the text itself, not the parser of AppPackages).</summary>
+    private static bool DeclaresTask(IReadOnlyList<AppPackages.Package> installed, string familyName, string taskId)
+    {
+        var package = installed.FirstOrDefault(candidate => candidate.FamilyName.Equals(familyName, StringComparison.OrdinalIgnoreCase));
+        if (package is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var manifest = File.ReadAllText(Path.Combine(package.Location, AppPackages.ManifestName));
+            return manifest.Contains($"TaskId=\"{taskId}\"", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
