@@ -353,8 +353,9 @@ public static class ElevationService
     /// <summary>
     /// macOS: the folders the helper (root) made in the backup belong to the user again, so the user's ThixCleaner can release them – exactly those,
     /// one by one, never following a link (chown -h), never recursively: what root moved there keeps its owner (and its setuid bit), and a hard
-    /// link a process of the user planted in the backup is never handed over. Who owned what was moved is in the record next to each item
-    /// (<see cref="MacOwnership"/>); the revert gives it back.
+    /// link a process of the user planted in the backup is never handed over. The deepest first: a folder handed to the user never lies on the
+    /// way of one still to come (the user could swap what is below it for a link, and -h spares only the last part of a path). Who owned what was
+    /// moved is in the record next to each item (<see cref="MacOwnership"/>); the revert gives it back.
     /// </summary>
     private static void GiveBackToOwner(ElevationJob job, IReadOnlyList<string> createdFolders)
     {
@@ -363,7 +364,10 @@ public static class ElevationService
             return;
         }
 
-        var folders = createdFolders.Where(folder => Machine.Files.Info(folder) is { Kind: FileEntryKind.Folder }).ToList();
+        var folders = createdFolders
+            .Where(folder => Machine.Files.Info(folder) is { Kind: FileEntryKind.Folder })
+            .OrderByDescending(folder => MachinePath.Segments(folder).Count)
+            .ToList();
         if (folders.Count == 0)
         {
             return;

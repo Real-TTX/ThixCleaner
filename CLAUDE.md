@@ -58,12 +58,13 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed), the elevated job file (only
   the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
-  macOS it gives back only the folders it made), an interrupted run (a folder removed half way is in the run and comes back), empty folders
+  macOS it gives back only the folders it made, the deepest first), an interrupted run (a folder removed half way is in the run and comes back), empty folders
   into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
   decomposed umlauts of a Mac, an app removed whole or not at all), `OwnershipTests` (the owners of macOS: the helper's record next to the item,
   a user revert of an item of root or into a folder the user may not write waits for the helper, the helper's chown -h / chmod -h of exactly the
-  folders it made, never a set-id bit, a record of another item or a link not read, a declined prompt, a backup without a record, Windows
-  untouched, batches; the lstat of this computer read in the sandbox only on a Mac), `FoundationTests` (store and tombstones, "Standard", the
+  folders it made, level by level from the deepest (nothing handed over lies on the way of a later call), never a set-id bit, a record of
+  another item or a link not read, an incomplete record or an entry it cannot give leaves those folders as made and says so, a declined
+  prompt, a backup without a record, Windows untouched, batches; the lstat of this computer read in the sandbox only on a Mac), `FoundationTests` (store and tombstones, "Standard", the
   checks of the services, the policies, the catalog tree, the history, the samples).
   The areas: `CatalogTests` (ids unique and described; every browser with cache / cookies / history / session, its risk, blocking processes
   and revertibility; developer, admin and caution cleaners never selected by default; every root of both demos inside its known folder and
@@ -330,3 +331,8 @@ file, one test file per area.
   app of root from /Applications in "Programme" (e.g. one of the App Store; `ls -le@`/`stat -f '%Su:%Sg %Sp'` before), look at
   `items/<id>/<App>.app.owner.json` in its backup, then "Rückgängig machen": the system must ask for the password, and the app must come back
   with its owner, group and mode as before (also a folder of it with another owner); a revert of the user's own caches must not ask.
+- **Paths, not handles, on macOS** (the helper's moves, its chown -h / chmod -h of the folders it made, the give-back of the backup folders):
+  each is checked right before (realpath, a real folder), and owners are given from the deepest folder up, so nothing handed over lies on the
+  way of a later call – but each call still takes a path. A process of the user that swaps a folder above the item it may write (its home, /Applications for an
+  administrator, the backup's own items/) at exactly that moment could still redirect one call. Closing it needs fchownat / fchmodat / renameat
+  relative to a folder opened with O_NOFOLLOW whose path was checked (F_GETPATH).

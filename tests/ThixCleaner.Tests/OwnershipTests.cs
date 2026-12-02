@@ -111,6 +111,7 @@ public sealed class OwnershipTests : IDisposable
         Assert.All(calls, call => Assert.Equal("-h", call.Arguments[0]));
         Assert.DoesNotContain(calls, call => call.Arguments.Any(argument => argument is "-R" or "-L" or "-P"));
         Assert.All(calls.SelectMany(call => call.Arguments.Skip(2)), path => Assert.True(Files.FolderExists(path), path)); // never a file or a link
+        AssertDeepestFirst(calls);
 
         // what was moved kept its owner by the move itself
         Assert.Equal(UnixOwner.RootUserId, Files.OwnerOf(MachinePath.Combine(App, "Contents/MacOS/Tool"))!.UserId);
@@ -197,6 +198,70 @@ public sealed class OwnershipTests : IDisposable
         Assert.Equal(RunItemOutcome.RestoreFailed, elevated.Items.Single().Outcome);
         Assert.Equal(before, OwnerCalls.Count());
         Assert.Equal(Anna, Files.OwnerOf("/Library/Elsewhere/Contents/Resources")!.UserId);
+    }
+
+    [Fact]
+    public async Task The_helper_changes_a_folder_only_after_every_folder_below_it_so_nothing_handed_over_lies_on_the_way_of_a_later_call()
+    {
+        // below Anna's folder Helpers lie folders of root: once Helpers is hers, she could swap Plugins for a link and redirect a later
+        // chown -h / chmod -h of Plugins/Deep (-h spares only the last part) – so everything below Helpers gets its owner and mode first
+        Files.AddFile(MachinePath.Combine(App, "Contents/Helpers/Plugins/Deep/deep.bin"), 10);
+        var (run, item) = await UninstallToolAsync();
+        var before = OwnerCalls.Count();
+
+        var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
+
+        Assert.Equal("Wiederhergestellt.", elevated.Items.Single().Message);
+        var calls = OwnerCalls.Skip(before).ToList();
+        AssertChanged(calls, "/usr/sbin/chown", $"{Anna}:{UnixOwner.AdminGroupId}", [$"{App}/Contents/Helpers"]);
+        AssertChanged(calls, "/usr/sbin/chown", "0:0",
+            [App, $"{App}/Contents", $"{App}/Contents/MacOS", $"{App}/Contents/Resources", $"{App}/Contents/Helpers/Plugins", $"{App}/Contents/Helpers/Plugins/Deep"]);
+        AssertChanged(calls, "/bin/chmod", "0775", [$"{App}/Contents/Helpers"]);
+        AssertDeepestFirst(calls);
+        var handedOver = calls.FindIndex(call => call.Arguments.Contains($"{App}/Contents/Helpers"));
+        Assert.DoesNotContain(calls.Skip(handedOver + 1), call => call.Arguments.Any(path => MachinePath.IsInside(path, $"{App}/Contents/Helpers")));
+    }
+
+    [Fact]
+    public async Task An_incomplete_record_or_an_entry_it_cannot_give_leaves_those_folders_as_made_says_so_and_a_user_revert_waits_for_the_helper()
+    {
+        // more entries differed than a record keeps: Helpers (Anna's) is one it does not name – never given the top's owner, root
+        var (run, item) = await UninstallToolAsync();
+        EditRecord(run, item, record => record with { Incomplete = true, Inside = [.. record.Inside.Where(entry => entry.Kind != FileEntryKind.Folder)] });
+        var before = OwnerCalls.Count();
+
+        var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
+
+        var restored = elevated.Items.Single();
+        Assert.Equal(RunItemOutcome.Restored, restored.Outcome);
+        Assert.Contains("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.", restored.Message, StringComparison.Ordinal);
+        Assert.Equal([App], OwnerCalls.Skip(before).SelectMany(call => call.Arguments.Skip(2)).Distinct());
+
+        // an entry with a mode that is no octal number: that folder stays as the helper made it, and the item says so (never a silent skip)
+        (run, item) = await UninstallToolAsync();
+        EditRecord(run, item, record => record with
+        {
+            Inside = [.. record.Inside.Select(entry => entry.Kind == FileEntryKind.Folder ? entry with { Mode = "07x5" } : entry)],
+        });
+        before = OwnerCalls.Count();
+        elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
+        Assert.Contains("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.", elevated.Items.Single().Message, StringComparison.Ordinal);
+        Assert.DoesNotContain($"{App}/Contents/Helpers", OwnerCalls.Skip(before).SelectMany(call => call.Arguments));
+
+        // Anna's own folder out of a folder of root she may write: she puts it back herself – unless its record is incomplete
+        const string shared = "/Library/Application Support/Shared";
+        var cache = MachinePath.Combine(shared, "Cache");
+        Files.AddFile(MachinePath.Combine(cache, "a.bin"), 1000);
+        Files.SetOwner(shared, new UnixOwner(UnixOwner.RootUserId, UnixOwner.AdminGroupId, Mode775));
+        var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup));
+        var cacheItem = session.RemoveFolder(cache, shared, ItemOptions.For("disk"));
+        var cacheRun = session.Complete();
+        var folder = BackupService.FolderOf(cacheRun)!;
+        Assert.Equal(Anna, MacOwnership.Load(folder, cacheItem)!.Top.UserId);
+        Assert.False(MacOwnership.NeedsHelper(cacheItem, folder));
+        EditRecord(cacheRun, cacheItem, record => record with { Incomplete = true });
+        Assert.True(MacOwnership.NeedsHelper(cacheItem, folder));
+        Assert.Equal([cacheItem.Id], RevertService.RevertRun(cacheRun.Id).NeedsAdmin);
     }
 
     [Fact]
@@ -363,10 +428,20 @@ public sealed class OwnershipTests : IDisposable
         Files.WriteAllText(file, JsonSerializer.Serialize(change(record), CleanerStore.ReadableJson));
     }
 
-    /// <summary>One call of the program with exactly these paths for that owner or mode.</summary>
+    /// <summary>The program gave exactly these paths that owner or mode (over all its calls, one per level of folders).</summary>
     private static void AssertChanged(IReadOnlyList<CommandCall> calls, string program, string value, string[] paths)
     {
-        var call = Assert.Single(calls, call => call.Program == program && call.Arguments[1] == value);
-        Assert.Equal(paths.Order(StringComparer.Ordinal), call.Arguments.Skip(2).Order(StringComparer.Ordinal));
+        var changed = calls.Where(call => call.Program == program && call.Arguments[1] == value).SelectMany(call => call.Arguments.Skip(2));
+        Assert.Equal(paths.Order(StringComparer.Ordinal), changed.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>No call changes a folder below one an earlier call changed (handed over, it could have had a link swapped in below it).</summary>
+    private static void AssertDeepestFirst(IReadOnlyList<CommandCall> calls)
+    {
+        for (var index = 1; index < calls.Count; index++)
+        {
+            var earlier = calls.Take(index).SelectMany(call => call.Arguments.Skip(2)).ToList();
+            Assert.All(calls[index].Arguments.Skip(2), path => Assert.DoesNotContain(earlier, folder => MachinePath.IsInside(path, folder)));
+        }
     }
 }

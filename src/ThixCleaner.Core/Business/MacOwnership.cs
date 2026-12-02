@@ -13,7 +13,8 @@ namespace ThixCleaner.Core.Business;
 /// A revert of the user hands such an item to the elevated helper when it, or something inside it, belonged to another user, or when the folder it
 /// goes back into may not be written (<see cref="NeedsHelper"/>) – the user never moves it, so it never comes back as the user's. The helper puts it
 /// back and gives the folders of the item it made again their owner and mode (<see cref="Settle"/>): chown -h and chmod -h on exactly those
-/// folders, the deepest first, each checked right before to be a folder with no link on the way (as the helper's moves check their folders), never
+/// folders, level by level from the deepest (a folder only after every folder below it, so one already handed over never lies on the way of a
+/// later call), each level checked right before to be folders with no link on the way (as the helper's moves check their folders), never
 /// recursive, never a set-user-id or set-group-id bit, never write for everybody. Files and links are never changed: the move (a rename) keeps
 /// their owner and mode, so they are only checked. A record is read as data and never trusted further than that: it names only the item it was
 /// written for, and it can only give folders the helper made itself an owner and a mode without those bits. Windows has no owners here: nothing
@@ -180,8 +181,9 @@ public static class MacOwnership
 
     /// <summary>
     /// After the helper (or a process with the rights) put an item back: the folders it made again inside the item get the owner and mode of the
-    /// record – the top's, or the entry's of the record where one differed. Files and links are only checked (the move kept their owner). A note
-    /// for the item when something is not as it was; null when all is or there is no record.
+    /// record – the top's, or the entry's of the record where one differed (<see cref="ChangeFolders"/>). Files and links are only checked (the move
+    /// kept their owner). A note for the item when something is not as it was (also a folder left as the helper made it); null when all is or there
+    /// is no record.
     /// </summary>
     internal static string? Settle(string backupFolder, RunItem item, RestoreTrace trace)
     {
@@ -194,26 +196,11 @@ public static class MacOwnership
         var changed = trace.Files.Count(file => Expected(record, file.Relative) is { } expected && SafeOwner(file.Path) is { } now
                                                 && (now.UserId != expected.UserId || now.GroupId != expected.GroupId));
 
-        // the folders of the item it made again, the deepest first, each still a folder with no link on the way right before (as the helper's
-        // moves check it): owner first, then the mode
-        var folders = trace.Folders
+        // the folders of the item it made again – a folder whose owner the record does not know stays as the helper made it
+        var applied = ChangeFolders(trace.Folders
             .Where(folder => MachinePath.IsAtOrInside(folder, item.Location))
             .Distinct(StringComparer.Ordinal)
-            .OrderByDescending(folder => MachinePath.Segments(folder).Count)
-            .Where(IsRealFolder)
-            .Select(folder => (Folder: folder, Owner: FolderOwner(record, item.Location, folder)))
-            .Where(pair => pair.Owner is not null)
-            .ToList();
-        var applied = true;
-        foreach (var group in folders.GroupBy(pair => pair.Owner!.Ids, StringComparer.Ordinal))
-        {
-            applied &= RunForEach(Chown, ["-h", group.Key], [.. group.Select(pair => pair.Folder)]);
-        }
-
-        foreach (var group in folders.GroupBy(pair => pair.Owner!.ModeText, StringComparer.Ordinal))
-        {
-            applied &= RunForEach(Chmod, ["-h", group.Key], [.. group.Select(pair => pair.Folder)]);
-        }
+            .Select(folder => (folder, FolderOwner(record, item.Location, folder))));
 
         var notes = new List<string>();
         if (!applied)
@@ -230,8 +217,36 @@ public static class MacOwnership
     }
 
     /// <summary>
+    /// chown -h and chmod -h of folders the helper made, level by level from the deepest: a folder gets its owner and mode only after every folder
+    /// below it got theirs, so a folder already handed over (to the user, or opened to a group) never lies on the way of a later call – what is
+    /// below it could be swapped for a link meanwhile, and -h spares only the last part of a path. Each level is checked right before its calls
+    /// to be real folders with no link on the way. True when every folder got its owner and mode; a folder that is no real folder any more, or
+    /// whose owner is not known (null), is left as it is.
+    /// </summary>
+    private static bool ChangeFolders(IEnumerable<(string Folder, UnixOwner? Owner)> folders)
+    {
+        var complete = true;
+        foreach (var level in folders.GroupBy(pair => MachinePath.Segments(pair.Folder).Count).OrderByDescending(level => level.Key))
+        {
+            var ready = level.Where(pair => pair.Owner is not null && IsRealFolder(pair.Folder)).Select(pair => (pair.Folder, Owner: pair.Owner!)).ToList();
+            complete &= ready.Count == level.Count();
+            foreach (var group in ready.GroupBy(pair => pair.Owner.Ids, StringComparer.Ordinal))
+            {
+                complete &= RunForEach(Chown, ["-h", group.Key], [.. group.Select(pair => pair.Folder)]);
+            }
+
+            foreach (var group in ready.GroupBy(pair => pair.Owner.ModeText, StringComparer.Ordinal))
+            {
+                complete &= RunForEach(Chmod, ["-h", group.Key], [.. group.Select(pair => pair.Folder)]);
+            }
+        }
+
+        return complete;
+    }
+
+    /// <summary>
     /// Runs a program on paths in batches of a safe length (chown / chmod of the helper): true when every call worked. A program that fails is
-    /// logged, the other batches still run.
+    /// logged, the other batches still run. The batches keep the order of the paths.
     /// </summary>
     internal static bool RunForEach(string program, IReadOnlyList<string> arguments, IReadOnlyList<string> paths)
     {
@@ -258,7 +273,8 @@ public static class MacOwnership
     {
         if (Load(backupFolder, item) is { } record)
         {
-            return record.Top.UserId != user || record.Inside.Any(candidate => candidate.UserId != user);
+            // an incomplete record does not name every entry that differed: one of the others could be another user's
+            return record.Incomplete || record.Top.UserId != user || record.Inside.Any(candidate => candidate.UserId != user);
         }
 
         // no record (an older backup, or it could not be written): only for something of a folder of root, by what the move kept – its files' owners
@@ -297,7 +313,10 @@ public static class MacOwnership
         return null;
     }
 
-    /// <summary>The owner a file or link put back at <paramref name="relative"/> (below the item; "" the item itself) had: its entry, else the top's.</summary>
+    /// <summary>
+    /// The owner a file or link put back at <paramref name="relative"/> (below the item; "" the item itself) had: its entry, else the top's – unless
+    /// the record is incomplete (then one without an entry is not known: null).
+    /// </summary>
     private static UnixOwner? Expected(OwnershipRecord record, string relative)
     {
         if (relative.Length == 0)
@@ -305,15 +324,19 @@ public static class MacOwnership
             return record.Top.Kind == FileEntryKind.Folder ? null : record.Top.ToOwner();
         }
 
-        return (record.Inside.FirstOrDefault(entry => entry.Kind != FileEntryKind.Folder && SameRelative(entry.Path, relative)) ?? record.Top).ToOwner();
+        var entry = record.Inside.FirstOrDefault(candidate => candidate.Kind != FileEntryKind.Folder && SameRelative(candidate.Path, relative));
+        return (entry ?? (record.Incomplete ? null : record.Top))?.ToOwner();
     }
 
-    /// <summary>The owner and mode of a folder made again: the record's entry for it, else the top's (when the top is a folder); never set-id bits.</summary>
+    /// <summary>
+    /// The owner and mode of a folder made again: the record's entry for it, else the top's (when the top is a folder and the record is complete –
+    /// an incomplete one does not know a folder without an entry: null); never set-id bits.
+    /// </summary>
     private static UnixOwner? FolderOwner(OwnershipRecord record, string location, string folder)
     {
         var relative = MachinePath.Relative(folder, location);
         var entry = relative.Length == 0 ? null : record.Inside.FirstOrDefault(candidate => candidate.Kind == FileEntryKind.Folder && SameRelative(candidate.Path, relative));
-        entry ??= record.Top.Kind == FileEntryKind.Folder ? record.Top : null;
+        entry ??= record.Top.Kind == FileEntryKind.Folder && (relative.Length == 0 || !record.Incomplete) ? record.Top : null;
         return entry?.ToOwner() is { } owner ? owner with { Mode = owner.Mode & FolderModeMask } : null;
     }
 

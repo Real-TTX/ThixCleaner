@@ -24,7 +24,10 @@ public sealed record OwnershipRecord
     /// <summary>The entries inside whose owner differs from the top's (folders also by their mode), with their path below the top.</summary>
     public List<OwnedEntry> Inside { get; init; } = [];
 
-    /// <summary>More entries differed than a record keeps (<see cref="Business.MacOwnership.MaxEntries"/>): the rest is not in it.</summary>
+    /// <summary>
+    /// More entries differed than a record keeps (<see cref="Business.MacOwnership.MaxEntries"/>): the rest is not in it – so an entry without one
+    /// is not known (it is never given the top's owner), and a revert of the user waits for the helper.
+    /// </summary>
     public bool Incomplete { get; init; }
 }
 

@@ -190,20 +190,25 @@ fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP 
 system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
 junction swapped in after the check leads nowhere. It writes its items as they happen (`<job>.partial.json`), stops between operations when
 `<job>.cancel` appears (a cancel waits for it and merges what it did) and always leaves a result. On macOS it gives back exactly the folders it
-made (`chown -h`, never recursive, never a file: what root moved keeps its owner; in batches a command line takes). Items that need
+made (`chown -h`, never recursive, never a file: what root moved keeps its owner; the deepest first, so a folder handed back never lies on the
+way of one still to come; in batches a command line takes). Items that need
 administrator rights to go back are restored the same way (`RevertService.RevertElevatedAsync`); a folder put back in part as the user asks for
 them too.
 
 **Owners on macOS** (`MacOwnership`): for everything the helper moves, and for every item moved out of a folder of root (the user's process
 removing from `/Applications`), the backup keeps a record next to the item – `items/<id>/<name>.owner.json` with owner, group and mode (lstat,
-`IFileSystem.OwnerOf`) of the item and of the entries inside that differ from it (folders also by their mode; at most 10 000), taken before
+`IFileSystem.OwnerOf`) of the item and of the entries inside that differ from it (folders also by their mode; at most 10 000 – a record that
+had to leave some out says so (`Incomplete`): an entry it does not name is then not known, never given the top's owner), taken before
 anything moves; never in the database or the cloud. A revert of the user never moves an item that – or something inside which – belonged to
-another user, nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
+another user (or whose record is incomplete), nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
 pages ask for the rights as for every such item), so an app of root never comes back as the user's. A backup without a record (made before, or
 the record could not be written) of something in a folder of root is judged by the owners its files kept. The helper puts the item back and
 gives exactly the folders of the item it made again the owner and mode of the record – the top's, or the entry's where one differed – with
-`chown -h` and `chmod -h`, the deepest first, each checked right before to be a folder with no link on the way (never recursive, never a
-set-user-id or set-group-id bit, never write for everybody, never a folder that was there already, never one above the item); files and links
+`chown -h` and `chmod -h`, level by level from the deepest (a folder only after every folder below it: one already handed over to the user, or
+opened to a group, never lies on the way of a later call – `-h` spares only the last part of a path), each level checked right before to be
+folders with no link on the way (never recursive, never a set-user-id or set-group-id bit, never write for everybody, never a folder that was
+there already, never one above the item; a folder whose owner the record does not know, or that is no real folder any more, stays as the helper
+made it and the item's message says so); files and links
 keep their owner and mode by the move (a rename) and are only checked (a copy across volumes that lost its owner is said in the item's message,
 as a failing chown is). The record is data: one written for another item or place, or a link in its place, is not read. Windows records
 nothing. This has not run on a real Mac yet (CLAUDE.md › Open points).
