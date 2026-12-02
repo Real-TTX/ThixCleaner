@@ -80,18 +80,11 @@ public static class CleanService
         return await CleanAsync(scan, new CleanOptions { Trigger = trigger, Quiet = quiet }, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>"Sicherungen freigeben": every backup of this device goes (the space is free at once; those runs can no longer be reverted).</summary>
-    public static long ReleaseBackups()
-    {
-        long released = 0;
-        foreach (var run in BackupService.LocalRuns().Where(run => run.HasBackup && !BackupService.IsActive(run.Id)))
-        {
-            released += run.BackedUpBytes;
-            BackupService.DeleteBackup(run.Id);
-        }
-
-        return released;
-    }
+    /// <summary>
+    /// "Sicherungen freigeben" of the overview: every backup of this device goes (<see cref="HistoryActions.DeleteAllBackups"/>, the same as
+    /// "Alle Sicherungen löschen" in the settings – the space is free at once; those runs can no longer be reverted). The bytes released.
+    /// </summary>
+    public static long ReleaseBackups() => HistoryActions.DeleteAllBackups().Bytes;
 
     private static async Task<CleanResult> CleanCoreAsync(ScanResult scan, CleanOptions options, CancellationToken cancellationToken)
     {

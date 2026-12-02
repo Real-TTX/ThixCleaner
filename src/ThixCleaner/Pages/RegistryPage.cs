@@ -108,7 +108,7 @@ public sealed class RegistryPage : UserControl, IPage
         _withoutBackup.Click += (_, _) => _ = FixAsync(allowWithoutBackup: true);
         _back.Click += (_, _) => Show(Step.Results);
         _undo.Click += (_, _) => _ = UndoAsync();
-        _history.Click += (_, _) => (Ui.WindowOf(this) as MainWindow)?.Show(Section.History);
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _run);
         _actions.Children.AddRange([_scan, _fix, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _undo, _history, _rescan, _cancel]);
 
         var body = new Grid { Children = { _empty, _nothing, _progress, _table, _cardHost } };

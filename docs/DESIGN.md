@@ -61,9 +61,14 @@ No. Every cleaner and action carries a `Revertibility` (`Full`, `Partial`, `None
 | Autostart entry disabled / deleted | Full | Windows: `StartupApproved` value / registry value backed up; macOS: LaunchAgent plist moved into the backup, login items re-added |
 | macOS app uninstalled (app bundle + leftovers) | Full | bundle and leftovers moved into the backup |
 | Windows program uninstalled with its own uninstaller | None | the vendor's uninstaller cannot be undone |
-| Software update installed (winget / Homebrew) | None | no downgrade |
+| Software update installed (winget / Homebrew / mas) | None | no downgrade (recorded as a run of kind `Programs`: there is no run kind of its own) |
 | DNS cache flushed, clipboard cleared | None | nothing to keep |
 | Anything removed with `BackupMode = None` or over the backup limit | None | recorded in the journal as "ohne Sicherung" |
+
+On macOS "disabled" lives in the backup: a disabled LaunchAgent or login item is shown as "Deaktiviert" only while its backup exists – once
+the backup expires (or is pruned or deleted) it is gone for good, and the detail says so ("liegt in der Sicherung bis …"). Disabling is
+therefore refused under BackupMode `None` (deleting is allowed there and final). A revert from Verlauf puts the plist back without
+`launchctl bootstrap` (it loads at the next sign-in); "Aktivieren" on the page does the bootstrap.
 
 There is deliberately **no** drive wiper, no event-log clearing, no Prefetch cleaning and no deletion of passwords, autofill or bookmarks.
 
@@ -79,7 +84,7 @@ There is deliberately **no** drive wiper, no event-log clearing, no Prefetch cle
   `SoftwareDistribution`, `Minidump`, `Logs`, `LiveKernelReports`, the delivery optimization cache, `MEMORY.DMP` – so never `System32`,
   `SysWOW64`, `WinSxS`, `Installer` …), `/System`, `/usr`, `/bin`, `/sbin`, `/etc`, `/dev`, `/cores`, `/opt`, `/private` and `/var` (except
   their temporary folders), ThixCleaner's own data and backup folders, and the data of the other Thix apps (only their `logs/` and
-  `updates/` may go).
+  `updates/` may go: `CheckChosenFolder` accepts such a folder as the root of a rule, the folder itself is never removed).
 - Registry: never `HKLM\SYSTEM`, `SAM`, `SECURITY`, `HARDWARE`, `BCD`, the `Policies` keys, Winlogon; never a key with fewer than four parts
   or one of the structural keys themselves (`Run`, `Uninstall`, `App Paths`, `Classes`, `CLSID` …); values only in keys of three parts or more.
 - Never follows reparse points, junctions or symbolic links: they are removed as links (if inside the rule) but never entered; a path
@@ -205,17 +210,23 @@ its run). The app is not live yet: no migrations, schema version 1.
   (`RevertRun`, `RevertItems`, `RevertElevatedAsync`, `CanRevert`, `FreeName`, `RegisterHandler(kind, …)` for a feature's own way back),
   `ElevationService` (`CreateJob(session, operations)`, `RunElevatedAsync(session, job)`, `ExecuteJobFile` = `--elevated-job`),
   `FileRules` (`Roots(rule)`, `Matches(rule, root)`), `HistoryService` (`Runs(query)`, `Get`, `Items(run[, query])`, `Devices`, `Totals`,
-  `LastRun`, `LastRevertibleRun`, `Protocol`, `BackupFolderOf`), `SettingsService`, `SyncService`, `CleanerSyncItems`, `AutostartService`,
-  `InstallService`, `UpdateService`, `MacAppBundle`, `CommandLine`, `SampleData`.
+  `LastRun`, `LastRevertibleRun`, `Protocol`, `BackupFolderOf`), `HistoryActions` (the protocol as lines with the errors marked,
+  "Protokoll exportieren…" through `Machine.Files` and never into a protected tree, "Alle Sicherungen löschen"), `SettingsService`,
+  `SyncService`, `CleanerSyncItems`, `AutostartService`, `InstallService`, `UpdateService`, `MacAppBundle`, `CommandLine`, `SampleData`.
 - Cleaning: `CleanerCatalog` (`For(platform)`, `ById(id[, platform])`, `Find(id)`, `Defaults(platform)`, `Tree(platform)`: the
-  definitions, data-driven, Windows + macOS + browsers + apps + developer + Thix apps; the foundation has a starter set),
-  `ScanService` (analysis: per cleaner the items, count, bytes, blocked by a running process, needs admin), `CleanService` (clean a scan
-  result through a `RunSession`; special actions recycle bin, browser cookies/history via SQLite on the database file, DNS, clipboard),
-  `HealthCheckService` (privacy, space, speed = startup entries, security = outdated programs).
-- `RegistryScanService` + `RegistryFixService` (Windows), `LeftoverService` (macOS app leftovers).
-- `StartupService`, `ProgramService`, `SoftwareUpdateService` (winget on Windows; Homebrew and `mas` on macOS when present).
+  definitions, data-driven, Windows + macOS + browsers + apps + developer + Thix apps, in CleanerCatalog.Definitions.cs),
+  `ScanService` (analysis: per cleaner the items, count, bytes, blocked by a running process, needs admin; a file two cleaners find is
+  counted once, for the deeper root), `CleanService` (clean a scan result through one `RunSession`; special actions recycle bin, browser
+  cookies/history via SQLite on the database file (`BrowserData`), DNS, clipboard; all admin cleaners as one elevated job; `RunProfileAsync`),
+  `HealthCheckService` (privacy, space; speed = the startup entries of `StartupService`, security = the outdated programs of the last search
+  of `SoftwareUpdateService` – the health check never starts winget / brew / mas itself; "Nicht geprüft" until somebody searched),
+  `ScheduleService` (next due run, missed runs, smart cleaning check), `CleanCommand` (`--clean [profile]`, `--health-check`).
+- `RegistryScanService` + `RegistryFixService` (Windows; `ProgramPaths` decides whether a program is missing, `ShortcutTargets` reads a
+  .lnk), `LeftoverService` (macOS app leftovers; `ForBundle` also gives the leftovers of an app's uninstall), `RunRevert`.
+- `StartupService`, `ProgramService`, `SoftwareUpdateService` (winget on Windows; Homebrew and `mas` on macOS when present) with the parsers
+  `WingetOutput`, `BrewOutput` / `MasOutput`, `ScheduledTaskOutput`, `ShortcutFile`, `Plist`, `WindowsCommand`.
 - `DiskAnalyzerService`, `DuplicateService`.
-- `ProfileService`, `ExclusionService`, `CookieKeepService`, `ScheduleService` (next due run, smart cleaning check).
+- `ProfileService`, `ExclusionService`, `CookieKeepService`.
 
 Validation and permission checks live in the business layer; errors are `BusinessException(message, field)`.
 
@@ -235,10 +246,22 @@ files skipped).
 
 Applications: Microsoft Teams, Discord, Slack, Spotify, Zoom caches. Developer (not selected by default): NuGet HTTP cache, npm cache,
 pip cache, Yarn cache, VS Code caches and logs; macOS also Xcode DerivedData, CoreSimulator caches, Homebrew cache, CocoaPods cache.
-Thix apps (the family twist): old logs (older than 14 days) and left-over update downloads of the installed Thix apps.
+Thix apps (the family twist): old logs (older than 14 days) and left-over update downloads of the installed Thix apps – two data-driven
+cleaners ("Alte Protokolle" `Thix*/logs`, "Update-Reste" `Thix*/updates` older than a day) instead of one per app, so every installed Thix
+app is found without code per app (ThixInstall's machine agent in ProgramData is not covered).
 
 macOS, user: user caches (`~/Library/Caches`), logs (`~/Library/Logs`), crash reports (`DiagnosticReports`), Trash, old installers in
 Downloads (`*.dmg`, `*.pkg` older than 30 days, not selected, Caution), recent items (Caution), clipboard (None); admin: DNS cache (None).
+
+Details of the clean as built:
+
+- The ids: `browser.<browser>.<cache|cookies|history|session>`, `win.system.*`, `mac.system.*`, `app.*`, `dev.*`, `thix.logs`,
+  `thix.updates`; the tree's categories follow the enum `Category` (System, Browser, Programme, Entwickler, Datenschutz, Thix-Apps).
+- A browser database with a non-empty `-wal` or `-journal` next to it is skipped ("noch geöffnet") instead of being merged: the browser was
+  not closed cleanly, and this never risks a database. Safari's cookies (`Cookies.binarycookies`, not SQLite) are not cleaned.
+- The recycle bin of Windows is `$Recycle.Bin` on every fixed drive – on a real computer only this user's SID folder.
+- Scheduled runs never prompt: administrator cleaners are skipped without the rights; a profile without "Quiet" additionally opens its
+  result in the window.
 
 ## Registry (Windows) and app leftovers (macOS)
 
@@ -247,9 +270,31 @@ Registry issue types (each with a risk and the reason it is an issue): missing s
 MUI cache entries of missing programs, unused file extensions (no handler, Caution), broken shortcuts in Start menu / desktop (file items).
 Fixing writes the backup first (snapshot + `registry.reg`).
 
+Careful by rule – in doubt nothing is a problem:
+
+- **"Missing" is certain or nothing** (`ProgramPaths`): only `X:\…` on a fixed drive of the machine, outside the Windows folder, not a host
+  program (rundll32, msiexec, regsvr32, cmd, powershell …), not behind a link, and the nearest existing folder above it can be read. RunOnce
+  is not scanned (its entries are transient).
+- **Unused file extensions:** only the user's own (`HKCU\Software\Classes\.ext`), never `HKLM\SOFTWARE\Classes`; an extension stays when the
+  machine knows it (HKLM), the person chose or used a program for it (FileExts UserChoice / OpenWithList / OpenWithProgids), or it has any
+  value besides an empty default (content type, perceived type), a verb, ShellNew or any key besides an OpenWithProgids naming only gone
+  handlers.
+- **Broken shortcuts:** the user's Start menu (recursive), the Start menu of all users (recursive, administrator rights) and the user's
+  desktop (top only); the public desktop is not read.
+- **Obsolete uninstall entries:** only when the uninstaller, its folder, the install location (when given) and the DisplayIcon (when given)
+  are all certainly gone; entries of Windows Installer (msiexec), system components, updates (ParentKeyName / ReleaseType) and nameless ones
+  are never touched; removing one also obeys the policy `DisableUninstall`.
+- **Recheck:** every chosen problem is read again right before the fix; what is no problem any more (or does not lie where problems of its
+  kind lie) is skipped "Kein Problem mehr – übersprungen.". The policy `DisableRegistryCleaner` refuses the whole fix.
+- The page chooses the safe problems after a scan; the "Vorsicht" ones (shared DLLs, extensions) are not chosen.
+
 App leftovers (macOS): folders and files named after a bundle id (`com.vendor.app`) in `~/Library/Application Support`, `Caches`,
 `Preferences` (`*.plist`), `Containers`, `Saved Application State`, `HTTPStorages`, `WebKit`, `Logs`, `LaunchAgents` whose app is not
 installed (`/Applications`, `~/Applications`, Spotlight `mdfind kMDItemCFBundleIdentifier`). Never `com.apple.*`. Caution; backed up.
+Besides the installed apps' own ids, a helper of an installed app (`com.x.App.*`), any app of the same vendor (the first two parts of the
+bundle id) and an app whose name is the last part count as installed; the system's LaunchAgents / LaunchDaemons count as installed
+helpers; when Spotlight is missing or fails, nothing is reported. A helper's files (`com.x.App.helper.plist`) join their app's group. The
+page chooses every place by default (all goes into the backup); its action is "Ausgewählte entfernen".
 
 ## Startup, programs, software updates
 
@@ -264,6 +309,27 @@ installed (`/Applications`, `~/Applications`, Spotlight `mdfind kMDItemCFBundleI
 - Software updates: `winget upgrade` (Windows), `brew outdated --json=v2` and `mas outdated` (macOS, when installed); update one or all
   ("Aktualisieren", `None`); "Nicht verfügbar" when the tool is missing.
 
+Details as built:
+
+- Startup: scheduled tasks below `\Microsoft\Windows\` (tasks of Windows itself) are left out, only tasks with a log-on trigger are listed
+  (read only). The impact is an estimate (Task Manager measures it): missing program → none; known heavy names (Teams, Discord, Steam,
+  OneDrive, Spotify …) high; small helpers (SecurityHealth, Realtek, the Thix apps …) low; else by the size of the program (≥ 50 MB high,
+  ≥ 5 MB medium). The publisher: Windows – the publisher of the uninstall entry whose folder holds the program, "Microsoft Corporation" for
+  the Windows folder and Microsoft paths, else (only on this computer) the company of the file's version information; macOS – the vendor
+  part of the bundle id / label ("com.spotify.webhelper" → "Spotify").
+- Programs: the Windows uninstall runs through PowerShell `Start-Process -Wait` (`powershell -NoProfile -NonInteractive -EncodedCommand …`)
+  instead of starting the uninstaller directly: like Windows' own "Apps" page it uses the shell, so an uninstaller that needs administrator
+  rights asks for them itself and shows its window, and the run waits for it; it is recorded as a `Program` item (`None`); exit codes
+  3010 / 1641 count as done ("Neustart"), 1223 as declined. "Eintrag entfernen" only for orphaned entries (neither the folder nor the
+  uninstaller exists). A macOS app in `/Applications` is removed through the elevated helper (its files may belong to root; a half-moved
+  bundle would break the app), apps in `~/Applications` as the user; its leftovers (`LeftoverService.ForBundle`) go only when the bundle is
+  gone. Protected: ThixCleaner itself, the apps of macOS (`com.apple.*` except Apple's App Store apps such as Xcode, Pages …), entries with
+  `NoRemove=1`.
+- The policy `DisableUpdates` is about ThixCleaner's own updates and does not block software updates; `DisableUninstall` blocks uninstalling
+  and removing entries in the business layer.
+- `software-updates.json` in the data folder keeps the last search (written through `Machine.Files`): the page shows it when it opens, the
+  health check reads it.
+
 ## Disk analyzer and duplicates
 
 - Disk analyzer (Speicher): a drive or folder; categories by extension (Bilder, Musik, Videos, Dokumente, Archive, Installationsdateien,
@@ -271,13 +337,32 @@ installed (`/Applications`, `~/Applications`, Spotlight `mdfind kMDItemCFBundleI
 - Duplicates: folders, criteria (name, size, date, content = SHA-256 after size match), minimum size, skip hidden/system; groups; select
   "alle außer der neuesten / ältesten"; remove (revertible).
 
+Details as built:
+
+- **System files** (attribute System: `pagefile.sys`, `hiberfil.sys`, "System Volume Information", macOS `sleepimage`) are never removed by
+  the disk analyzer, on top of SafetyGuard (which allows files directly below a chosen drive); `DiskEntry.Protection` says why. The scanned
+  drive or folder itself is never removed (it is the allowed area of SafetyGuard).
+- Speicher and Duplikate do **not** start the elevated helper: what needs administrator rights (e.g. `C:\Windows\MEMORY.DMP` when the
+  Windows folder is analyzed) becomes a skipped item "Administratorrechte nötig." – the cleaners of "Reinigung" are the place for those.
+- A scan of "/" on macOS leaves out the roots of the other drives below it (`/Volumes/…`) and `/System/Volumes` (the data volume shows the
+  same files as `/Users` through firmlinks and would count twice); the result names them.
+- Duplicates compare the content in two steps after the size match – the SHA-256 of the first 64 KB, then of the whole file (streamed) only
+  where the first block matched. A search refuses folders that lie inside each other ("ein Ordner genügt") and the date as the only
+  criterion; empty files are always left out; folders in a protected tree are not entered. Before a file is removed it must be unchanged
+  since the search and another copy of its group must still be there, unchanged and not chosen – a whole group is never chosen.
+
 ## Profiles, exclusions, cookies, schedule
 
 - Profiles (Reinigungsprofile): which cleaners, own folders, exclusions, schedule. The default profile "Standard" is the cleaner defaults.
 - Global exclusions and the cookie keep list.
 - Schedule: the tray process runs a due profile (also missed ones after start-up, at most once), "Quiet" shows only a notification.
+  Schedules belong to the profiles: Einstellungen › Zeitplan has none of its own – it holds this device's profile (`DefaultProfileId`), the
+  smart cleaning with its threshold and the list of the profiles that run by themselves with a button to "Profile".
 - Smart cleaning: at most daily, a quick scan of the default profile; above the threshold a notification "1,2 GB können bereinigt werden".
-- Command line: `--clean [profile]` (headless run, exit code), `--health-check`, `--elevated-job <file>`.
+- Command line: `--clean [profile]` (headless run, exit code 0 / 1 errors / 2 arguments or profile / 3 cancelled), `--health-check`,
+  `--elevated-job <file>`.
+- Deleting backups ("Sicherung löschen" of a run, "Alle Sicherungen löschen", "Sicherungen freigeben" of the overview) stays possible under
+  LockConfiguration and RequireBackup: deleting a backup is no configuration and removes nothing of the computer.
 
 ## ThixCloud (MatCloud)
 
@@ -291,17 +376,32 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
 
 1. **Übersicht** – Zustandsprüfung: one button "Zustand prüfen", then tiles Datenschutz, Speicherplatz, Geschwindigkeit, Sicherheit with
    what was found, "Alles bereinigen" (the default profile's safe part) and links into the pages; last run, backups (size, "freigeben").
+   Geschwindigkeit counts the programs that start with the computer (worth a look when a heavy one starts or a program is gone), Sicherheit
+   the outdated programs of the last search on "Software-Updates" ("Nicht geprüft" until there was one).
 2. **Reinigung** – the cleaner tree (category › group › cleaner, check boxes, risk and revert badges), profile chooser, "Analysieren",
    result table (toolbar: search, filter category, sort size/name; pagination), "Reinigen" with the confirmation (sizes, backup, Endgültig).
-3. **Registry** (Windows only) / **App-Reste** (macOS only) – scan, issue table with toolbar, select, "Ausgewählte beheben".
+   The revert badge: "Teilweise" and "Endgültig" are words (chips); "Rückgängig möglich" – the usual case – is a quiet mark (an icon) with
+   its words in the tool tip and for screen readers, explained by a legend at the top of the tree (with the words on every row the rows did
+   not fit). The confirmation is a sheet over the page (`CleanConfirmSheet`: the same look, Esc cancels); the tray's "Jetzt reinigen" uses
+   the general `ConfirmDialog`.
+3. **Registry** (Windows only) / **App-Reste** (macOS only) – scan, issue table with toolbar, select, "Ausgewählte beheben" (App-Reste:
+   "Ausgewählte entfernen"), a confirmation card (count, backup, administrator prompt), the result with "Rückgängig machen".
 4. **Autostart** – list with toolbar (filter Quelle/Status), detail with Aktivieren/Deaktivieren, Im Ordner zeigen, <gap> Löschen.
-5. **Programme** – list with toolbar, detail (facts), Deinstallieren, Eintrag entfernen.
-6. **Software-Updates** – list of outdated programs, Aktualisieren / Alle aktualisieren.
-7. **Speicher** – disk analyzer.
-8. **Duplikate** – duplicate finder.
+5. **Programme** – list with toolbar, detail (facts; on macOS a tab "Reste"), Deinstallieren, Eintrag entfernen.
+6. **Software-Updates** – list of outdated programs with check boxes, Aktualisieren / Alle aktualisieren.
+7. **Speicher** – disk analyzer: drive cards (`SegmentedBar` Belegt / Frei with their words and sizes) and a folder card (path field with
+   the system's folder picker beside it, "Analysieren" for a typed path), the scan with progress, then tabs Kategorien (one horizontal bar per
+   category in the data palette, "Sonstige" quiet grey and last – `CategoryBars` instead of the column `BarChart`, whose axis shows plain
+   counts) | Größte Ordner | Größte Dateien with "Im Ordner zeigen" and "Entfernen".
+8. **Duplikate** – duplicate finder: the search form is its own view ("Suche ändern" goes back, "Zum Ergebnis" returns); the groups with a
+   "Bleibt" / "Wird entfernt" word per file; the selection helpers ("alle außer der neuesten / ältesten / im ersten Ordner", "Auswahl
+   aufheben") are one button "Auswählen" with a menu, so the row of actions fits one line.
 9. **Verlauf** – runs (toolbar: search, filter Art/Gerät/Sicherung, sort; pagination); detail with tabs **Übersicht** (facts, "Rückgängig
    machen", "Protokoll exportieren", "Sicherung öffnen", <gap> "Sicherung löschen") | **Elemente** (items with toolbar, check boxes,
-   "Ausgewählte wiederherstellen") | **Protokoll** (the log).
+   "Ausgewählte wiederherstellen") | **Protokoll** (the log). The filter "Sicherung" offers the backup states of the model; the items are
+   filtered by Ergebnis, where "Wiederherstellbar" is one of the choices. "Im Verlauf ansehen" of every page and the notification open
+   the run's detail (`MainWindow.ShowRun`). On the demo computer an exported protocol and "Sicherung öffnen" stay in memory (the message
+   says so).
 10. **Profile** – list page + create/update page (tabs Allgemein | Bereiche | Eigene Ordner | Ausnahmen | Zeitplan) with delete.
 11. **Einstellungen** – tabs Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. Ausnahmen and
     Cookies are list + create/update with delete (CRUD rule).
@@ -313,7 +413,7 @@ does not apply (Windows-only things on macOS and vice versa, the time of a sched
 only from MatDesktop's theme; several instances of a control on one page must work.
 
 Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzte Reinigung rückgängig machen, ThixCleaner öffnen, Beenden.
-Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig").
+Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig"; a click opens the run in Verlauf).
 
 ## Build structure and ownership
 
@@ -327,7 +427,7 @@ tests/ThixCleaner.Tests
 Extension points that keep parallel work apart: `static partial class Texts` (one file per area; Texts.cs has `Texts.Of(value)` for every
 enum of the models and `BackupLine(run)`), `static partial class DemoMachine` (one seed file per area implementing one of the partial
 methods `SeedClean`, `SeedRegistry`, `SeedLeftovers`, `SeedStartup`, `SeedPrograms`, `SeedUpdates`, `SeedDisk`, `SeedDuplicates` with a
-`DemoBuilder`, and `SeedHistory(DemoHistory)` for runs), `static partial class CleanerCatalog` (`AddDefinitions`; the starter set is in
+`DemoBuilder`, and `SeedHistory(DemoHistory)` for runs), `static partial class CleanerCatalog` (`AddDefinitions`; the catalog is in
 CleanerCatalog.Definitions.cs), `RevertService.RegisterHandler`, every page has `public static IEnumerable<SnapshotScene> Scenes()` in its
 own file (Snapshot.cs only lists the pages), one test file per area.
 

@@ -17,7 +17,7 @@ namespace ThixCleaner.Core.Business;
 /// command – it cannot be undone. "Eintrag entfernen" removes an orphaned entry (its folder and its uninstaller are gone) into the backup.
 ///
 /// macOS: the app bundles in /Applications (one level of sub folders too) and ~/Applications with the facts of their Info.plist and their size.
-/// "Deinstallieren" moves the bundle and its leftovers in ~/Library (named after the bundle id) into the backup – revertible; a bundle in
+/// "Deinstallieren" moves the bundle and its leftovers in ~/Library (<see cref="LeftoverService.ForBundle"/>) into the backup – revertible; a bundle in
 /// /Applications goes through the elevated helper (it may belong to root).
 ///
 /// Every removal is a run of kind Programs; the policy DisableUninstall refuses all of it.
@@ -48,10 +48,6 @@ public static class ProgramService
         "com.apple.configurator.ui",
     ];
 
-    /// <summary>Where the leftovers of an app lie in ~/Library (names of folders below the library, or known folders).</summary>
-    private static readonly string[] LeftoverFolders =
-        ["Application Support", "Caches", "Preferences", "Containers", "Saved Application State", "HTTPStorages", "WebKit", "Logs", "LaunchAgents"];
-
     // ---- Reading --------------------------------------------------------------------------------------------------
 
     /// <summary>The installed programs of the machine, by name.</summary>
@@ -76,35 +72,18 @@ public static class ProgramService
             .Select(program => (MachinePath.Normalize(program.InstallLocation), program.Publisher))];
     }
 
-    /// <summary>The leftovers of a macOS app in ~/Library (named after its bundle id; never one of Apple's).</summary>
+    /// <summary>
+    /// The leftovers of a macOS app in ~/Library: what <see cref="LeftoverService.ForBundle"/> finds for its bundle id (named after it or one of its
+    /// helpers "bundleId.*"; never one of Apple's, never ThixCleaner's).
+    /// </summary>
     public static IReadOnlyList<ProgramLeftover> LeftoversOf(InstalledProgram program)
     {
-        var id = program.BundleId;
-        if (!Machine.IsMacOS || id.Length == 0 || id.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase) || Machine.Paths[KnownFolder.Library] is not { } library)
+        if (!Machine.IsMacOS || program.BundleId.Length == 0)
         {
             return [];
         }
 
-        var leftovers = new List<ProgramLeftover>();
-        foreach (var folder in LeftoverFolders.Select(name => MachinePath.Combine(library, name)).Where(Machine.Files.FolderExists))
-        {
-            List<FileEntry> entries;
-            try
-            {
-                entries = [.. Machine.Files.List(folder)];
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            foreach (var entry in entries.Where(entry => IsNamedAfter(entry.Name, id)))
-            {
-                leftovers.Add(new ProgramLeftover(entry.Path, folder, entry.IsFolder, entry.IsFolder ? Machine.Files.SizeOf(entry.Path) : entry.Length));
-            }
-        }
-
-        return leftovers;
+        return [.. LeftoverService.ForBundle(program.BundleId).Items.Select(item => new ProgramLeftover(item.Path, item.Root, item.IsFolder, item.Bytes))];
     }
 
     // ---- Removing -------------------------------------------------------------------------------------------------
@@ -544,10 +523,6 @@ public static class ProgramService
     }
 
     private static bool IsBundle(string path) => MachinePath.GetExtension(path).Equals(".app", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>"com.spotify.client", "com.spotify.client.plist", "com.spotify.client.savedState" – never "com.spotify.clientx".</summary>
-    private static bool IsNamedAfter(string name, string bundleId) =>
-        name.Equals(bundleId, StringComparison.OrdinalIgnoreCase) || name.StartsWith(bundleId + ".", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<FileEntry> SafeList(string folder)
     {

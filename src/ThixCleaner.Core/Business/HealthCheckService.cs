@@ -5,9 +5,9 @@ namespace ThixCleaner.Core.Business;
 
 /// <summary>
 /// "Zustand prüfen" (the overview): one analysis of the privacy cleaners (cookies, history, recent documents) and of the safe part of this device's
-/// profile, read as four areas – Datenschutz (the traces found), Speicherplatz (what the safe part frees), Geschwindigkeit and Sicherheit. The last
-/// two are filled by the features that know them (startup entries, outdated programs) through <see cref="AddSpeed"/> and <see cref="AddSecurity"/>;
-/// without them they stay "Nicht geprüft". Nothing is changed. "Alles bereinigen" (<see cref="CleanAllAsync"/>) cleans the safe part: the cleaners
+/// profile, read as four areas – Datenschutz (the traces found), Speicherplatz (what the safe part frees), Geschwindigkeit (the startup entries) and
+/// Sicherheit (the outdated programs of the last search for updates; "Nicht geprüft" when there was none) – the last two in
+/// HealthCheckService.Checks.cs. Nothing is changed. "Alles bereinigen" (<see cref="CleanAllAsync"/>) cleans the safe part: the cleaners
 /// of the profile that are safe and can be reverted.
 /// </summary>
 public static partial class HealthCheckService
@@ -38,8 +38,8 @@ public static partial class HealthCheckService
         };
         report.Privacy = PrivacyOf(scan.Only(privacy.Select(cleaner => cleaner.Id)));
         report.Space = SpaceOf(report.SafePart);
-        AddSpeed(report);
-        AddSecurity(report);
+        AddSpeed(report, cancellationToken);
+        AddSecurity(report, cancellationToken);
         return report;
     }
 
@@ -47,11 +47,11 @@ public static partial class HealthCheckService
     public static Task<CleanResult> CleanAllAsync(HealthReport report, CleanOptions? options = null, CancellationToken cancellationToken = default) =>
         CleanService.CleanAsync(report.SafePart, (options ?? new CleanOptions()) with { Trigger = RunTrigger.HealthCheck }, cancellationToken);
 
-    /// <summary>"Geschwindigkeit": the feature of the startup entries fills it (else "Nicht geprüft").</summary>
-    static partial void AddSpeed(HealthReport report);
+    /// <summary>"Geschwindigkeit": the startup entries (HealthCheckService.Checks.cs).</summary>
+    static partial void AddSpeed(HealthReport report, CancellationToken cancellationToken);
 
-    /// <summary>"Sicherheit": the feature of the software updates fills it (else "Nicht geprüft").</summary>
-    static partial void AddSecurity(HealthReport report);
+    /// <summary>"Sicherheit": the outdated programs of the last search for updates (HealthCheckService.Checks.cs).</summary>
+    static partial void AddSecurity(HealthReport report, CancellationToken cancellationToken);
 
     /// <summary>A cleaner of "Alles bereinigen": safe, revertible, files or the recycle bin.</summary>
     public static bool IsSafe(CleanerDefinition cleaner) =>

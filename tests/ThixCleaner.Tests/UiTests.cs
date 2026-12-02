@@ -109,22 +109,33 @@ public sealed class UiTests
     }
 
     [AvaloniaFact]
-    public void Every_section_that_is_not_built_yet_shows_its_title_and_its_empty_state()
+    public void Every_section_shows_its_title_and_the_search_pages_say_what_they_do_before_they_start()
     {
         using var data = new TestData();
         var window = Open();
-        var stubs = new (Section Section, string Heading, string Empty)[]
+        var headings = new (Section Section, string Heading)[]
         {
-            (Section.Registry, RegistryPage.Heading, RegistryPage.EmptyText),
-            (Section.Leftovers, LeftoversPage.Heading, LeftoversPage.EmptyText),
+            (Section.Overview, OverviewPage.Heading), (Section.Clean, CleanPage.Heading), (Section.Registry, RegistryPage.Heading),
+            (Section.Leftovers, LeftoversPage.Heading), (Section.Startup, StartupPage.Heading), (Section.Programs, ProgramsPage.Heading),
+            (Section.SoftwareUpdates, SoftwareUpdatesPage.Heading), (Section.Disk, DiskPage.Heading), (Section.Duplicates, DuplicatesPage.Heading),
+            (Section.History, HistoryPage.Heading), (Section.Profiles, ProfilesPage.Heading),
         };
-        foreach (var (section, heading, empty) in stubs)
+        foreach (var (section, heading) in headings)
         {
             window.Show(section);
             Settle(window);
-            var texts = Texts(window);
-            Assert.Contains(heading, texts);
-            Assert.Contains(empty, texts);
+            Assert.Contains(heading, Texts(window));
+        }
+
+        // no stub is left: a page that searches says before its first search what the search does
+        foreach (var (section, empty) in new[]
+                 {
+                     (Section.Registry, RegistryPage.EmptyText), (Section.Leftovers, LeftoversPage.EmptyText), (Section.SoftwareUpdates, SoftwareUpdatesPage.EmptyText),
+                 })
+        {
+            window.Show(section);
+            Settle(window);
+            Assert.Contains(empty, Texts(window));
         }
 
         // the section of the other system has a page, but no item in the menu

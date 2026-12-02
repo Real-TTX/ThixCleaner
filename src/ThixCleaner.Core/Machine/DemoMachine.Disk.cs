@@ -88,9 +88,10 @@ public static partial class DemoMachine
         demo.File(MachinePath.Combine(documents, "Handy-Sicherung 2024.zip"), 11_800 * MB, 330);
         demo.Junk(MachinePath.Combine(documents, "Steuer 2025"), 24, 380 * MB, "Beleg-{0}.pdf", 20, 60);
         demo.File(MachinePath.Combine(profile, @"AppData\Local\Docker\wsl\disk\docker_data.vhdx"), 38 * GB, 2);
-        demo.Junk(MachinePath.Combine(demo.Path(KnownFolder.ProgramFilesX86), @"Steam\steamapps\common\Cyberpunk 2077\archive\pc\content"), 24, 64 * GB,
+        // a game of GOG Galaxy (not Steam: Steam's folder is gone on purpose – its uninstall entry, Run value and shortcut are orphans of the demo)
+        demo.Junk(MachinePath.Combine(demo.Path(KnownFolder.ProgramFilesX86), @"GOG Galaxy\Games\Cyberpunk 2077\archive\pc\content"), 24, 64 * GB,
             "basegame_{0}.archive", 200, 200);
-        demo.File(MachinePath.Combine(demo.Path(KnownFolder.ProgramFilesX86), @"Steam\steam.exe"), 4 * MB, 30);
+        demo.File(MachinePath.Combine(demo.Path(KnownFolder.ProgramFilesX86), @"GOG Galaxy\GalaxyClient.exe"), 4 * MB, 30);
 
         // the page file and the hibernation file: in use, system files – never removed
         demo.File(@"C:\pagefile.sys", 8 * GB, 0.5, attributes: FileAttributes.Hidden | FileAttributes.System);
@@ -116,8 +117,16 @@ public static partial class DemoMachine
         demo.File(MachinePath.Combine(documents, "iPhone-Sicherung 2024.zip"), 11_800 * MB, 330);
         demo.Junk(MachinePath.Combine(documents, "Steuer 2025"), 24, 380 * MB, "Beleg-{0}.pdf", 20, 60);
         demo.File(MachinePath.Combine(demo.Path(KnownFolder.Containers), "com.docker.docker/Data/vms/0/data/Docker.raw"), 38 * GB, 2);
+        // Docker Desktop is installed (its container is no app leftover)
+        demo.Text(MachinePath.Combine(demo.Path(KnownFolder.Applications), "Docker.app/Contents/Info.plist"), InfoPlist("com.docker.docker", "Docker", "4.36.0", "Docker"), 40);
+        demo.File(MachinePath.Combine(demo.Path(KnownFolder.Applications), "Docker.app/Contents/MacOS/Docker"), 2 * MB, 40);
         demo.Junk(MachinePath.Combine(demo.Path(KnownFolder.Library), "Developer/Xcode/iOS DeviceSupport/iPhone15,2 18.1 (22B83)/Symbols"), 40, 6800 * MB,
             "dyld_shared_cache_{0}", 60, 60);
+
+        // macOS itself takes its space on the system volume (counted, never removable)
+        demo.File("/System/Library/dyld/dyld_shared_cache_arm64e", 4300 * MB, 300);
+        demo.File("/System/Library/dyld/dyld_shared_cache_x86_64", 3100 * MB, 300);
+        demo.File("/System/Library/Fonts/Apple Color Emoji.ttc", 190 * MB, 300);
 
         // the sleep image: a system file in a protected tree
         demo.File("/private/var/vm/sleepimage", 8 * GB, 0.5, attributes: FileAttributes.System);

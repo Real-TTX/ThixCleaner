@@ -14,7 +14,8 @@ namespace ThixCleaner.Pages;
 /// <summary>
 /// The steps the pages Registry and App-Reste share (find → choose → confirm → run → result with "Rückgängig machen"): the check box of a row,
 /// the panel while something works, the card of the confirmation and of the result with its notes, and the picture of a page of the other
-/// system on its demo computer. One code base for both pages; nothing static but the scene helper.
+/// system on its demo computer. One code base for both pages; nothing static but the scene helper. <see cref="ShowInHistory"/> ("Im Verlauf
+/// ansehen") serves the clean and overview pages too.
 /// </summary>
 internal static class ReviewSteps
 {
@@ -31,6 +32,23 @@ internal static class ReviewSteps
 
         Log.Error("A step of the page Registry / App-Reste failed", exception);
         return $"Das hat nicht geklappt: {exception.Message}";
+    }
+
+    /// <summary>"Im Verlauf ansehen": the run of the page in its detail (without one the list of "Verlauf").</summary>
+    public static void ShowInHistory(Control page, CleanRun? run)
+    {
+        if (Ui.WindowOf(page) is not MainWindow window)
+        {
+            return;
+        }
+
+        if (run is not null)
+        {
+            window.ShowRun(run.Id);
+            return;
+        }
+
+        window.Show(Section.History);
     }
 
     /// <summary>The check box of a row (its words are the name for screen readers).</summary>
@@ -150,6 +168,7 @@ internal static class ReviewSteps
             {
                 previous = Machine.Current;
                 Machine.UseDemo(platform);
+                window.ShowMachine();
             }
 
             show(window);
@@ -162,6 +181,7 @@ internal static class ReviewSteps
                 {
                     Machine.Use(previous);
                     previous = null;
+                    window.ShowMachine();
                 }
             },
         };

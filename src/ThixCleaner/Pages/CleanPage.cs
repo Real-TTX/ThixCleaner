@@ -111,7 +111,7 @@ public sealed class CleanPage : UserControl, IPage
         _again.Click += async (_, _) => await AnalyseAsync();
         _clean.Click += async (_, _) => await CleanAsync();
         _cancel.Click += (_, _) => _work?.Cancel();
-        _history.Click += (_, _) => (Ui.WindowOf(this) as MainWindow)?.Show(Section.History);
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _done);
         _undo.Click += async (_, _) => await UndoAsync();
         var actions = new ActionBar { Children = { _analyse, _clean, _again, _reanalyse, _history, _undo, _cancel } };
         _root.Children.Add(PageLayout.List(Heading, Intro, toolbar: null, _message, body, actions));

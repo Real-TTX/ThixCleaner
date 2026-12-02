@@ -39,7 +39,9 @@ public static class SampleData
             {
                 Name = BrowserProfile,
                 Description = "Nur die Caches der Browser – täglich um 7 Uhr, ganz leise.",
-                SelectedCleanerIds = [.. CleanerCatalog.All.Where(cleaner => cleaner.Category == Category.Browser).Select(cleaner => cleaner.Id)],
+                SelectedCleanerIds = [.. CleanerCatalog.All
+                    .Where(cleaner => cleaner.Category == Category.Browser && cleaner.Id.EndsWith(".cache", StringComparison.Ordinal))
+                    .Select(cleaner => cleaner.Id)],
                 Schedule = new Schedule { Kind = ScheduleKind.Daily, Time = new TimeOnly(7, 0) },
                 Quiet = true,
             });

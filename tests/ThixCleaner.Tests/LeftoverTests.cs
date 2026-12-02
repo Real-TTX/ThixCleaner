@@ -35,7 +35,8 @@ public sealed class LeftoverTests : IDisposable
     {
         var groups = await LeftoverService.ScanAsync();
 
-        Assert.Equal(["com.example.Notes2", "com.oldvendor.PhotoTool", "com.skype.skype", "net.whatsapp.WhatsApp", "us.zoom.xos"], groups.Select(group => group.BundleId).Order());
+        // Zoom, Docker and the browsers of the Chromium family are installed on the demo: their data is no leftover
+        Assert.Equal(["com.example.Notes2", "com.oldvendor.PhotoTool", "com.skype.skype", "net.whatsapp.WhatsApp"], groups.Select(group => group.BundleId).Order());
         Assert.Equal(groups.OrderByDescending(group => group.Bytes).Select(group => group.BundleId), groups.Select(group => group.BundleId));
         var photoTool = groups.Single(group => group.BundleId == "com.oldvendor.PhotoTool");
         Assert.Equal("PhotoTool", photoTool.Name);
@@ -43,7 +44,8 @@ public sealed class LeftoverTests : IDisposable
         Assert.Contains(photoTool.Items, item => item.Path.EndsWith("com.oldvendor.PhotoTool.helper.plist", StringComparison.Ordinal));
         Assert.InRange(photoTool.Bytes, 520 * MB, 600 * MB);
         Assert.All(photoTool.Items, item => Assert.Equal(LeftoverService.FolderOf(item.Area), item.Root));
-        Assert.Equal("Zoom", groups.Single(group => group.BundleId == "us.zoom.xos").Name);
+        Assert.Equal("Zoom", LeftoverService.NameOf("us.zoom.xos"));
+        Assert.DoesNotContain(groups, group => group.BundleId is "us.zoom.xos" or "com.docker.docker" or "com.operasoftware.Opera" or "com.operasoftware.OperaGX");
         Assert.Equal("WhatsApp", groups[0].Name);
         Assert.Equal([LeftoverArea.Preferences, LeftoverArea.Containers, LeftoverArea.SavedApplicationState], groups[0].Areas);
 
@@ -69,7 +71,7 @@ public sealed class LeftoverTests : IDisposable
         Assert.Equal(chosen.Sum(group => group.Bytes), run.RemovedBytes);
         Assert.All(HistoryService.Items(run.Id), item => Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: true, CleanerId: LeftoverService.CleanerId }, item.Message));
         Assert.All(paths, path => Assert.Null(Files.Info(path)));
-        Assert.Equal(["com.example.Notes2", "net.whatsapp.WhatsApp", "us.zoom.xos"], (await LeftoverService.ScanAsync()).Select(group => group.BundleId).Order());
+        Assert.Equal(["com.example.Notes2", "net.whatsapp.WhatsApp"], (await LeftoverService.ScanAsync()).Select(group => group.BundleId).Order());
 
         var reverted = RevertService.RevertRun(run.Id);
 
@@ -166,7 +168,9 @@ public sealed class LeftoverTests : IDisposable
     {
         var spotify = LeftoverService.ForBundle("com.spotify.client");
         Assert.Equal("Spotify", spotify.Name);
-        Assert.Equal([LeftoverArea.Caches], spotify.Areas);
+        // Spotify is installed: everything it keeps in ~/Library (for its uninstall)
+        Assert.Equal([LeftoverArea.ApplicationSupport, LeftoverArea.Caches, LeftoverArea.Preferences, LeftoverArea.SavedApplicationState, LeftoverArea.HttpStorages],
+            spotify.Areas);
         Assert.True(spotify.Bytes > 800 * MB);
 
         var photoTool = LeftoverService.ForBundle("com.oldvendor.PhotoTool");
@@ -194,7 +198,7 @@ public sealed class LeftoverTests : IDisposable
         // the search: one group per app with its places, every place chosen
         PageWindow.Click(page.ScanButton);
         PageWindow.WaitUntil(window, () => !page.IsBusy);
-        Assert.Equal(5, page.Groups.Count);
+        Assert.Equal(4, page.Groups.Count);
         Assert.Equal(page.Groups.Select(group => group.Name), page.Table.Items.OfType<TableGroup>().Select(group => group.Title));
         var places = page.Groups.Sum(group => group.Items.Count);
         Assert.Equal(places, page.Table.Items.Count(item => item is not TableGroup));
@@ -228,7 +232,7 @@ public sealed class LeftoverTests : IDisposable
         PageWindow.WaitUntil(window, () => !page.IsBusy);
         Assert.Equal($"{photoTool.Items.Count} Orte wiederhergestellt.", page.Message.Text);
         Assert.All(photoTool.Items, item => Assert.NotNull(Files.Info(item.Path)));
-        Assert.Equal(5, page.Groups.Count);
+        Assert.Equal(4, page.Groups.Count);
         window.Close();
     }
 

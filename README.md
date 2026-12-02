@@ -6,40 +6,94 @@ Aufräumen und Pflegen für Windows und macOS (C#, Avalonia mit MatDesktop) – 
 Regeln der Thix-Apps. Die goldene Regel: **Nichts wird entfernt, ohne dass es im Verlauf steht – und standardmäßig kommt alles zuerst in eine
 Sicherung, damit du es zurückholen kannst.**
 
-> **Stand:** das Gerüst steht (Setup, Updates, Autostart, Infobereich, Cloud-Anmeldung, Selbsttest, Snapshots, CI) mit allen Bereichen des
-> Menüs als Platzhalter. Die Funktionen unten sind **geplant** (Entwurf: [`docs/DESIGN.md`](docs/DESIGN.md)) und entstehen Schritt für Schritt.
-> Das Logo ist noch ein Platzhalter.
+> **Stand:** alle Bereiche sind gebaut (Entwurf: [`docs/DESIGN.md`](docs/DESIGN.md)). Der macOS-Teil ist auf dem Demo-Mac und in der CI
+> getestet, aber noch nicht auf einem echten Mac ausprobiert.
 
-Geplant:
-
-- **Übersicht** mit Zustandsprüfung: Datenschutz, Speicherplatz, Geschwindigkeit und Sicherheit auf einen Blick, „Alles bereinigen“ *(geplant)*
-- **Reinigung**: temporäre Dateien, Papierkorb, Caches und Protokolle von Windows und macOS, Browser (Edge, Chrome, Brave, Vivaldi, Opera,
-  Firefox, Safari: Cache, Cookies außer den behaltenen, Verlauf, Sitzung – nie Passwörter, Formulardaten oder Lesezeichen), Apps (Teams,
-  Discord, Slack, Spotify, Zoom), Entwicklerwerkzeuge und die alten Protokolle der Thix-Apps *(geplant)*
-- **Registry** (Windows): verwaiste Einträge finden und beheben, jeder Wert wird vorher gesichert *(geplant)*
-- **App-Reste** (macOS): Ordner und Einstellungen von Apps, die nicht mehr installiert sind *(geplant)*
-- **Autostart**: was beim Anmelden mitstartet, aktivieren, deaktivieren, löschen – rückgängig machbar *(geplant)*
-- **Programme**: deinstallieren und verwaiste Einträge entfernen *(geplant)*
-- **Software-Updates**: veraltete Programme über winget (Windows) bzw. Homebrew und den App Store (macOS) aktualisieren *(geplant)*
-- **Speicher**: was den Platz belegt, nach Art, die größten Ordner und Dateien *(geplant)*
-- **Duplikate**: gleiche Dateien finden und die überflüssigen Kopien entfernen *(geplant)*
-- **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, **Rückgängig machen** aus der Sicherung *(geplant)*
-- **Profile**: welche Bereiche, eigene Ordner, Ausnahmen und ein Zeitplan *(geplant)*
+- **Übersicht – Zustandsprüfung:** ein Klick auf „Zustand prüfen“ zeigt Datenschutz (Cookies, Verlauf, zuletzt benutzte Dokumente),
+  Speicherplatz (was sich sicher freigeben lässt), Geschwindigkeit (was mit dem Computer startet, Programme mit hoher Auswirkung, Einträge
+  ohne Programm) und Sicherheit (die veralteten Programme der letzten Suche unter „Software-Updates“) – mit Links in die passenden Bereiche.
+  „Alles bereinigen“ nimmt nur den sicheren, rückgängig zu machenden Teil des Profils. Dazu die letzte Reinigung und wie viel Platz die
+  Sicherungen belegen („Sicherungen freigeben“).
+- **Reinigung:** alle Bereiche als Baum (Windows, macOS, Edge, Chrome, Brave, Vivaldi, Opera, Opera GX mit allen Profilen, Firefox, Safari,
+  Teams, Discord, Slack, Spotify, Zoom, Entwickler-Caches, Thix-Apps) mit „Vorsicht“, „Endgültig“ und dem Hinweis auf Administratorrechte;
+  „Analysieren“ zeigt jede Datei nur einmal, „Reinigen“ fragt vorher mit Größen, Sicherung bis wann, was endgültig ist und was übersprungen
+  wird. Danach: „Rückgängig machen“ oder „Im Verlauf ansehen“.
+- **Cookies und Verlauf:** per SQL in der Datenbank des Browsers – die Cookies der Domains unter „Cookies behalten“ bleiben, Firefox behält
+  seine Lesezeichen; die Datenbank kommt vorher in die Sicherung. Läuft der Browser, wird übersprungen (oder ThixCleaner bittet, ihn zu
+  schließen). Nie Passwörter, Formulardaten oder Lesezeichen.
+- **Papierkorb:** jede Datei kommt mit ihrem ursprünglichen Ort in die Sicherung; auf dem Mac geht sie beim Rückgängigmachen zurück in den
+  Papierkorb.
+- **Administratorrechte:** Windows-Temp, Update-Downloads, Übermittlungsoptimierung, Fehlerberichte und Speicherabbilder des Systems, der
+  DNS-Cache des Macs – alles in einem Auftrag mit einer einzigen Abfrage.
+- **Registry** (Windows): findet verwaiste Einträge – fehlende gemeinsame DLLs, ungültige Programmpfade, alte Deinstallations- und
+  Autostart-Einträge, den MUI-Cache entfernter Programme, ungenutzte Dateiendungen und defekte Verknüpfungen im Startmenü und auf dem Desktop.
+  Im Zweifel ist nichts ein Problem: Programme auf USB-Sticks oder Netzlaufwerken, im Windows-Ordner oder hinter rundll32/msiexec gelten nie als
+  fehlend. Vor dem Beheben kommt jeder Wert und Schlüssel als Schnappschuss und in `registry.reg` in die Sicherung; Einträge unter
+  HKEY_LOCAL_MACHINE behebt ein Hilfsprozess mit Administratorrechten (Windows fragt einmal). „Rückgängig machen“ stellt alles wieder her.
+- **App-Reste** (macOS): Ordner und Einstellungen von Apps, die nicht mehr installiert sind (Application Support, Caches, Preferences,
+  Containers, Saved Application State, HTTPStorages, WebKit, Logs, LaunchAgents), nach App gruppiert mit ihrer Größe. Nie etwas von Apple, von
+  installierten Apps (auch nicht außerhalb von „Programme“ – Spotlight wird gefragt) oder von ThixCleaner selbst; alles kommt zuerst in die
+  Sicherung.
+- **Autostart**: alles, was beim Anmelden mitstartet – Registry (Run, RunOnce, auch 32 Bit), Autostart-Ordner, geplante Aufgaben (nur
+  Anzeige) unter Windows; LaunchAgents, LaunchDaemons (nur Anzeige) und Anmeldeobjekte unter macOS. Mit Herausgeber, ob das Programm noch da
+  ist, und einer geschätzten Startauswirkung. Deaktivieren wie im Task-Manager (StartupApproved), Löschen in die Sicherung – beides im Verlauf
+  rückgängig machbar.
+- **Programme**: die installierten Programme mit Version, Herausgeber, Größe und Datum. „Deinstallieren“ startet unter Windows das
+  Deinstallationsprogramm des Herstellers (endgültig); „Eintrag entfernen“ räumt verwaiste Einträge weg (rückgängig machbar). Unter macOS kommen
+  die App und ihre Reste in ~/Library in die Sicherung.
+- **Software-Updates**: veraltete Programme über winget (Windows) bzw. Homebrew und – mit `mas` – den App Store (macOS) finden und einzeln,
+  ausgewählt oder alle aktualisieren. Ein Update lässt sich nicht rückgängig machen; das Protokoll steht im Verlauf.
+- **Speicher**: was den Platz belegt – je Laufwerk belegt und frei, dann nach Art (Bilder, Musik, Videos, Dokumente, Archive,
+  Installationsdateien, Programme, Sonstige), die größten Ordner (mit allem darin) und die größten Dateien; Verknüpfungen werden nie
+  verfolgt, nicht lesbare Ordner werden gezählt. „Im Ordner zeigen“ und „Entfernen“ – alles kommt zuerst in die Sicherung und lässt sich
+  rückgängig machen; Laufwerke, Systemordner, Programmordner und Systemdateien bleiben immer.
+- **Duplikate**: gleiche Dateien in mehreren Ordnern finden – nach Name, Größe, Datum und Inhalt (SHA-256, nur bei gleich großen Dateien),
+  mit Mindestgröße, versteckte und Systemdateien übersprungen; „Alle außer der neuesten / ältesten / im ersten Ordner“ auswählen, von jeder
+  Gruppe bleibt immer mindestens eine Datei; Entfernen in die Sicherung, „Rückgängig machen“.
+- **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
+  Art, Gerät und Sicherung. **Rückgängig machen** – den ganzen Lauf oder einzelne Elemente; ist ein Platz inzwischen belegt, kommt die Datei
+  daneben als „… (wiederhergestellt)“. Sicherung öffnen oder sofort löschen, Protokoll exportieren.
+- **Profile**: welche Bereiche, eigene Ordner (Muster, Unterordner, Mindestalter), Ausnahmen und ein Zeitplan (bei der Anmeldung, täglich,
+  wöchentlich, auf Wunsch leise). „Standard“ sind die Voreinstellungen und lässt sich nicht löschen. Jedes Gerät wählt sein eigenes Profil
+  für „Jetzt reinigen“.
+- **Einstellungen**: was in die Sicherung kommt (alles, nur Wichtiges, nichts), wie lange und wie groß; alle Sicherungen auf einmal löschen;
+  globale Ausnahmen und die Cookies, die bleiben sollen (eine eingetippte Adresse wird zur Domain); die intelligente Reinigung.
+- **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start), die smarte
+  Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
+  Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzte Reinigung rückgängig machen“.
+- **Kommandozeile:** `ThixCleaner --clean [Profil]` reinigt ohne Fenster (Exit-Code), `ThixCleaner --health-check` gibt die Zustandsprüfung aus.
 
 Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, und der Verlauf zeigt auch die
-Reinigungen deiner anderen Geräte *(geplant; die Anmeldung an der Cloud gibt es schon)*.
+Reinigungen deiner anderen Geräte.
 
-Bilder der Oberfläche kommen mit den Funktionen nach `docs/images`. Sie entstehen mit `ThixCleaner --snapshot docs/images` (hell und dunkel,
-auf einem Demo-Computer, ohne den echten Computer anzufassen).
+Bilder der Oberfläche entstehen mit `ThixCleaner --snapshot docs/images` (hell und dunkel, auf einem Demo-Computer, ohne den echten Computer
+anzufassen).
 
 ## Sicherheit zuerst
 
 - **Verlauf, Sicherung, Rückgängig:** jede Reinigung ist ein Lauf mit seinen Elementen und einem Protokoll. Dateien werden in die Sicherung
   verschoben, Registry-Werte vorher exportiert. Sicherungen laufen nach 7 Tagen oder ab 10 GB ab (einstellbar). Vor jeder Aktion steht, ob sie
-  sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“). *(geplant)*
+  sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“).
 - **Schutzregeln:** Laufwerkswurzeln, der Windows-Ordner, „Programme“, das Benutzerprofil selbst, die Systemordner von macOS und die Daten der
-  Thix-Apps werden nie angefasst; Verknüpfungen werden nie verfolgt. *(geplant)*
+  Thix-Apps (außer ihren alten Protokollen und Update-Resten) werden nie angefasst; Verknüpfungen werden nie verfolgt.
 - Bewusst **nicht** dabei: Laufwerk-Wiper, Ereignisprotokolle leeren, Prefetch reinigen, Passwörter, Formulardaten oder Lesezeichen löschen.
+
+### Was lässt sich rückgängig machen?
+
+Nicht alles – deshalb steht es vor jeder Aktion dabei:
+
+| Aktion | Rückgängig | Wie |
+|---|---|---|
+| Dateien und Ordner (Temp, Caches, Protokolle, Absturzberichte, Miniaturansichten, Duplikate, App-Reste, alte Installer, Speicher) | ja | zurück aus der Sicherung |
+| Papierkorb geleert | ja (mit Sicherung) | der Inhalt kommt mit seinem ursprünglichen Ort in die Sicherung; auf dem Mac zurück in den Papierkorb |
+| Browser-Cookies (außer den behaltenen), Browser-Verlauf | ja | die Datenbank des Browsers wird vorher gesichert und zurückgelegt (nur bei geschlossenem Browser) |
+| Registry-Werte und -Schlüssel (Windows) | ja | Schnappschuss und `.reg` vor dem Löschen, werden zurückgeschrieben |
+| Autostart-Eintrag deaktiviert oder gelöscht | ja | Windows: der `StartupApproved`-Wert bzw. der Registry-Wert wird gesichert; macOS: die LaunchAgent-Datei kommt in die Sicherung, Anmeldeobjekte werden wieder hinzugefügt – deaktiviert bleibt es auf dem Mac nur, solange die Sicherung lebt |
+| macOS-App deinstalliert (App und ihre Reste) | ja | App und Reste kommen in die Sicherung |
+| Windows-Programm mit seinem eigenen Deinstallationsprogramm entfernt | nein | das Deinstallationsprogramm des Herstellers lässt sich nicht umkehren |
+| Software-Update installiert (winget, Homebrew, App Store) | nein | kein Downgrade |
+| DNS-Cache geleert, Zwischenablage geleert | nein | da gibt es nichts aufzuheben |
+| Alles, was mit „Nichts sichern“ oder über der Grenze der Sicherung entfernt wurde | nein | steht im Verlauf als „ohne Sicherung“ |
 
 ## Installation
 
@@ -76,9 +130,9 @@ im Konfigurationsprofil `info.schmoldt.thixcleaner`:
 - `LockConfiguration` sperrt die Einstellungen, Profile, Ausnahmen und Cookies.
 - `DisableCloud` schaltet die Synchronisierung ab.
 - `DisableUpdates` schaltet die Updates ab.
-- `DisableRegistryCleaner` lässt die Registry nur anzeigen *(mit der Registry-Reinigung)*.
-- `DisableUninstall` verbietet das Deinstallieren *(mit den Programmen)*.
-- `RequireBackup` sichert immer alles vorher *(mit der Reinigung)*.
+- `DisableRegistryCleaner` lässt die Registry nur anzeigen.
+- `DisableUninstall` verbietet das Deinstallieren und das Entfernen von Deinstallations-Einträgen (auch in der Registry-Reinigung).
+- `RequireBackup` sichert immer alles vorher.
 
 ## Sync mit der ThixCloud
 
@@ -88,19 +142,19 @@ Die ThixCloud (MatCloud) ist die selbst betriebene Cloud der Thix-Apps. ThixClea
 der Seite der Cloud) oder mit Benutzername und Passwort. Das Passwort wird nie gespeichert, nur ein Geräte-Token (DPAPI unter Windows,
 Schlüsselbund unter macOS). Installiert ThixLauncher ThixCleaner, übernimmt ThixCleaner dessen Anmeldung.
 
-**Was abgeglichen wird** *(geplant)*: Profile, Ausnahmen, behaltene Cookies und die Zusammenfassungen der Reinigungen – nie ein Dateipfad.
+**Was abgeglichen wird:** Profile, Ausnahmen, behaltene Cookies und die Zusammenfassungen der Reinigungen – nie ein Dateipfad.
 Die zuletzt gemachte Änderung gewinnt, Gelöschtes verschwindet überall.
 
 ## Aufbau
 
 | Projekt | Inhalt |
 |---|---|
-| `src/ThixCleaner.Core` | Modelle, Business-Layer (statische Klassen: `SettingsService`, `SyncService`, `AccessPolicy`, `AutostartService`, `InstallService`, `UpdateService` … – die Reinigung folgt), Infrastruktur (`CleanerStore` mit SQLite, `SettingsStore`, `TokenStore`, `CloudClient` …) |
+| `src/ThixCleaner.Core` | Modelle, Business-Layer (statische Klassen: `ScanService`, `CleanService`, `HealthCheckService`, `RegistryScanService`, `LeftoverService`, `StartupService`, `ProgramService`, `SoftwareUpdateService`, `DiskAnalyzerService`, `DuplicateService`, `BackupService`, `RevertService`, `SyncService` …), die Maschine (echter Computer oder Demo-Computer im Speicher), Infrastruktur (`CleanerStore` mit SQLite, `SettingsStore`, `TokenStore`, `CloudClient` …) |
 | `src/ThixCleaner.Core/MatCloud` | Kopie des Vertrags von MatCloud. Wird hier nie bearbeitet. |
 | `src/ThixCleaner` | Avalonia-App mit MatDesktop: Hauptfenster, Seiten, Tabellen, Dialoge, Setup, Tray, Selbsttest, Snapshots |
 | `src/ThixCleaner/MatDesktop` | Kopie des Desktop-Toolkits aus MatDesign. Wird hier nie bearbeitet. |
-| `tests/ThixCleaner.Tests` | Setup, Autostart, Updates, Cloud-Anmeldung gegen eine Cloud im Speicher, Oberfläche hell und dunkel |
-| `branding/`, `tools/` | Logo (noch Platzhalter) und das Skript, das daraus PNG, ICO und ICNS macht |
+| `tests/ThixCleaner.Tests` | Setup, Autostart, Updates, Cloud-Anmeldung gegen eine Cloud im Speicher, Oberfläche hell und dunkel, Sicherung und Rückgängig, jede Funktion auf den Demo-Computern (Reinigung, Zustandsprüfung, Verlauf, Profile, Registry, App-Reste, Autostart, Programme, Software-Updates, Speicheranalyse und Duplikate) |
+| `branding/`, `tools/` | Logo (ein Besen mit zwei Funkeln auf einer Lime-Kachel) und das Skript, das daraus PNG, ICO und ICNS macht |
 
 ## Bauen
 

@@ -67,8 +67,8 @@ public sealed class OverviewPage : UserControl, IPage
         _cleanAll.Click += async (_, _) => await CleanAllAsync();
         _cancel.Click += (_, _) => _work?.Cancel();
         _undo.Click += (_, _) => Undo();
-        _history.Click += (_, _) => Navigate(Section.History);
-        _lastLink.Click += (_, _) => Navigate(Section.History);
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _cleaned);
+        _lastLink.Click += (_, _) => ReviewSteps.ShowInHistory(this, HistoryService.LastRun());
         _release.Click += async (_, _) => await ReleaseAsync();
         foreach (var button in new[] { _check, _cleanAll })
         {
@@ -116,12 +116,13 @@ public sealed class OverviewPage : UserControl, IPage
         LoadFoot();
     }
 
-    /// <summary>The picture: the overview after a check of the demo computer.</summary>
+    /// <summary>The picture: the overview after a check of the demo computer (where somebody searched for updates before).</summary>
     public static IEnumerable<SnapshotScene> Scenes() =>
     [
         new("main-overview", window =>
         {
             window.Show(Section.Overview);
+            SoftwareUpdateService.CheckAsync().GetAwaiter().GetResult();
             window.OverviewPage.ShowReport(HealthCheckService.Check());
         }),
     ];
@@ -494,7 +495,7 @@ public sealed class OverviewPage : UserControl, IPage
                 ? $"Wird mit „{(_area == HealthArea.Speed ? "Autostart" : "Software-Updates")}“ geprüft."
                 : section.Detail;
             ToolTip.SetTip(_detail, section.Lines.Count > 0 ? string.Join(Environment.NewLine, section.Lines) : null);
-            _state.Show(Texts.Of(section.State), Texts.ColorOf(section.State));
+            _state.Show(Texts.StateOf(section), Texts.ColorOf(section.State));
             // "Nicht geprüft" stands as the headline already
             _state.IsVisible = section.State != HealthState.NotChecked;
             NameIt(_detail.Text);

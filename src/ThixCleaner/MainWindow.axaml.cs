@@ -62,9 +62,8 @@ public partial class MainWindow : MatWindow
             e.Handled = true;
             HideToTray();
         };
-        ComputerName.Text = Core.Machines.Machine.ComputerName;
         ToolTip.SetTip(ComputerPanel, "Dieser Computer");
-        AutomationProperties.SetName(ComputerPanel, $"Computer: {Core.Machines.Machine.ComputerName}");
+        ShowComputer();
 
         foreach (var section in Enum.GetValues<Section>())
         {
@@ -73,14 +72,7 @@ public partial class MainWindow : MatWindow
         }
 
         var command = Ui.CommandKey.Name;
-        var menu = MenuSections;
-        for (var index = 0; index < menu.Count; index++)
-        {
-            var (icon, label) = NavOf(menu[index]);
-            var item = new MatNavItem(icon, label, KeyOf(index) is { } key ? $"{command}+{key}" : null);
-            _items[menu[index]] = item;
-            Sidebar.Items.Add(item);
-        }
+        BuildMenu();
 
         _items[Section.Settings] = new MatNavItem("settings", "Einstellungen", $"{command}+,");
         Sidebar.Settings = _items[Section.Settings];
@@ -237,6 +229,13 @@ public partial class MainWindow : MatWindow
 
     public void ShowOverview() => Show(Section.Overview);
 
+    /// <summary>Opens a run in "Verlauf" ("Im Verlauf ansehen" of the pages, the notification after a run), on a tab of its detail.</summary>
+    public void ShowRun(Guid runId, string? tab = null)
+    {
+        Show(Section.History);
+        HistoryPage.ShowRun(runId, tab);
+    }
+
     public void ShowSettings(string? tab = null)
     {
         Show(Section.Settings);
@@ -307,6 +306,48 @@ public partial class MainWindow : MatWindow
     };
 
     private T PageOf<T>(Section section) where T : Control => (T)_pages[section].Value;
+
+    /// <summary>The computer in the title bar.</summary>
+    private void ShowComputer()
+    {
+        ComputerName.Text = Core.Machines.Machine.ComputerName;
+        AutomationProperties.SetName(ComputerPanel, $"Computer: {Core.Machines.Machine.ComputerName}");
+    }
+
+    /// <summary>The sections of the machine in the menu, with their keys (the settings below the line stay).</summary>
+    private void BuildMenu()
+    {
+        foreach (var section in _items.Keys.Where(section => section != Section.Settings).ToList())
+        {
+            _items.Remove(section);
+        }
+
+        Sidebar.Items.Clear();
+        var menu = MenuSections;
+        for (var index = 0; index < menu.Count; index++)
+        {
+            var (icon, label) = NavOf(menu[index]);
+            var item = new MatNavItem(icon, label, KeyOf(index) is { } key ? $"{Ui.CommandKey.Name}+{key}" : null);
+            _items[menu[index]] = item;
+            Sidebar.Items.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// Shows the machine looked after now (the pictures draw a page of the other system on its demo computer, ReviewSteps.OnDemoOf): the title
+    /// bar names it and the menu has its sections (Registry or App-Reste).
+    /// </summary>
+    public void ShowMachine()
+    {
+        ShowComputer();
+        if (MenuSections.SequenceEqual(_items.Keys.Where(section => section != Section.Settings).Order()))
+        {
+            return;
+        }
+
+        BuildMenu();
+        Sidebar.Select(CurrentSection is { } current ? _items.GetValueOrDefault(current) : null);
+    }
 
     /// <summary>The window goes to the tray: the page shown stops what it does in the background (it starts again in <see cref="ShowFromTray"/>).</summary>
     private void HideToTray()

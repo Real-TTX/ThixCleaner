@@ -361,7 +361,11 @@ public sealed class CleanTests : IDisposable
         Assert.True(report.Privacy.Count > 50, report.Privacy.Headline);
         Assert.Contains("Cookies", report.Privacy.Detail, StringComparison.Ordinal);
         Assert.True(report.Space.Bytes > 100L * 1024 * 1024);
-        Assert.Equal(HealthState.NotChecked, report.Speed.State);
+        // Geschwindigkeit: the startup entries (heavy ones and some whose program is gone); Sicherheit: nobody searched for updates yet
+        var startup = StartupService.Summary();
+        Assert.Equal(HealthState.Attention, report.Speed.State);
+        Assert.Equal(startup.Enabled, report.Speed.Count);
+        Assert.Contains("ohne Programm", report.Speed.Detail, StringComparison.Ordinal);
         Assert.Equal(HealthState.NotChecked, report.Security.State);
         Assert.Equal("Nicht geprüft", report.Security.Headline);
         Assert.All(report.SafeCleanerIds, id => Assert.Equal(Risk.Safe, CleanerCatalog.ById(id)!.Risk));
@@ -370,7 +374,39 @@ public sealed class CleanTests : IDisposable
         var result = await HealthCheckService.CleanAllAsync(report);
         Assert.Equal(RunTrigger.HealthCheck, result.Run.Trigger);
         Assert.DoesNotContain(result.Items, item => item.Kind == RunItemKind.DatabaseRows);
-        Assert.True(HealthCheckService.Check().Space.Bytes < report.Space.Bytes / 4);
+
+        // after a search for updates the check names the outdated programs of that search (it never searches itself)
+        var updates = await SoftwareUpdateService.CheckAsync();
+        var calls = Commands.Calls.Count;
+        var after = HealthCheckService.Check();
+        Assert.True(after.Space.Bytes < report.Space.Bytes / 4);
+        Assert.Equal((HealthState.Attention, updates.Programs.Count), (after.Security.State, after.Security.Count));
+        Assert.Equal($"{updates.Programs.Count} Updates", after.Security.Headline);
+        Assert.DoesNotContain(Commands.Calls.Skip(calls), call => MachinePath.GetFileName(call.Program) is "winget" or "winget.exe" or "brew" or "mas");
+    }
+
+    [Fact]
+    public void The_security_of_the_health_check_is_the_last_search_for_updates_or_says_what_is_missing()
+    {
+        var winget = new UpdateToolState { Tool = UpdateTool.Winget, IsAvailable = true, Path = @"C:\winget.exe" };
+        var never = HealthCheckService.SecurityOf(null, [winget]);
+        Assert.Equal((HealthState.NotChecked, "Nicht geprüft"), (never.State, never.Headline));
+        Assert.Contains("Software-Updates", never.Detail, StringComparison.Ordinal);
+
+        var missing = HealthCheckService.SecurityOf(null, [winget with { IsAvailable = false, Path = null }]);
+        Assert.Equal((HealthState.NotChecked, "Nicht verfügbar"), (missing.State, missing.Headline));
+        Assert.StartsWith("winget ist nicht installiert", missing.Detail, StringComparison.Ordinal);
+
+        var checkedAt = AppClock.Now.AddDays(-2);
+        var current = HealthCheckService.SecurityOf(new UpdateCheck { CheckedAt = checkedAt, Tools = [winget] }, [winget]);
+        Assert.Equal((HealthState.Good, "Aktuell"), (current.State, current.Headline));
+
+        var programs = new[] { "Firefox", "Git", "Node.js", "VLC" }
+            .Select(name => new OutdatedProgram { Tool = UpdateTool.Winget, Id = name, Name = name, InstalledVersion = "1.0", AvailableVersion = "1.1" }).ToList();
+        var outdated = HealthCheckService.SecurityOf(new UpdateCheck { CheckedAt = checkedAt, Programs = programs, Tools = [winget] }, [winget]);
+        Assert.Equal((HealthState.Attention, "4 Updates", 4), (outdated.State, outdated.Headline, outdated.Count));
+        Assert.Equal($"Gesucht am {GermanText.Date(checkedAt)}: Firefox, Git und 2 weitere", outdated.Detail);
+        Assert.Contains("VLC: 1.0 → 1.1", outdated.Lines);
     }
 
     [Fact]
@@ -441,6 +477,8 @@ public sealed class CleanTests : IDisposable
         Assert.Equal(0, CleanCommand.Run([CleanCommand.HealthCheckArgument], health));
         Assert.Contains("Datenschutz", health.ToString(), StringComparison.Ordinal);
         Assert.Contains("Sicherheit: Nicht geprüft", health.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Geschwindigkeit: ", health.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Geschwindigkeit: Nicht geprüft", health.ToString(), StringComparison.Ordinal);
         Assert.True(CleanCommand.IsRequested(["--clean"]));
         Assert.False(CleanCommand.IsRequested(["--tray"]));
     }
@@ -631,6 +669,7 @@ public sealed class CleanUiTests
         Assert.Contains("lassen sich sicher bereinigen", page.HeroTitle, StringComparison.Ordinal);
         Assert.True(page.CleanAllButton.IsVisible);
         Assert.Equal(4, page.Tiles.Count);
+        Assert.Contains("Ansehen empfohlen", AutomationProperties.GetName(page.Tiles[2]), StringComparison.Ordinal);
         Assert.Contains("Nicht geprüft", AutomationProperties.GetName(page.Tiles[3]), StringComparison.Ordinal);
         Save(window, $"overview-{platform}");
 

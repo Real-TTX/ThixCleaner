@@ -13,12 +13,14 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
 nothing is removed without a journal entry, and by default everything goes into a backup first, so it can be reverted (DESIGN.md).
 UI language German; code, comments and identifiers English.
 
-**State:** the scaffolding (taken from ThixDock: setup, updates, autostart, tray, the cloud sign-in and the generic sync, self test,
-snapshots, CI, the generic controls, the eleven sections of the menu as **stub pages**) and the **foundation** of DESIGN.md: the machine
-abstraction with the demo computers, the models, the store (Profile, Exclusion, CookieKeep, Run, RunItem), SafetyGuard, AccessGuard,
-BackupService + RunSession, RevertService, ElevationService, HistoryService, the profile / exclusion / cookie services, the sync of the four
-collections and the starter catalog. The features (scan and clean, registry, leftovers, startup, programs, updates, disk, duplicates, the
-pages) are built on top of it.
+**State:** everything of DESIGN.md is built – **no stub page is left**. The scaffolding (taken from ThixDock: setup, updates, autostart,
+tray, the cloud sign-in and the generic sync, self test, snapshots, CI, the generic controls), the **foundation** (the machine abstraction
+with the demo computers, the models, the store (Profile, Exclusion, CookieKeep, Run, RunItem), SafetyGuard, AccessGuard, BackupService +
+RunSession, RevertService, ElevationService, HistoryService, the profile / exclusion / cookie services, the sync of the four collections)
+and the **features** on top of it: the complete cleaner catalog with analysis and clean, the health check, the schedule and the command
+line (area "clean"), Verlauf, Profile and the settings of the cleaning (area "history"), Registry and App-Reste ("registry"), Autostart,
+Programme and Software-Updates ("startup"), Speicher and Duplikate ("disk"). macOS code is built and tested on the macOS demo computer
+and in CI; it has not been tried on a real Mac yet.
 
 Stack: **.NET 10**, C#. Desktop: **Avalonia 11.3** with **MatDesktop** (the desktop toolkit of MatDesign: Fluent in the colours of the tokens,
 title bar, menu, tray, setup window), **AvaloniaEdit 11.4** (LogView: protocols and program output), SQLite (Microsoft.Data.Sqlite). The app
@@ -39,28 +41,65 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - `dotnet build ThixCleaner.slnx` – expected: 0 warnings, 0 errors. On Windows the projects target `net10.0-windows10.0.19041.0`, elsewhere
   `net10.0` (`DesktopTargetFramework` in `Directory.Build.props`).
 - `dotnet test tests/ThixCleaner.Tests` – `UiTests` (title bar with the computer, the menu of DESIGN.md in order with its keys, every page
-  light/dark, the stub pages, the settings tabs and policies, the snapshot, word mark, version, tray, no colour of its own, the copies of
-  MatDesktop and MatCloud unchanged), `ControlTests` (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the
-  browser and from ThixLauncher against `FakeCloud`, a round, a removed device, two computers sharing profiles, exclusions, cookies and the
-  summaries of runs without a path), `PlatformTests` (setup, autostart, updates), `MachineTests` (paths of both systems, the file system in
-  memory, real files in a sandbox into the backup and back, a junction / symbolic link never entered, the registry snapshot and .reg, the
-  programs, the demo computers with the starter catalog), `BackupTests` (every SafetyGuard rule, the backup modes, the limit and the
-  pre-check, pruning, deleting a backup, registry in a run and back, the elevated job file, an interrupted run), `FoundationTests` (store and
-  tombstones, "Standard", the checks of the services, the policies, the catalog tree, the history, the samples).
+  light/dark, every section with its title and the search pages before their first search, the settings tabs and policies, the snapshot,
+  word mark, version, tray with its own items, no colour of its own, the copies of MatDesktop and MatCloud unchanged), `ControlTests`
+  (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the browser and from ThixLauncher against `FakeCloud`, a
+  round, a removed device, two computers sharing profiles, exclusions, cookies and the summaries of runs without a path), `PlatformTests`
+  (setup, autostart, updates), `MachineTests` (paths of both systems, the file system in memory, real files in a sandbox into the backup and
+  back, a junction / symbolic link never entered, the registry snapshot and .reg, the programs, the demo computers with the catalog),
+  `BackupTests` (every SafetyGuard rule, the backup modes, the limit and the pre-check, pruning, deleting a backup, registry in a run and
+  back, the elevated job file, an interrupted run), `FoundationTests` (store and tombstones, "Standard", the checks of the services, the
+  policies, the catalog tree, the history, the samples).
+  The areas: `CatalogTests` (ids unique and described; every browser with cache / cookies / history / session, its risk, blocking processes
+  and revertibility; developer, admin and caution cleaners never selected by default; every root of both demos inside its known folder and
+  never in a protected tree; never passwords, autofill, bookmarks, the browsers' databases or another Thix app's data; every Chromium profile;
+  the Thix apps lose only old logs and update leftovers), `CleanTests` (+ `CleanUiTests`: each file once for the most specific cleaner, a
+  cancelled analysis, admin cleaners and Safari without full disk access, a clean through one run with journal, backup, progress and the
+  recycle bin with original paths and its revert, BackupMode Important / None, the macOS Trash and the DNS cache through the in-process
+  elevated job, one elevated job for all admin cleaners, quiet runs, a declined prompt, a running Edge and Refresh, kept cookies and the
+  Firefox history without its bookmarks on real SQLite files in a sandbox, profile runs with own folders, only the chosen findings, the
+  health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning, the command line, releasing
+  the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark),
+  `HistoryTests` (the history of both demos: filters Art / Gerät / Sicherung, search, order, pages; a whole run and checked items put back
+  with the outcome of every item and a taken place; a missing backup and the marked protocol line; a run of another device; deleting a
+  backup; an expired backup and the export of the protocol; opening a backup; deleting all backups), `ProfileSettingsTests` (a profile
+  created / changed / deleted with the errors at their field and tab, "Standard" protected and following the defaults, the cleaners of the
+  other system kept, the schedule fields; exclusions and cookies CRUD in the settings; backup mode and limits, all backups deleted; this
+  device's profile and the smart cleaning; LockConfiguration and RequireBackup in every view and in the business layer; the Mac demo),
+  `RegistryTests` (every kind found, the careful cases never, fix → backup → revert with HKLM through the helper, a declined prompt, the
+  policies and the recheck, the demo computer, a real .lnk read in the sandbox, the page), `LeftoverTests` (the Mac demo, remove → revert,
+  every item checked again, Spotlight, ForBundle, the page), `StartupTests` (StartupApproved like Task Manager, disable / enable / delete and
+  their revert, BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused,
+  schtasks with German and English headers, command lines, LaunchAgents with bootout / bootstrap, login items through osascript, the page),
+  `ProgramTests` (uninstall entries of both views, an orphaned entry into the backup and back, DisableUninstall and the protected ones, the
+  vendor's uninstaller through the shell as final, a Mac app with its leftovers into the backup and back, a running / Apple / forged app
+  refused, the page), `SoftwareUpdateTests` (winget with German and English headers, a missing or failing winget, Homebrew JSON and mas, the
+  kept check and the final commands, only programs of the last check, the macOS demo, the page), `DiskTests` (categories by extension, tree
+  sizes, both demo computers, a link never entered, cancel and the folder checks, removal → backup → revert with the scan counted down, a
+  drive or the Windows folder never lets the system go, exclusions and BackupMode None, the page), `DuplicateTests` (content only after a
+  size match, every criterion, hidden / system / links / unreadable, the checks of a search, the selection helpers and never a whole group,
+  removal → backup → revert, a changed file or one without its other copy stays, both demo computers, the page).
   `THIXCLEANER_SCREENSHOTS=<folder>` keeps the screenshots. One test file per area.
 - `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on the demo computer (`DemoMachine`, DESIGN.md) with a data folder of its own in
   the temp folder (fresh at every start) and the samples with their history.
 - **Snapshots:** `dotnet run --project src/ThixCleaner -- --snapshot <folder>` draws every window headless (light, dark, 1x, natural size)
   on the demo computer of this system with `SampleData` (profiles, exclusions, cookies, the demo history), pinned clock 30.11.2026 14:32,
-  version 1.0.0, computer ANNA-PC (on a Mac: "Annas MacBook Pro"): `setup-*`, the scenes of the pages (`main-overview`,
-  `main-clean`, `main-registry` (Windows) / `main-leftovers` (macOS), `main-startup`, `main-programs`, `main-software-updates`, `main-disk`,
-  `main-duplicates`, `main-history`, `main-profiles`, `main-settings`, `main-cloud`, `main-cloud-code`, `main-updates`, `main-about`,
-  `main-folded`), `toast`, `tray-icon-{windows,macos}`. **Every page lists its own pictures** in `public static IEnumerable<SnapshotScene>
-  Scenes()` in its file; `Snapshot.MainScenes` only lists the pages. Look at the pictures after a UI change.
+  version 1.0.0, computer ANNA-PC (on a Mac: "Annas MacBook Pro"): `setup-*`, the scenes of the pages (`main-overview` (after a check),
+  `main-clean` (tree + results), `main-clean-confirm`, `main-clean-done`, `main-registry`, `main-registry-confirm`, `main-leftovers`,
+  `main-leftovers-confirm` (both on every host: a page of the other system is drawn on that system's demo computer, `ReviewSteps.OnDemoOf`),
+  `main-startup`, `main-startup-entry`, `main-programs`, `main-program`, `main-software-updates`, `main-disk` (drives), `main-disk-scanning`,
+  `main-disk-result`, `main-disk-files`, `main-duplicates-search`, `main-duplicates`, `main-history`, `main-run`, `main-run-items`,
+  `main-run-protocol`, `main-profiles`, `main-profile`, `main-settings`, `main-settings-backup`, `main-settings-exclusions`,
+  `main-settings-cookies`, `main-settings-schedule`, `main-cloud`, `main-cloud-code`, `main-updates`, `main-about`, `main-folded`), `toast`,
+  `tray-icon-{windows,macos}`. **Every page lists its own pictures** in `public static IEnumerable<SnapshotScene> Scenes()` in its file;
+  `Snapshot.MainScenes` only lists the pages. Look at the pictures after a UI change.
 - `ThixCleaner.exe --self-test <report>` checks the published (trimmed) program on the demo computer: JSON, SQLite with the samples and the
   demo history, a revert with journal.json, install options, the token store, COM shortcut, every section of the window, the setup window.
   CI runs it after every Windows publish.
 - `ThixCleaner --elevated-job <job.json> <sha256>` is the elevated helper run (ElevationService; Program handles it before Avalonia).
+- `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors, 2 arguments or profile, 3 cancelled) and
+  `ThixCleaner --health-check` prints the four areas of the health check; with `THIXCLEANER_DEMO=1` on the demo computer. On Windows the
+  output appears in cmd / PowerShell or when redirected to a file or pipe (not under `dotnet run` in Git Bash / mintty).
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
   Copy it again with `node ../MatCloud/tools/contract-copy.js src/ThixCleaner.Core`; `UiTests.The_copy_of_the_MatCloud_contract_is_unchanged`
   holds it. The app id `clean` is `CloudApps.Clean`, used through `AppInfo.CloudAppId`.
@@ -81,46 +120,115 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          both systems), IFileSystem + FileEntry + DriveSpace (PhysicalFileSystem, MemoryFileSystem), IRegistry + RegistryValue +
                          RegistryPath + RegistrySnapshots (WindowsRegistry, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
-                         .History; DemoBuilder, DemoHistory, DemoBrowserData: real SQLite cookie/history databases)
+                         .History; DemoBuilder, DemoHistory, DemoBrowserData: real SQLite cookie/history databases; one seed file per area:
+                         .Clean (SeedClean: Brave, Vivaldi, Opera, Opera GX with their Mac apps, sessions, Yarn, Teams/Discord/VS Code on the Mac,
+                         recent items, the Thix apps on the Mac, ipconfig / cmd / dscacheutil / killall answer), .Registry (SeedRegistry,
+                         SeedLeftovers), .Startup (SeedStartup, SeedPrograms, SeedUpdates: real .lnk shortcuts, schtasks, winget, brew, mas,
+                         osascript answers, the Mac apps with their data), .Disk (SeedDisk: big files of every category, a game in Program Files
+                         (x86), pagefile / hiberfil as system files in use, an unreadable folder, a junction / symlink; SeedDuplicates))
   Models/                CleanerEntity (Id, CreateDate, UpdateDate, SyncState, SortName() – the base of every own row), CleanerDefinition (+ FileRule,
                          Category, Risk, Revertibility, CleanerAction, CleanerGroup, CleanerCategory), CleanProfile (+ IncludeFolder, Schedule,
                          ScheduleKind, ProfileInput, ExclusionRule, ExclusionKind, ExclusionInput, CookieKeep, CookieKeepInput), CleanRun (+ RunKind,
                          RunTrigger, BackupState, RunOutcome, RunItem, RunItemKind, RunItemOutcome), Backup (BackupMode, BrowserCloseMode, BackupNeed,
                          BackupPlan, RunStart, RunProgress, ItemOptions, RevertResult, PruneResult, BackupJournal, RegistryItemData), ElevationJob
                          (+ JobOperation, JobOperationKind, ElevationResult), HistoryQuery (RunQuery, RunSort, RunPage, ItemQuery, ItemPage,
-                         HistoryTotals), AppSettings (+ CloudSettings, ThemeChoice), InstallerConfig (+ InstallChoices, SetupRequest), LogLine,
-                         DataPalette, BusinessException
+                         HistoryTotals), CleanScan (ScanRequest, ScanFinding + FindingState, ScanLocation + ScanLocationKind, ScanResult (Only,
+                         Spared, Find), ScanProgress, CleanOptions, CleanPreview, CleanResult, RecycleBinItemData, HealthReport + HealthSection +
+                         HealthArea + HealthState, DueRun, SmartCleaningResult), RegistryIssue (+ RegistryIssueType, RegistryFix), AppLeftover
+                         (LeftoverArea, LeftoverItem, LeftoverGroup), StartupEntry (+ StartupSource, InstallScope, StartupState, StartupImpact,
+                         StartupList, StartupSummary, StartupItemData, ChangeResult), InstalledProgram (+ ProgramLeftover), SoftwareUpdate
+                         (UpdateTool, OutdatedProgram, UpdateToolState, UpdateCheck), DiskAnalysis (FileCategory, DiskScanProgress, CategoryUsage,
+                         DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
+                         DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
+                         (+ CloudSettings, ThemeChoice), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
   Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService,
-                         FileRules, HistoryService, ProfileService, ExclusionService, CookieKeepService, CleanerCatalog (+ .Definitions: the starter
-                         set), SettingsService, SyncService (+ CleanerSyncItems: the items of the general sync; runs as summaries), DataEvents,
-                         AccessPolicy (LockConfiguration, DisableCloud, DisableUpdates, DisableRegistryCleaner, DisableUninstall, RequireBackup),
-                         AutostartService, InstallService, InstallerOptions, UpdateService, MacAppBundle, CommandLine (shell-like split/join),
-                         SampleData (profiles, exclusions, cookies; the demo history on the demo computer)
+                         FileRules, HistoryService, HistoryActions (the protocol as lines with the errors marked, "Protokoll exportieren…" through
+                         Machine.Files and never into a protected tree, "Alle Sicherungen löschen"), ProfileService, ExclusionService,
+                         CookieKeepService, SettingsService, SyncService (+ CleanerSyncItems: the items of the general sync; runs as summaries),
+                         DataEvents, AccessPolicy (LockConfiguration, DisableCloud, DisableUpdates, DisableRegistryCleaner, DisableUninstall,
+                         RequireBackup), AutostartService, InstallService, InstallerOptions, UpdateService, MacAppBundle, CommandLine (shell-like
+                         split/join), SampleData (profiles, exclusions, cookies; the demo history on the demo computer).
+                         Cleaning: CleanerCatalog (+ .Definitions: the complete catalog of DESIGN.md – Windows user and admin, the Chromium family
+                         Edge, Chrome, Brave, Vivaldi, Opera, Opera GX with every profile "Default;Profile *", Firefox, Safari, Teams, Discord, Slack,
+                         Spotify, Zoom, developer caches, Thix apps "Thix*/logs" and "Thix*/updates", macOS), ScanService (analysis: per cleaner and
+                         place, each file once for the deepest root, lazy, cancellable, progress; recycle bin with $I original paths; databases
+                         counted; Refresh after a browser closed), CleanService (one RunSession: rule roots deepest first, recycle bin / Trash
+                         entries, BrowserData, DNS and clipboard commands, admin cleaners as ONE elevated job, quiet runs skip them; Preview = the
+                         confirmation; RunProfileAsync; ReleaseBackups = HistoryActions.DeleteAllBackups), BrowserData (SQL on a copy: Chromium
+                         cookies/history, Firefox moz_cookies and places.sqlite without its bookmarks, Safari History.db; a database with
+                         -wal/-journal is left alone), HealthCheckService (privacy + space; + .Checks: speed = StartupService's entries, security =
+                         the outdated programs of the last search of SoftwareUpdateService – it never searches itself; CleanAllAsync = the safe
+                         part), ScheduleService (LastDue, NextDue, IsDue, DueRuns, SmartCheck), CleanCommand (--clean [profile], --health-check).
+                         Registry and leftovers: RegistryScanService (the seven kinds of problems, careful by rule, Recheck before a fix, CleanerIdOf
+                         "registry.*"), RegistryFixService (Plan, NeedingElevation, FixAsync: one RunSession RunKind.Registry, HKLM / all-users Start
+                         menu as one elevated job, policies DisableRegistryCleaner + DisableUninstall; RevertAsync), ProgramPaths (TargetState
+                         Present/Missing/Unknown: ProgramOf a command line, Expand %VARIABLES% with the machine's folders, StateOf a path,
+                         RememberDrives), ShortcutTargets (target of a .lnk: ShellLink on this computer, a table per MemoryFileSystem for the demo
+                         and tests), LeftoverService (macOS: ScanAsync, ForBundle(bundleId) – also the leftovers of ProgramService's uninstall –,
+                         Plan, Remove: one RunSession RunKind.Leftovers, RevertAsync; never com.apple.*, never ThixCleaner, never an installed app /
+                         helper / same vendor, Spotlight via mdfind, nothing when Spotlight cannot answer), RunRevert (revert a whole run, the rest
+                         through the helper).
+                         Startup, programs, updates: StartupService (+ .Mac: LaunchAgents, login items; the way back of a login item is registered by
+                         a module initializer), ProgramService (uninstall entries / app bundles + their leftovers), SoftwareUpdateService (winget,
+                         brew, mas; the last check kept in software-updates.json of the data folder), parsers WingetOutput, BrewOutput (+ MasOutput),
+                         ScheduledTaskOutput (schtasks CSV, localized headers), ShortcutFile (.lnk read/build), Plist (XML; binary via plutil),
+                         WindowsCommand (split / expand / program path).
+                         Disk: DiskAnalyzerService (Drives, LabelOf, CheckFolder, CategoryOf, Scan: own folder walk with progress/cancel, links
+                         counted never entered, unreadable counted, other volumes below "/" left out; RemovalRefusal, PlanRemoval, Remove = one
+                         RunSession of kind DiskCleanup with the scanned root as allowed area, AfterRemoval/AfterRevert, ShowInFolder),
+                         DuplicateService (DefaultFolders, Validate, Search: name/size/date keys, SHA-256 only after a size match – first block, then
+                         streamed whole file; SelectAllBut, Toggle, CheckSelection: never a whole group; SelectedBytes, PlanRemoval, Remove = one
+                         RunSession of kind Duplicates, a file stays when it changed or no other copy is left; AfterRemoval, Refresh, ShowInFolder)
   Infrastructure/        CleanerStore (SQLite cleaner.db: one table per EntityKind Profile, Exclusion, CookieKeep, Run – SyncId, Name, Data = JSON,
                          ClientUpdateDate, SyncState + the audit columns; tombstones for the cloud; RunItem with real columns, local only; Json and
                          ReadableJson), GermanText (sizes, counts, dates of the business layer's texts), SettingsStore, TokenStore (DPAPI /
                          Keychain), CloudClient, ProcessRunner, AppPaths (data, cleaner.db, settings.json, backups/, updates/, logs/), AppInfo
                          (version, channel, CloudAppId), AppClock, Log, ProblemReports
-  Platform/              FileSystemActions, WindowActivation, Windows/ShellLink, Mac/ObjC, Mac/MacTrash
+  Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Mac/ObjC, Mac/MacTrash
 src/ThixCleaner          (Avalonia app)
-  App / Program          start-up, setup mode, single instance, tray, sync, the hand-over of ThixLauncher, update notifications
+  App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
+                         Program handles --elevated-job, --clean and --health-check before Avalonia
   MainWindow             MatTitleBar (Machine.ComputerName in the middle), MatNav with the sections of DESIGN.md (enum Section; MenuSections by
                          Machine.Platform: Registry on Windows, App-Reste on macOS); Ctrl/Cmd+1 … 9, +0 Profile, +, settings, +B fold, F5 refresh
-                         (IPage); foot: cloud state,
-                         version = About; Show(Section), ShowSettings(tab), ShowAbout()
-  Pages/                 stubs (PageLayout.List + PageLayout.EmptyState, const Heading/Intro/EmptyText, Scenes()): OverviewPage, CleanPage,
-                         RegistryPage, LeftoversPage, StartupPage, ProgramsPage, SoftwareUpdatesPage, DiskPage, DuplicatesPage, HistoryPage,
-                         ProfilesPage; SettingsPage (Allgemein | Cloud | Updates | Erweitert – the features add Reinigung & Sicherung, Ausnahmen,
-                         Cookies, Zeitplan), AboutPage
+                         (IPage); foot: cloud state, version = About; Show(Section), ShowRun(runId, tab) ("Im Verlauf ansehen" of every page and
+                         notification), ShowSettings(tab), ShowAbout(), ShowMachine() (title and menu of the machine now – the pictures of a page
+                         of the other system)
+  Scheduler              the schedule in the tray process (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning) and the
+                         notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a click opens the run in Verlauf)
+  Pages/                 OverviewPage (Zustandsprüfung: hero "Zustand prüfen" → four tiles with links, "Alles bereinigen", last run, backups +
+                         "Sicherungen freigeben"), CleanPage (CleanerTree + profile, "Analysieren", result table with toolbar and pagination,
+                         "Reinigen" with the confirmation sheet, progress, the result with "Rückgängig machen" / "Im Verlauf ansehen") +
+                         CleanResultView (+ CleanProgressView), RegistryPage (scan → table grouped by kind with check boxes → confirmation card →
+                         fix → result with "Rückgängig machen" / "Im Verlauf ansehen"), LeftoversPage (the same for app leftovers, grouped by app),
+                         ReviewSteps (+ ProgressPanel: the check box, two-line cells, Shorten, the cards and notes, OnDemoOf, ShowInHistory – the
+                         shared steps of the scan pages), StartupPage (+ StartupDetailView), ProgramsPage (+ ProgramDetailView: Übersicht | Reste on
+                         macOS), SoftwareUpdatesPage, DiskPage (+ DiskViews: CategoryBars, DiskCards – drive cards with SegmentedBar + folder card →
+                         scan with progress → tabs Kategorien | Größte Ordner | Größte Dateien), DuplicatesPage (search form → groups with check
+                         boxes, "Auswählen" menu), HistoryPage ("Verlauf": totals, toolbar Art / Gerät / Sicherung / order, the runs; RunDetailView
+                         with the tabs Übersicht | Elemente | Protokoll, revert of a run or of checked items, delete / open the backup, export the
+                         protocol), ProfilesPage + ProfileForm (Allgemein | Bereiche (CleanerTree) | Eigene Ordner | Ausnahmen | Zeitplan;
+                         "Standard" protected), SettingsPage (Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates |
+                         Erweitert) with Settings/ BackupSettingsView, ExclusionsView + ExclusionForm, CookiesView + CookieForm,
+                         ScheduleSettingsView, SettingsParts; Confirmation (the question a view asks through its Confirm – tests answer it),
+                         TableCells (one-line cells), AboutPage
   Controls/              ListToolbar (search, filter, sort, extras), DataTable (+ TableColumn, TableGroup, Pager; cells Text/TwoLines/Badge),
                          PageLayout (List, Form, Header, Tab, EmptyState, buttons, ShowError) + FormFields, ActionBar (one line: buttons lose their words
                          from the right when needed), RowsEditor (generic), StatePill, LogView (AvaloniaEdit), LineChart, BarChart, ChartPaint,
-                         DataColors, SegmentedBar, StatTile, TilePanel, IconLabel, InfoBar, FormErrors
-  Tray/ Setup/ Dialogs/  TrayIcon (open, quit; the own items come with the features), ThixCleanerSetup, ConfirmDialog, ProblemReportDialog
+                         DataColors, SegmentedBar, StatTile, TilePanel, IconLabel, InfoBar, FormErrors, CleanerTree (shared by Reinigung and the
+                         profile: category › group › cleaner with check boxes, "Vorsicht", "Teilweise" / "Endgültig", the quiet revert mark with its
+                         legend, admin hint, ShowFindings; AllIds, SelectedIds; scroll: false inside a page that scrolls)
+  Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzte Reinigung rückgängig machen, quit), ThixCleanerSetup, ConfirmDialog,
+                         CleanConfirmSheet (the confirmation of a clean over a page), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)
-  Texts                  static partial class: the German words of the model values (Texts.Of(value) for every enum, BackupLine), one file per area
-tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, FoundationTests;
-                         FakeCloud = MatCloud's general sync in memory; TestData (+ Sandbox)
+  Texts                  static partial class: the German words of the model values (Texts.Of(value) for every enum, BackupLine), one file per area:
+                         Texts.Clean (findings, states, the confirmation, the health check, the notification), Texts.History (icons and colours of
+                         run kinds / item kinds / states, the run title, the revert explanation, the name of an item, the backup mode hints, the
+                         weekdays, the lock text), Texts.Registry (kinds, areas of ~/Library, icons), Texts.Startup, Texts.Disk (Of(FileCategory),
+                         IconOf, ColorOf, Share, Of(DuplicateCriteria), Describe, Of(DuplicateKeep), DiskRemovalLine, DiskPlanLine)
+tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, FoundationTests,
+                         CatalogTests, CleanTests (+ CleanUiTests), HistoryTests (+ PageDriver), ProfileSettingsTests, RegistryTests (+ PageWindow),
+                         LeftoverTests, StartupTests, ProgramTests, SoftwareUpdateTests, DiskTests, DuplicateTests; FakeCloud = MatCloud's general sync
+                         in memory; TestData (+ Sandbox)
 ```
 
 Extension points that keep parallel work apart (DESIGN.md): `static partial class Texts` (one file per area), `static partial class

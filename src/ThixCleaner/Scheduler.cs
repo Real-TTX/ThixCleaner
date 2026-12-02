@@ -54,7 +54,7 @@ internal sealed class Scheduler : IDisposable
     /// </summary>
     public static MatNotification NotifyCleaned(App app, CleanRun run)
     {
-        var toast = MatNotification.Show(Texts.CleanedTitle(run), Texts.CleanedText(run), onClick: () => app.ShowMainWindow(window => window.Show(Section.History)));
+        var toast = MatNotification.Show(Texts.CleanedTitle(run), Texts.CleanedText(run), onClick: () => app.ShowMainWindow(window => window.ShowRun(run.Id)));
         if (!RevertService.CanRevert(run) || toast.BodyText.Parent is not Panel text)
         {
             return toast;
@@ -78,7 +78,7 @@ internal sealed class Scheduler : IDisposable
             var result = RevertService.RevertRun(run.Id);
             if (result.NeedsAdmin.Count > 0)
             {
-                app.ShowMainWindow(window => window.Show(Section.History));
+                app.ShowMainWindow(window => window.ShowRun(run.Id));
                 app.Notify("Teilweise wiederhergestellt", $"{Texts.Count(result.Restored, "Element", "Elemente")} sind zurück; der Rest braucht Administratorrechte – im Verlauf zurückholen.", isWarning: true);
                 return;
             }
@@ -86,7 +86,7 @@ internal sealed class Scheduler : IDisposable
             app.Notify(result.Failed == 0 ? "Wiederhergestellt" : "Teilweise wiederhergestellt",
                 $"{Texts.Count(result.Restored, "Element", "Elemente")} der Reinigung von {Ui.FormatDateTime(run.StartedAt)} sind wieder da." +
                 (result.Failed > 0 ? $" {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf." : ""),
-                isWarning: result.Failed > 0, navigate: window => window.Show(Section.History));
+                isWarning: result.Failed > 0, navigate: window => window.ShowRun(run.Id, Pages.RunDetailView.ItemsTab));
         }
         catch (BusinessException exception)
         {

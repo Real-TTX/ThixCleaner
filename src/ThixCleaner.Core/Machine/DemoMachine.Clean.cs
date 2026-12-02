@@ -4,7 +4,7 @@ namespace ThixCleaner.Core.Machines;
 
 /// <summary>
 /// "Reinigung" on the demo computer: what every cleaner of the catalog finds besides the base of DemoMachine.Windows.cs / .Mac.cs – the other
-/// browsers of the Chromium family (Brave, Vivaldi, Opera, Opera GX) with caches, real cookie and history databases and sessions, the sessions of
+/// browsers of the Chromium family (Brave, Vivaldi, Opera, Opera GX – on the Mac with their apps) with caches, real cookie and history databases and sessions, the sessions of
 /// Edge, Chrome and Firefox, Yarn, Teams, Discord and VS Code where the base has none, the recent items of macOS, the logs and update leftovers of
 /// the Thix apps on the Mac, and the programs of the DNS cache and the clipboard (they only answer).
 /// </summary>
@@ -108,6 +108,18 @@ public static partial class DemoMachine
         }
 
         demo.File(MachinePath.Combine(support, "ThixDock/updates/ThixDock-0.1.40-osx-arm64.zip"), 68 * MB, 21);
+
+        // the browsers of these profiles are installed (their data is no app leftover)
+        foreach (var (name, bundleId, version) in new[]
+                 {
+                     ("Brave Browser", "com.brave.Browser", "1.73.91"), ("Vivaldi", "com.vivaldi.Vivaldi", "7.0.3495.18"),
+                     ("Opera", "com.operasoftware.Opera", "115.0.5322.68"), ("Opera GX", "com.operasoftware.OperaGX", "114.0.5282.235"),
+                 })
+        {
+            var bundle = MachinePath.Combine(demo.Path(KnownFolder.Applications), $"{name}.app");
+            demo.Text(MachinePath.Combine(bundle, "Contents/Info.plist"), InfoPlist(bundleId, name, version, name), 60);
+            demo.File(MachinePath.Combine(bundle, "Contents/MacOS", name), 2 * MB, 60);
+        }
 
         demo.Commands.Install("dscacheutil", "/usr/bin/dscacheutil");
         demo.Commands.Install("killall", "/usr/bin/killall");

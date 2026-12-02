@@ -118,9 +118,6 @@ public static partial class DemoMachine
         demo.File(MachinePath.Combine(library, "HTTPStorages", "com.skype.skype.binarycookies"), 12 * KB, 400);
         demo.Junk(MachinePath.Combine(support, "com.skype.skype"), 10, 35 * MB, "state{0}.db", 150, 400);
 
-        // Zoom (us.zoom.xos): its preferences next to the cache of the base
-        demo.Text(MachinePath.Combine(preferences, "us.zoom.xos.plist"), "<plist version=\"1.0\"><dict/></plist>", 60);
-
         // never leftovers: an app Spotlight finds outside the Applications folders, a helper of an installed app, Apple's own
         demo.Junk(MachinePath.Combine(caches, "com.readdle.PDFExpert-Mac"), 12, 40 * MB, "page{0}.cache", 1, 20);
         demo.Text(MachinePath.Combine(preferences, "com.readdle.PDFExpert-Mac.plist"), "<plist version=\"1.0\"><dict/></plist>", 2);

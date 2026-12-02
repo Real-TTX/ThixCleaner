@@ -192,6 +192,14 @@ internal static partial class Texts
         _ => "Nicht geprüft",
     };
 
+    /// <summary>The state word of a tile: what is recommended depends on the area (clean, look at the startup entries, update).</summary>
+    public static string StateOf(HealthSection section) => section.State != HealthState.Attention ? Of(section.State) : section.Area switch
+    {
+        HealthArea.Speed => "Ansehen empfohlen",
+        HealthArea.Security => "Aktualisieren empfohlen",
+        _ => Of(section.State),
+    };
+
     public static string ColorOf(HealthState state) => state switch
     {
         HealthState.Good => "Mat.Success",

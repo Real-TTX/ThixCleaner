@@ -257,7 +257,8 @@ public sealed class ProgramTests : IDisposable
 
         Assert.Equal(page.Programs.Count, page.Table.Items.Count);
         Assert.DoesNotContain(page.Programs, program => program.Name.StartsWith("Sicherheitsupdate", StringComparison.Ordinal) || program.Name == "Microsoft Update Health Tools");
-        Assert.Equal(["OldTool 2.1", "Steam"], page.Programs.Where(program => program.IsOrphaned).Select(program => program.Name));
+        // OldTool 2.1 (all users) and Steam are orphans of the demo, OldTool 2.4 (this user) one of the registry cleaner's demo
+        Assert.Equal(["OldTool 2.1", "OldTool 2.4", "Steam"], page.Programs.Where(program => program.IsOrphaned).Select(program => program.Name));
 
         page.ShowProgram("OldTool 2.1");
         Assert.True(page.IsDetailShown);

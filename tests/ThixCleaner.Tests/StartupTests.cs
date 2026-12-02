@@ -294,7 +294,10 @@ public sealed class StartupTests : IDisposable
         var summary = StartupService.Summary(list.Entries);
         Assert.Equal(list.Entries.Count, summary.Total);
         Assert.Equal(list.Entries.Count(entry => entry.IsEnabled), summary.Enabled);
-        Assert.Equal(5, summary.MissingProgram);
+        // five of the startup demo, "OldTool Updater" and "PortableSync" (on the USB stick E:) of the registry cleaner's demo
+        Assert.Equal(["AdobeAAMUpdater-1.0", "com.squirrel.Teams.Teams", "iTunesHelper", "OldTool Updater", "PortableSync", "Steam", "Zoom Updater"],
+            list.Entries.Where(entry => entry.IsProgramMissing).Select(entry => entry.Name).Order());
+        Assert.Equal(7, summary.MissingProgram);
         Assert.Equal(summary, StartupService.Summary());
     }
 
