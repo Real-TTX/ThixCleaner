@@ -122,8 +122,6 @@ public sealed class UiTests
             (Section.Startup, StartupPage.Heading, StartupPage.EmptyText),
             (Section.Programs, ProgramsPage.Heading, ProgramsPage.EmptyText),
             (Section.SoftwareUpdates, SoftwareUpdatesPage.Heading, SoftwareUpdatesPage.EmptyText),
-            (Section.Disk, DiskPage.Heading, DiskPage.EmptyText),
-            (Section.Duplicates, DuplicatesPage.Heading, DuplicatesPage.EmptyText),
             (Section.History, HistoryPage.Heading, HistoryPage.EmptyText),
             (Section.Profiles, ProfilesPage.Heading, ProfilesPage.EmptyText),
         };

@@ -1,29 +1,706 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using MatDesktop;
 using ThixCleaner.Controls;
+using ThixCleaner.Core.Business;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
+using ThixCleaner.Dialogs;
 
 namespace ThixCleaner.Pages;
 
 /// <summary>
-/// "Speicher" (docs/DESIGN.md › UI 7): the disk analyzer – categories by extension, the biggest folders and files, "Im Ordner zeigen" and
-/// "Entfernen".
-/// A stub of the scaffolding: the title, what the page is for and an empty state, until the feature is built.
+/// "Speicher" (docs/DESIGN.md › UI 7): the disk analyzer. It starts with a card per drive (used and free in words and as a bar) and a card for a
+/// folder (typed or chosen); "Analysieren" scans with progress (cancellable) and shows the result in tabs: Kategorien (a bar per category in its
+/// colour, a click opens its files) | Größte Ordner | Größte Dateien (toolbar above: search, filter, sort; table with pagination). Below: "Im
+/// Ordner zeigen", "Rückgängig machen" (after a removal), "Erneut analysieren", "Zurück", and with a gap "Entfernen" – after a confirmation that
+/// tells what goes into the backup. Everything goes through DiskAnalyzerService (SafetyGuard, RunSession, the backup).
 /// </summary>
-public sealed class DiskPage : UserControl
+public sealed class DiskPage : UserControl, IPage
 {
     public const string Heading = "Speicher";
 
     public const string Intro = "Was den Platz belegt: die größten Ordner und Dateien eines Laufwerks oder Ordners, nach Art (Bilder, Videos, Dokumente …).";
 
-    public const string EmptyText = "Die Speicheranalyse ist geplant.";
+    /// <summary>What the start shows when the machine names no drive (the folder card stays).</summary>
+    public const string EmptyText = "Keine Laufwerke gefunden – wähle einen Ordner.";
+
+    public const string CategoriesTab = "Kategorien";
+
+    public const string FoldersTab = "Größte Ordner";
+
+    public const string FilesTab = "Größte Dateien";
+
+    private static readonly string[] FolderSorts = ["Größte zuerst", "Meiste Dateien", "Name"];
+
+    private static readonly string[] FileSorts = ["Größte zuerst", "Name", "Neueste zuerst", "Älteste zuerst"];
+
+    private readonly TextBlock _title = new() { Text = Heading };
+    private readonly TextBlock _subtitle = new() { Text = Intro };
+    private readonly InfoBar _message = new();
+    private readonly ContentControl _body = new();
+    private readonly Grid _form;
+
+    // the start: drives and a folder
+    private readonly TilePanel _cards = new() { MinTileWidth = 300, Spacing = 16, Margin = new Thickness(0, 0, 2, 2) };
+    private readonly TextBlock _noDrives = new() { Text = EmptyText, Margin = new Thickness(0, 0, 0, 12), IsVisible = false };
+    private readonly TextBox _folderBox = FormFields.TextBox(Core.Machines.Machine.IsWindows ? @"C:\Users\…\Videos" : "/Users/…/Movies");
+    private readonly Button _chooseFolder = PageLayout.Button("folder-open", "Wählen …");
+    private readonly Button _analyzeFolder = PageLayout.Button("bar-chart", "Analysieren");
+    private readonly Border _folderCard;
+    private readonly ScrollViewer _start;
+
+    // the scan in progress
+    private readonly TextBlock _scanTitle = new() { FontSize = 18, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _scanCounts = new() { HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _scanFolder = new() { HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 620 };
+    private readonly Button _cancelScan = new() { Content = new IconLabel { Icon = "x", Text = "Abbrechen" }, HorizontalAlignment = HorizontalAlignment.Center };
+
+    // the result
+    private readonly TabControl _tabs = new();
+    private readonly CategoryBars _categories = new();
+    private readonly ListToolbar _folderToolbar = new("Ordner suchen", ["Alle Ordner", "Nur entfernbare"], FolderSorts);
+    private readonly ListToolbar _fileToolbar;
+    private readonly TextBlock _folderCount = new();
+    private readonly TextBlock _fileCount = new();
+    private readonly DataTable _folderTable;
+    private readonly DataTable _fileTable;
+    private readonly Button _reveal = PageLayout.Button("external", "Im Ordner zeigen");
+    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
+    private readonly Button _rescan = PageLayout.Button("refresh", "Erneut analysieren");
+    private readonly Button _back = new() { Content = new IconLabel { Icon = "back", Text = "Andere Auswahl" }, IsCancel = true };
+    private readonly Button _remove = PageLayout.Delete("Entfernen");
+    private readonly ActionBar _actions;
+
+    private DiskScanResult? _scan;
+    private DiskScanResult? _beforeRemoval;
+    private FileRemovalResult? _lastRemoval;
+    private CancellationTokenSource? _scanCancel;
+    private bool _busy;
 
     public DiskPage()
     {
         this.Use(BackgroundProperty, "Mat.Surface");
-        Content = PageLayout.List(Heading, Intro, toolbar: null, new InfoBar(),
-            PageLayout.EmptyState("hard-drive", EmptyText), new ActionBar());
+        _fileToolbar = new ListToolbar("Dateien suchen", ["Alle Arten", .. Enum.GetValues<FileCategory>().Select(Texts.Of)], FileSorts);
+        _folderTable = new DataTable(FolderColumns(), "Größte Ordner") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Ordner gefunden." };
+        _fileTable = new DataTable(FileColumns(), "Größte Dateien") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Dateien gefunden." };
+        _actions = new ActionBar { Children = { _reveal, _undo, _rescan, _back, _remove } };
+        _folderCard = DiskCards.Folder(FormFields.Field("Pfad", _folderBox, "folder"), _chooseFolder, _analyzeFolder);
+        _noDrives.Themed("MatText.Muted");
+        _start = new ScrollViewer
+        {
+            Content = new StackPanel { Children = { _noDrives, _cards } },
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        };
+        _undo.IsVisible = false;
+
+        _form = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), Margin = PageLayout.PageMargin };
+        _title.Themed("MatText.PageTitle");
+        _title.Margin = new Thickness(0, 0, 0, 4);
+        _form.Children.Add(_title);
+        _subtitle.Themed("MatText.Muted");
+        _subtitle.TextWrapping = TextWrapping.Wrap;
+        _subtitle.MaxWidth = 860;
+        _subtitle.HorizontalAlignment = HorizontalAlignment.Left;
+        _subtitle.Margin = new Thickness(0, 0, 0, 16);
+        Grid.SetRow(_subtitle, 1);
+        _form.Children.Add(_subtitle);
+        Grid.SetRow(_message, 2);
+        _form.Children.Add(_message);
+        Grid.SetRow(_body, 3);
+        _form.Children.Add(_body);
+        _actions.Margin = new Thickness(0, 12, 0, 0);
+        Grid.SetRow(_actions, 4);
+        _form.Children.Add(_actions);
+        Content = _form;
+
+        _tabs.Items.Add(PageLayout.Tab(CategoriesTab, CategoriesView()));
+        _tabs.Items.Add(PageLayout.Tab(FoldersTab, ListView(_folderToolbar, _folderCount, _folderTable), scroll: false));
+        _tabs.Items.Add(PageLayout.Tab(FilesTab, ListView(_fileToolbar, _fileCount, _fileTable), scroll: false));
+        _tabs.SelectionChanged += (_, _) => UpdateActions();
+
+        _folderToolbar.Changed += (_, _) => FillFolders();
+        _fileToolbar.Changed += (_, _) => FillFiles();
+        _folderTable.SelectionChanged += (_, _) => UpdateActions();
+        _fileTable.SelectionChanged += (_, _) => UpdateActions();
+        _folderTable.RowActivated += (_, _) => Reveal();
+        _fileTable.RowActivated += (_, _) => Reveal();
+        _categories.CategoryChosen += (_, category) => ShowCategory(category);
+
+        AutomationProperties.SetName(_folderBox, "Ordner");
+        _folderBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Enter)
+            {
+                e.Handled = true;
+                AnalyzeFolder();
+            }
+        };
+        _chooseFolder.Click += async (_, _) => await ChooseFolderAsync();
+        _analyzeFolder.Click += (_, _) => AnalyzeFolder();
+        _cancelScan.Click += (_, _) => _scanCancel?.Cancel();
+        _reveal.Click += (_, _) => Reveal();
+        _undo.Click += async (_, _) => await UndoAsync();
+        _rescan.Click += (_, _) =>
+        {
+            if (_scan is { } scan)
+            {
+                StartScan(scan.Root);
+            }
+        };
+        _back.Click += (_, _) => ShowDrives();
+        _remove.Click += async (_, _) => await ConfirmRemoveAsync();
+        ShowDrives();
     }
 
-    /// <summary>The picture of the page.</summary>
-    public static IEnumerable<SnapshotScene> Scenes() => [new("main-disk", window => window.Show(Section.Disk))];
+    /// <summary>The scan shown (null: the drives).</summary>
+    public DiskScanResult? Scan => _scan;
+
+    /// <summary>A scan runs.</summary>
+    public bool IsScanning => _scanCancel is not null;
+
+    public InfoBar Message => _message;
+
+    public CategoryBars Categories => _categories;
+
+    public DataTable FolderTable => _folderTable;
+
+    public DataTable FileTable => _fileTable;
+
+    public ListToolbar FileToolbar => _fileToolbar;
+
+    public ListToolbar FolderToolbar => _folderToolbar;
+
+    public Button RemoveButton => _remove;
+
+    public Button RevealButton => _reveal;
+
+    public Button UndoButton => _undo;
+
+    public TextBox FolderBox => _folderBox;
+
+    /// <summary>The pictures of the page: the drives, a scan of the system drive (categories) and its biggest files.</summary>
+    public static IEnumerable<SnapshotScene> Scenes() =>
+    [
+        new("main-disk", window =>
+        {
+            window.Show(Section.Disk);
+            window.DiskPage.ShowDrives();
+        }),
+        new("main-disk-result", window =>
+        {
+            window.Show(Section.Disk);
+            window.DiskPage.ShowResult(DiskAnalyzerService.Scan(DiskAnalyzerService.Drives()[0].Root));
+        }),
+        new("main-disk-files", window =>
+        {
+            var page = window.DiskPage;
+            page.ShowTab(FilesTab);
+            page.FileTable.Select([.. page.FileTable.PageItems.OfType<DiskEntry>().Where(entry => entry.Protection is null).Skip(1).Take(1)]);
+        })
+        {
+            Leave = window => window.DiskPage.ShowDrives(),
+        },
+    ];
+
+    public void Refresh()
+    {
+        if (_scan is null && !IsScanning)
+        {
+            ShowDrives();
+        }
+    }
+
+    public void Leave() => _scanCancel?.Cancel();
+
+    /// <summary>The start: a card per drive and one for a folder.</summary>
+    public void ShowDrives()
+    {
+        _scan = null;
+        _beforeRemoval = null;
+        _lastRemoval = null;
+        _title.Text = Heading;
+        _subtitle.Text = Intro;
+        _message.Hide();
+        _cards.Children.Clear();
+        var drives = DiskAnalyzerService.Drives();
+        foreach (var drive in drives)
+        {
+            _cards.Children.Add(DiskCards.Drive(drive, () => StartScan(drive.Root)));
+        }
+
+        _cards.Children.Add(_folderCard);
+        _noDrives.IsVisible = drives.Count == 0;
+        _body.Content = _start;
+        _actions.IsVisible = false;
+    }
+
+    /// <summary>Shows a scan: the categories first.</summary>
+    public void ShowResult(DiskScanResult scan, bool keepMessage = false)
+    {
+        _scan = scan;
+        _title.Text = Heading;
+        _subtitle.Text = SubtitleOf(scan);
+        if (!keepMessage)
+        {
+            ShowScanNotes(scan);
+        }
+
+        // biggest first, "Sonstige" always last
+        _categories.Show([.. scan.Categories
+            .OrderBy(usage => usage.Category == FileCategory.Other)
+            .ThenByDescending(usage => usage.Bytes)
+            .Select(usage => new CategoryBar(usage.Category, usage.Bytes, usage.Files, scan.TotalBytes))]);
+        FillFolders();
+        FillFiles();
+        if (_body.Content != _tabs)
+        {
+            _body.Content = _tabs;
+            _tabs.SelectedIndex = 0;
+        }
+
+        _actions.IsVisible = true;
+        UpdateActions();
+    }
+
+    /// <summary>Opens a tab of the result (<see cref="CategoriesTab"/>, <see cref="FoldersTab"/>, <see cref="FilesTab"/>).</summary>
+    public void ShowTab(string header)
+    {
+        var tab = _tabs.Items.OfType<TabItem>().FirstOrDefault(item => Equals(item.Header, header));
+        if (tab is not null)
+        {
+            _tabs.SelectedItem = tab;
+        }
+    }
+
+    /// <summary>The biggest files of a category.</summary>
+    public void ShowCategory(FileCategory category)
+    {
+        _fileToolbar.FilterIndex = (int)category + 1;
+        ShowTab(FilesTab);
+    }
+
+    /// <summary>Scans a drive or folder in the background (progress, "Abbrechen"); an error shows at the folder or above.</summary>
+    public async void StartScan(string root)
+    {
+        if (DiskAnalyzerService.CheckFolder(root) is { } refusal)
+        {
+            PageLayout.ShowError(_form, null, _message, new BusinessException(refusal, "folder"));
+            return;
+        }
+
+        _scanCancel?.Cancel();
+        var cancel = new CancellationTokenSource();
+        _scanCancel = cancel;
+        ShowScanning(DiskAnalyzerService.LabelOf(root));
+        var progress = new Progress<DiskScanProgress>(report =>
+        {
+            if (ReferenceEquals(cancel, _scanCancel))
+            {
+                ShowProgress(report);
+            }
+        });
+        try
+        {
+            var scan = await Task.Run(() => DiskAnalyzerService.Scan(root, progress, cancel.Token), cancel.Token);
+            if (ReferenceEquals(cancel, _scanCancel))
+            {
+                _scanCancel = null;
+                _beforeRemoval = null;
+                _lastRemoval = null;
+                ShowResult(scan);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (ReferenceEquals(cancel, _scanCancel))
+            {
+                _scanCancel = null;
+                ShowDrives();
+                _message.Show("Die Analyse wurde abgebrochen.", InfoSeverity.Info);
+            }
+        }
+        catch (BusinessException exception)
+        {
+            if (ReferenceEquals(cancel, _scanCancel))
+            {
+                _scanCancel = null;
+                ShowDrives();
+                PageLayout.ShowError(_form, null, _message, exception);
+            }
+        }
+        finally
+        {
+            cancel.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Removes the chosen entries (after the confirmation, or directly from a test): one run, the scan counted down, the result line and "Rückgängig
+    /// machen".
+    /// </summary>
+    internal async Task RemoveAsync(IReadOnlyList<string> paths, BackupPlan? plan = null, bool allowWithoutBackup = false)
+    {
+        if (_scan is not { } scan)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var request = new DiskRemovalRequest(scan, paths) { Plan = plan, AllowWithoutBackup = allowWithoutBackup };
+            var result = await Task.Run(() => DiskAnalyzerService.Remove(request));
+            _beforeRemoval = scan;
+            _lastRemoval = result;
+            ShowResult(DiskAnalyzerService.AfterRemoval(scan, result.Items), keepMessage: true);
+            var skipped = result.Items.FirstOrDefault(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed);
+            _message.Show(Texts.DiskRemovalLine(result) + (skipped is null ? "" : $" – {skipped.Message}"),
+                result.Removed == 0 ? InfoSeverity.Warning : skipped is null ? InfoSeverity.Success : InfoSeverity.Info);
+        }
+        catch (BusinessException exception)
+        {
+            _message.Show(exception.Message, InfoSeverity.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>"Rückgängig machen": the last removal goes back; the scan before it is shown again (without what could not come back).</summary>
+    internal async Task UndoAsync()
+    {
+        if (_lastRemoval is not { } removal || _beforeRemoval is not { } before)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var revert = await Task.Run(() => RevertService.RevertRun(removal.Run.Id));
+            _lastRemoval = null;
+            _beforeRemoval = null;
+            ShowResult(DiskAnalyzerService.AfterRevert(before, revert), keepMessage: true);
+            _message.Show(revert.Failed == 0
+                ? $"Wiederhergestellt: {Texts.Count(revert.Restored, "Element", "Elemente")}."
+                : $"{Texts.Count(revert.Restored, "Element", "Elemente")} wiederhergestellt, {Texts.Count(revert.Failed, "Element", "Elemente")} nicht – siehe Verlauf.",
+                revert.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
+        }
+        catch (BusinessException exception)
+        {
+            _message.Show(exception.Message, InfoSeverity.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    // ---- Views ------------------------------------------------------------------------------------------------------
+
+    private Control CategoriesView()
+    {
+        var hint = new TextBlock { Text = "Klicke auf eine Art, um ihre größten Dateien zu sehen.", Margin = new Thickness(12, 0, 0, 10) }.Themed("MatText.Muted");
+        // as wide as the page allows, at most 980 px, at the left
+        var column = new StackPanel { Margin = new Thickness(0, 14, 0, 0), Children = { hint, _categories } };
+        var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(1000, GridUnitType.Star) { MaxWidth = 980 }, new ColumnDefinition(1, GridUnitType.Star) } };
+        grid.Children.Add(column);
+        return grid;
+    }
+
+    private static Grid ListView(ListToolbar toolbar, TextBlock count, DataTable table)
+    {
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(0, 14, 0, 0) };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        head.Children.Add(toolbar);
+        count.Themed("MatText.Muted");
+        count.Margin = new Thickness(12, 9, 0, 0);
+        count.VerticalAlignment = VerticalAlignment.Top;
+        Grid.SetColumn(count, 1);
+        head.Children.Add(count);
+        grid.Children.Add(head);
+        Grid.SetRow(table, 1);
+        grid.Children.Add(table);
+        return grid;
+    }
+
+    private void ShowScanning(string label)
+    {
+        _message.Hide();
+        _subtitle.Text = $"Analysiere {label} …";
+        _scanTitle.Text = $"{label} wird analysiert";
+        _scanCounts.Text = "Ordner werden gelesen …";
+        _scanCounts.Themed("MatText.Muted");
+        _scanFolder.Text = "";
+        _scanFolder.Themed("MatText.Faint");
+        var bar = new ProgressBar { IsIndeterminate = true, Width = 420, HorizontalAlignment = HorizontalAlignment.Center }.Themed("MatProgress");
+        _body.Content = new StackPanel
+        {
+            Spacing = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 60),
+            Children =
+            {
+                new MatIcon { Icon = "hard-drive", Size = 40, HorizontalAlignment = HorizontalAlignment.Center }.Use(MatIcon.ForegroundProperty, "Mat.TextFaint"),
+                _scanTitle, bar, _scanCounts, _scanFolder, _cancelScan,
+            },
+        };
+        _actions.IsVisible = false;
+    }
+
+    private void ShowProgress(DiskScanProgress report)
+    {
+        _scanCounts.Text = $"{Texts.Count(report.Files, "Datei", "Dateien")} · {Texts.Count(report.Folders, "Ordner", "Ordner")} · {Ui.FormatSize(report.Bytes)}";
+        _scanFolder.Text = report.Folder;
+    }
+
+    private void ShowScanNotes(DiskScanResult scan)
+    {
+        var notes = new List<string>();
+        if (scan.UnreadableCount > 0)
+        {
+            var example = scan.UnreadableFolders.Count > 0 ? $" (z. B. „{MachinePath.GetFileName(scan.UnreadableFolders[0])}“)" : "";
+            notes.Add($"{Texts.Count(scan.UnreadableCount, "Ordner war", "Ordner waren")} nicht lesbar{example} – ihr Inhalt fehlt in den Zahlen.");
+        }
+
+        if (scan.LinkCount > 0)
+        {
+            notes.Add($"{Texts.Count(scan.LinkCount, "Verknüpfung wurde", "Verknüpfungen wurden")} nicht verfolgt.");
+        }
+
+        if (scan.OtherVolumes.Count > 0)
+        {
+            notes.Add($"Andere Laufwerke ({string.Join(", ", scan.OtherVolumes.Select(MachinePath.GetFileName))}) zählen nicht mit.");
+        }
+
+        if (notes.Count == 0)
+        {
+            _message.Hide();
+            return;
+        }
+
+        _message.Show(string.Join(" ", notes), InfoSeverity.Info);
+    }
+
+    private static string SubtitleOf(DiskScanResult scan) =>
+        $"{(scan.IsDrive ? scan.Label : scan.Root)} · {Ui.FormatSize(scan.TotalBytes)} in {Texts.Count(scan.FileCount, "Datei", "Dateien")} und " +
+        $"{Texts.Count(scan.FolderCount, "Ordner", "Ordnern")} · analysiert {Ui.FormatDateTime(scan.ScannedAt).Replace("Heute", "heute", StringComparison.Ordinal)}";
+
+    // ---- Lists ------------------------------------------------------------------------------------------------------
+
+    private void FillFolders()
+    {
+        if (_scan is not { } scan)
+        {
+            return;
+        }
+
+        var rows = scan.Folders
+            .Where(entry => _folderToolbar.FilterIndex == 0 || entry.Protection is null)
+            .Where(entry => _folderToolbar.Matches(entry.Name, entry.Path))
+            .ToList();
+        IEnumerable<DiskEntry> sorted = _folderToolbar.SortIndex switch
+        {
+            1 => rows.OrderByDescending(entry => entry.Files).ThenByDescending(entry => entry.Bytes),
+            2 => rows.OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase),
+            _ => rows.OrderByDescending(entry => entry.Bytes),
+        };
+        _folderTable.Items = [.. sorted];
+        _folderCount.Text = Texts.Count(rows.Count, "Ordner", "Ordner");
+    }
+
+    private void FillFiles()
+    {
+        if (_scan is not { } scan)
+        {
+            return;
+        }
+
+        var filter = _fileToolbar.FilterIndex;
+        var rows = scan.Files
+            .Where(entry => filter == 0 || (int)entry.Category == filter - 1)
+            .Where(entry => _fileToolbar.Matches(entry.Name, entry.Folder))
+            .ToList();
+        IEnumerable<DiskEntry> sorted = _fileToolbar.SortIndex switch
+        {
+            1 => rows.OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase),
+            2 => rows.OrderByDescending(entry => entry.LastWriteTime),
+            3 => rows.OrderBy(entry => entry.LastWriteTime),
+            _ => rows.OrderByDescending(entry => entry.Bytes),
+        };
+        _fileTable.Items = [.. sorted];
+        _fileCount.Text = Texts.Count(rows.Count, "Datei", "Dateien");
+    }
+
+    private IReadOnlyList<TableColumn> FolderColumns() =>
+    [
+        new("Ordner", new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, "folder")),
+        new("Größe", new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
+        new("Anteil", new GridLength(80), item => DataTable.Text(Texts.Share(((DiskEntry)item).Bytes, _scan?.TotalBytes ?? 0), muted: true), HorizontalAlignment.Right),
+        new("Dateien", new GridLength(90), item => DataTable.Text(Ui.FormatCount(((DiskEntry)item).Files), muted: true), HorizontalAlignment.Right),
+        new("", new GridLength(110), item => ProtectionCell((DiskEntry)item)),
+    ];
+
+    private static IReadOnlyList<TableColumn> FileColumns() =>
+    [
+        new("Datei", new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, Texts.IconOf(((DiskEntry)item).Category))),
+        new("Art", new GridLength(150), item => DataTable.Text(Texts.Of(((DiskEntry)item).Category), muted: true)),
+        new("Größe", new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
+        new("Geändert", new GridLength(110), item => DataTable.Text(((DiskEntry)item).LastWriteTime.ToLocalTime().ToString("dd.MM.yyyy"), muted: true), HorizontalAlignment.Right),
+        new("", new GridLength(110), item => ProtectionCell((DiskEntry)item)),
+    ];
+
+    /// <summary>"Geschützt" with the reason as its tooltip (an entry that is never removed); nothing for the others.</summary>
+    private static Control ProtectionCell(DiskEntry entry)
+    {
+        if (entry.Protection is not { } reason)
+        {
+            return new Panel();
+        }
+
+        var badge = DataTable.Badge("Geschützt");
+        ToolTip.SetTip(badge, reason);
+        AutomationProperties.SetName(badge, $"Geschützt: {reason}");
+        return badge;
+    }
+
+    // ---- Actions ----------------------------------------------------------------------------------------------------
+
+    private DataTable? CurrentTable => _tabs.SelectedIndex switch
+    {
+        1 => _folderTable,
+        2 => _fileTable,
+        _ => null,
+    };
+
+    private IReadOnlyList<DiskEntry> Selected => CurrentTable?.SelectedItems.OfType<DiskEntry>().ToList() ?? [];
+
+    private void UpdateActions()
+    {
+        var selected = Selected;
+        var removable = selected.Where(entry => entry.Protection is null).ToList();
+        // the categories are no list: nothing to show or remove there
+        _reveal.IsVisible = CurrentTable is not null;
+        _remove.IsVisible = CurrentTable is not null;
+        _reveal.IsEnabled = !_busy && selected.Count == 1;
+        _remove.IsEnabled = !_busy && removable.Count > 0;
+        ToolTip.SetTip(_remove, selected.Count > 0 && removable.Count == 0 ? selected[0].Protection : null);
+        _undo.IsVisible = _lastRemoval is { } removal && removal.Run.HasBackup;
+        _undo.IsEnabled = !_busy;
+        _rescan.IsEnabled = !_busy;
+        _back.IsEnabled = !_busy;
+    }
+
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        UpdateActions();
+    }
+
+    private void AnalyzeFolder()
+    {
+        var folder = (_folderBox.Text ?? "").Trim();
+        StartScan(folder.Length == 0 ? " " : folder);
+    }
+
+    private async Task ChooseFolderAsync()
+    {
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanPickFolder: true } storage)
+        {
+            return;
+        }
+
+        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Ordner zum Analysieren wählen", AllowMultiple = false });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
+        {
+            _folderBox.Text = path;
+            StartScan(path);
+        }
+    }
+
+    private void Reveal()
+    {
+        if (Selected is not [var entry])
+        {
+            return;
+        }
+
+        try
+        {
+            if (!DiskAnalyzerService.ShowInFolder(entry.Path))
+            {
+                _message.Show($"Auf dem Demo-Computer gibt es keinen echten Ordner: „{entry.Path}“.", InfoSeverity.Info);
+            }
+        }
+        catch (BusinessException exception)
+        {
+            _message.Show(exception.Message, InfoSeverity.Warning);
+        }
+    }
+
+    private async Task ConfirmRemoveAsync()
+    {
+        if (_scan is not { } scan)
+        {
+            return;
+        }
+
+        var selected = Selected;
+        var removable = selected.Where(entry => entry.Protection is null).ToList();
+        if (removable.Count == 0)
+        {
+            return;
+        }
+
+        var paths = removable.Select(entry => entry.Path).ToList();
+        BackupPlan plan;
+        try
+        {
+            plan = DiskAnalyzerService.PlanRemoval(scan, paths);
+        }
+        catch (BusinessException exception)
+        {
+            _message.Show(exception.Message, InfoSeverity.Error);
+            return;
+        }
+
+        var what = removable.Count == 1
+            ? $"„{removable[0].Name}“ ({Ui.FormatSize(removable[0].Bytes)}) wird entfernt."
+            : $"{Texts.Count(removable.Count, "Element", "Elemente")} ({Ui.FormatSize(removable.Sum(entry => entry.Bytes))}) werden entfernt.";
+        var kept = selected.Count - removable.Count;
+        var message = $"{what} {Texts.DiskPlanLine(plan)}" + (kept > 0 ? $" {Texts.Count(kept, "geschütztes Element bleibt", "geschützte Elemente bleiben")}." : "");
+        var owner = Ui.WindowOf(this);
+        if (!await ConfirmDialog.AskAsync(owner, "Entfernen?", message, plan.IsFinal ? "Endgültig entfernen" : "Entfernen", isDestructive: true))
+        {
+            return;
+        }
+
+        var allowWithoutBackup = false;
+        if (plan.NeedsDecision)
+        {
+            if (!AccessGuard.CanRemoveWithoutBackup)
+            {
+                _message.Show($"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung, und ohne Sicherung darf nichts entfernt werden (Richtlinie). " +
+                              "Bitte weniger auswählen oder die Grenze der Sicherung erhöhen.", InfoSeverity.Warning);
+                return;
+            }
+
+            allowWithoutBackup = await ConfirmDialog.AskAsync(owner, "Nicht alles passt in die Sicherung",
+                $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung (Grenze {Ui.FormatSize(plan.LimitBytes)}). Dieser Teil wäre endgültig weg.",
+                "Ohne Sicherung fortfahren", isDestructive: true);
+            if (!allowWithoutBackup)
+            {
+                return;
+            }
+        }
+
+        await RemoveAsync(paths, plan, allowWithoutBackup);
+    }
 }
