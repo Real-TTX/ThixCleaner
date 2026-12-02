@@ -1,0 +1,211 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using MatDesktop;
+using ThixCleaner.Controls;
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
+
+namespace ThixCleaner.Pages;
+
+/// <summary>
+/// The steps the pages Registry and App-Reste share (find → choose → confirm → run → result with "Rückgängig machen"): the check box of a row,
+/// the panel while something works, the card of the confirmation and of the result with its notes, and the picture of a page of the other
+/// system on its demo computer. One code base for both pages; nothing static but the scene helper.
+/// </summary>
+internal static class ReviewSteps
+{
+    /// <summary>
+    /// What a page says when its background work failed: the reason of the business layer as it is; anything else is logged and named, so the
+    /// page never stays "busy".
+    /// </summary>
+    public static string MessageOf(Exception exception)
+    {
+        if (exception is BusinessException business)
+        {
+            return business.Message;
+        }
+
+        Log.Error("A step of the page Registry / App-Reste failed", exception);
+        return $"Das hat nicht geklappt: {exception.Message}";
+    }
+
+    /// <summary>The check box of a row (its words are the name for screen readers).</summary>
+    public static CheckBox Check(bool isChecked, bool isEnabled, string name, Action<bool> changed)
+    {
+        var box = new CheckBox { IsChecked = isChecked, IsEnabled = isEnabled, MinWidth = 0, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(box, name);
+        box.IsCheckedChanged += (_, _) => changed(box.IsChecked == true);
+        return box;
+    }
+
+    /// <summary>
+    /// A cell of two lines that never wrap (a row stays one height): the first in the text colour (<paramref name="strong"/>: semi-bold), the second
+    /// small and muted; an icon before the first when given. Both lines end in "…" when they are too long – the whole text is the tool tip.
+    /// </summary>
+    public static StackPanel TwoLines(string first, string second, string? icon = null, bool strong = true)
+    {
+        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (icon is not null)
+        {
+            top.Children.Add(new MatIcon { Icon = icon, Size = 15, VerticalAlignment = VerticalAlignment.Center }.Use(MatIcon.ForegroundProperty, "Mat.AccentText"));
+        }
+
+        top.Children.Add(new TextBlock
+        {
+            Text = first,
+            FontWeight = strong ? FontWeight.SemiBold : FontWeight.Normal,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var panel = new StackPanel { Spacing = 2, Children = { top } };
+        if (second.Length > 0)
+        {
+            var line = new TextBlock { Text = second, FontSize = MatTokens.Type.FsXs, TextTrimming = TextTrimming.CharacterEllipsis }.Themed("MatText.Muted");
+            line.TextWrapping = TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
+            panel.Children.Add(line);
+        }
+
+        ToolTip.SetTip(panel, second.Length > 0 ? $"{first}\n{second}" : first);
+        return panel;
+    }
+
+    /// <summary>
+    /// A long registry key or path, its middle left out ("HKLM\…\App Paths\OldTool.exe", "C:\Users\…\Programs\OldTool\OldTool.lnk"): the start
+    /// says where, the end what. The 32-bit view stays visible (WOW6432Node).
+    /// </summary>
+    public static string Shorten(string path, int tail = 2)
+    {
+        var separator = path.Contains('\\') ? '\\' : '/';
+        var parts = path.Split(separator);
+        var head = parts.Length > 2 && parts[2].Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase) ? 3
+            : parts.Length > 1 && parts[0].EndsWith(':') ? 2
+            : 1;
+        return parts.Length <= head + tail + 1 ? path : string.Join(separator, [.. parts[..head], "…", .. parts[^tail..]]);
+    }
+
+    /// <summary>
+    /// A card of a step: an icon in its state colour, the title, a muted line under it, then the content (facts, notes) – left in the space of the
+    /// table, never wider than a line can be read.
+    /// </summary>
+    public static Border Card(string icon, string iconColor, string title, string subtitle, params Control[] content)
+    {
+        var mark = new Border
+        {
+            Width = 44,
+            Height = 44,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new MatIcon { Icon = icon, Size = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                .Use(MatIcon.ForegroundProperty, iconColor),
+        }.Use(Border.BackgroundProperty, "Mat.Surface2").Use(Border.CornerRadiusProperty, "Mat.RadiusLg");
+        var heading = new TextBlock { Text = title, FontSize = MatTokens.Type.FsLg, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var line = new TextBlock { Text = subtitle, TextWrapping = TextWrapping.Wrap, IsVisible = subtitle.Length > 0 }.Themed("MatText.Muted");
+        var head = new DockPanel { Children = { mark, new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0), Children = { heading, line } } } };
+        DockPanel.SetDock(mark, Dock.Left);
+        var column = new StackPanel { Spacing = 18, Children = { head } };
+        column.Children.AddRange(content);
+        var card = new Border { Child = column, MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top }.Themed("MatCard");
+        card.Padding = new Thickness(24, 22); // after the theme: a calm card, more room than a row
+        AutomationProperties.SetName(card, title);
+        return card;
+    }
+
+    /// <summary>A note of a card: an icon in its state colour and a sentence (never colour alone: the sentence says it).</summary>
+    public static Control Note(string icon, string iconColor, string title, string text)
+    {
+        var mark = new MatIcon { Icon = icon, Size = 18, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) }.Use(MatIcon.ForegroundProperty, iconColor);
+        var words = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        words.Inlines!.Add(new Avalonia.Controls.Documents.Run(title + "  ") { FontWeight = FontWeight.SemiBold });
+        words.Inlines.Add(new Avalonia.Controls.Documents.Run(text));
+        var note = new DockPanel { Children = { mark, words } };
+        DockPanel.SetDock(mark, Dock.Left);
+        AutomationProperties.SetName(note, $"{title} {text}");
+        return note;
+    }
+
+    /// <summary>The notes of a card, with a hairline above them.</summary>
+    public static Control Notes(params Control[] notes)
+    {
+        var panel = new StackPanel { Spacing = 12, Margin = new Thickness(0, 2, 0, 0) };
+        panel.Children.AddRange(notes);
+        return new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 16, 0, 0), Child = panel }.Use(Border.BorderBrushProperty, "Mat.Border");
+    }
+
+    /// <summary>The facts of a card (what will be changed: label and value).</summary>
+    public static MatFacts Facts(IEnumerable<MatFact> facts) => new() { Facts = [.. facts], LabelWidth = 320 };
+
+    /// <summary>
+    /// The picture of a page: on a computer of <paramref name="platform"/> as it is; on the other system the scene works on the demo computer of
+    /// <paramref name="platform"/> (the menu stays the one of this system) and gives the machine back afterwards.
+    /// </summary>
+    public static SnapshotScene OnDemoOf(OsPlatform platform, string name, Action<MainWindow> show, Action<MainWindow>? leave = null)
+    {
+        MachineContext? previous = null;
+        return new SnapshotScene(name, window =>
+        {
+            if (Machine.Platform != platform)
+            {
+                previous = Machine.Current;
+                Machine.UseDemo(platform);
+            }
+
+            show(window);
+        })
+        {
+            Leave = window =>
+            {
+                leave?.Invoke(window);
+                if (previous is not null)
+                {
+                    Machine.Use(previous);
+                    previous = null;
+                }
+            },
+        };
+    }
+}
+
+/// <summary>What a page shows while it finds or changes something: its icon, what it does, the step it is at, a running bar.</summary>
+internal sealed class ProgressPanel : StackPanel
+{
+    private readonly MatIcon _icon = new() { Size = 36, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _title = new() { FontSize = MatTokens.Type.FsLg, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
+    private readonly TextBlock _step = new() { HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+
+    public ProgressPanel()
+    {
+        Spacing = 12;
+        Width = 380;
+        HorizontalAlignment = HorizontalAlignment.Center;
+        VerticalAlignment = VerticalAlignment.Center;
+        Margin = new Thickness(0, 0, 0, 40);
+        _icon.Use(MatIcon.ForegroundProperty, "Mat.AccentText");
+        _step.Themed("MatText.Muted");
+        _step.TextWrapping = TextWrapping.NoWrap;
+        var bar = new ProgressBar { IsIndeterminate = true, Margin = new Thickness(0, 6, 0, 0) }.Themed("MatProgress");
+        Children.Add(_icon);
+        Children.Add(_title);
+        Children.Add(_step);
+        Children.Add(bar);
+    }
+
+    /// <summary>Shows what is being done.</summary>
+    public void Show(string icon, string title, string step = "")
+    {
+        _icon.Icon = icon;
+        _title.Text = title;
+        Step = step;
+    }
+
+    public string Title => _title.Text ?? "";
+
+    /// <summary>The step it is at ("Ungültige Programmpfade").</summary>
+    public string Step
+    {
+        get => _step.Text ?? "";
+        set => _step.Text = value;
+    }
+}
