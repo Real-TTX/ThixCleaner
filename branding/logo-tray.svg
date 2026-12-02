@@ -1,10 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 256 256">
   <!--
-    ThixCleaner (PLACEHOLDER: still the mark of ThixDock) tray / menu bar glyph (16-22 px): one colour, no tile - three containers on the quay. On macOS it is a template image
-    (black + alpha; the menu bar colours it), on Windows the app uses the small icon instead.
+    ThixCleaner tray / menu bar glyph (16-22 px): one colour, no tile - the broom at 45 degrees with one slit through its bristles and a
+    sparkle top left. The bottom right stays free for the state mark MatTray cuts into the glyph. On macOS it is a template image (black +
+    alpha; the menu bar colours it); on Windows the tray draws the small colour tile (logo-64.png), which reads on light and dark task bars.
   -->
-  <rect x="72" y="34" width="112" height="66" rx="12" fill="#000000"/>
-  <rect x="12" y="114" width="110" height="66" rx="12" fill="#000000"/>
-  <rect x="134" y="114" width="110" height="66" rx="12" fill="#000000"/>
-  <rect x="8" y="196" width="240" height="24" rx="12" fill="#000000" fill-opacity="0.55"/>
+  <defs>
+    <mask id="slits" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect x="0" y="0" width="256" height="256" fill="#FFFFFF"/>
+      <g transform="translate(140 104) rotate(45)" stroke="#000000" stroke-width="14" stroke-linecap="round">
+        <path d="M0 52V96"/>
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#slits)">
+    <g transform="translate(140 104) rotate(45)" fill="#000000">
+      <rect x="-15" y="-122" width="30" height="112" rx="15"/>
+      <rect x="-38" y="-6" width="76" height="34" rx="9"/>
+      <path d="M-34 38H34L64 112Q66 122 56 122H-56Q-66 122-64 112Z"/>
+    </g>
+  </g>
+  <path d="M62 18Q66 58 106 62Q66 66 62 106Q58 66 18 62Q58 58 62 18Z" fill="#000000"/>
 </svg>

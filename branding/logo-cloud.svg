@@ -1,21 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <!--
-    The cloud tile of ThixCleaner (PLACEHOLDER: still the mark of ThixDock) (home screen, 48 px and larger): the containers on the quay of the app icon with a cloud badge bottom right,
-    so the web app and the desktop app are told apart on a home screen. Maskable: everything important sits inside the safe zone
-    (centre circle of 80 %).
+    The cloud tile of ThixCleaner (home screen, 48 px and larger): the broom and the small sparkle of the app icon with a cloud badge bottom
+    right (where the icon has its big sparkle), so the web app and the desktop app are told apart on a home screen. Maskable: everything
+    important sits inside the safe zone (centre circle of 80 %).
   -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0" stop-color="#2FC4D8"/>
+      <stop offset="0" stop-color="#A3DC4C"/>
       <stop offset="1" stop-color="#4D7C0F"/>
+    </linearGradient>
+    <linearGradient id="straw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFEDB5"/>
+      <stop offset="1" stop-color="#F7C04A"/>
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="256" height="256" fill="url(#tile)"/>
-  <path d="M120 44V66" stroke="#0B3442" stroke-width="5" stroke-linecap="round"/>
-  <path d="M104 76L120 66L136 76" fill="none" stroke="#0B3442" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="84" y="76" width="72" height="40" rx="6" fill="#FFC857"/>
-  <rect x="44" y="124" width="72" height="40" rx="6" fill="#FFFFFF"/>
-  <rect x="124" y="124" width="72" height="40" rx="6" fill="#FFFFFF"/>
-  <rect x="36" y="170" width="168" height="9" rx="4.5" fill="#0B3442"/>
-  <path d="M150 210h44a22 22 0 0 0 2-43.9 30 30 0 0 0-57.6 6.6A19 19 0 0 0 150 210z" fill="#083B4C" stroke="#FFFFFF" stroke-width="8" stroke-linejoin="round"/>
+  <g transform="translate(120 116) scale(0.85) rotate(45)">
+    <rect x="-8" y="-102" width="16" height="100" rx="8" fill="#1A2E05"/>
+    <path d="M-3-92v76" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="4" stroke-linecap="round"/>
+    <path d="M-22 8H22L48 82L36 76L24 84L12 77L0 85L-12 77L-24 84L-36 76L-48 82Z" fill="url(#straw)"/>
+    <g stroke="#D9982A" stroke-width="4" stroke-linecap="round">
+      <path d="M-12 20L-22 70M0 20V72M12 20L22 70"/>
+    </g>
+    <rect x="-26" y="-8" width="52" height="20" rx="6" fill="#1A2E05"/>
+    <path d="M-18 2H18" stroke="#F7C04A" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <path d="M78 48Q80 68 98 70Q80 72 78 92Q76 72 58 70Q76 68 78 48Z" fill="#FFFFFF"/>
+  <path d="M150 210h44a22 22 0 0 0 2-43.9 30 30 0 0 0-57.6 6.6A19 19 0 0 0 150 210z" fill="#365314" stroke="#FFFFFF" stroke-width="8" stroke-linejoin="round"/>
 </svg>

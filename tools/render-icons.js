@@ -3,14 +3,18 @@
 //   cd tools && npm install && node render-icons.js
 //
 // Detail levels (see branding/README.md):
-//   16-32 px   logo-small.svg  (three thick blocks)
-//   48+ px     logo-icon.svg   (the treemap with five blocks)
-//   tray       logo-tray.svg   (one colour; macOS template image)
+//   16-32 px   logo-small.svg  (a big plain broom and one sparkle on a full-bleed tile)
+//   48+ px     logo-icon.svg   (the straw broom with frayed bristles, band and cord, a big and a small sparkle)
+//   tray       logo-tray.svg   (one colour; macOS template image, the bottom right free for the state mark)
 //   cloud      logo-cloud.svg  (full-bleed tile with a cloud badge: home screen icons, maskable)
+//   full       logo-full.svg   (icon + word mark "ThixCleaner")
 // Output:
-//   branding/png/*                         every size as PNG (the macOS packaging script builds the .icns from them)
-//   src/ThixCleaner/Assets/thixcleaner.ico       Windows program and window icon (16-256)
-//   src/ThixCleaner/Assets/*.png              window logo, tray icons
+//   branding/png/*                                 every size as PNG (the macOS packaging script builds the .icns from them)
+//   src/ThixCleaner/Assets/thixcleaner.ico         Windows program and window icon (16-32 from logo-small, 40-256 from logo-icon)
+//   src/ThixCleaner/Assets/tray-windows.ico        Windows tray icon (the small colour tile: reads on light and dark task bars)
+//   src/ThixCleaner/Assets/tray-macos.png          macOS menu bar template image (22 pt @2x)
+//   src/ThixCleaner/Assets/logo-256.png            window logo (title bar, setup, About page)
+//   src/ThixCleaner/Assets/logo-64.png             the mark of the Windows tray (logo-small at 64 px; MatTray adds the state dot)
 'use strict';
 
 const fs = require('fs');
@@ -23,6 +27,13 @@ const pngDir = path.join(branding, 'png');
 const appAssets = path.join(root, 'src', 'ThixCleaner', 'Assets');
 
 const svg = (name) => fs.readFileSync(path.join(branding, name), 'utf8');
+
+// The width and height an SVG declares on its root element.
+function declaredSize(source) {
+  const width = /<svg[^>]*?\swidth="(\d+)"/.exec(source);
+  const height = /<svg[^>]*?\sheight="(\d+)"/.exec(source);
+  return { width: Number(width[1]), height: Number(height[1]) };
+}
 
 // An SVG drawn at a size, optionally scaled inside the canvas (macOS icons keep a margin around the tile).
 function page(source, size, scale = 1) {
@@ -37,14 +48,16 @@ function page(source, size, scale = 1) {
     `<body><div>${sized}</div></body></html>`;
 }
 
-async function render(browser, source, size, scale = 1) {
-  const context = await browser.newContext({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
+async function screenshot(browser, html, width, height) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const tab = await context.newPage();
-  await tab.setContent(page(source, size, scale));
-  const bytes = await tab.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } });
+  await tab.setContent(html);
+  const bytes = await tab.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width, height } });
   await context.close();
   return bytes;
 }
+
+const render = (browser, source, size, scale = 1) => screenshot(browser, page(source, size, scale), size, size);
 
 // ICO with PNG entries (Windows Vista and later).
 function ico(images) {
@@ -68,6 +81,8 @@ function ico(images) {
   return Buffer.concat([header, ...images.map((image) => image.bytes)]);
 }
 
+const write = (dir, name, bytes) => fs.writeFileSync(path.join(dir, name), bytes);
+
 (async () => {
   for (const dir of [pngDir, appAssets]) fs.mkdirSync(dir, { recursive: true });
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -76,6 +91,7 @@ function ico(images) {
     const icon = svg('logo-icon.svg');
     const tray = svg('logo-tray.svg');
     const cloud = svg('logo-cloud.svg');
+    const full = svg('logo-full.svg');
     const forSize = (size) => (size <= 32 ? small : icon);
 
     // App icon in every size.
@@ -83,39 +99,37 @@ function ico(images) {
     const bySize = {};
     for (const size of sizes) {
       bySize[size] = await render(browser, forSize(size), size);
-      fs.writeFileSync(path.join(pngDir, `thixcleaner-${size}.png`), bySize[size]);
+      write(pngDir, `thixcleaner-${size}.png`, bySize[size]);
     }
 
-    // macOS app icon: the tile keeps Apple's margin (824 of 1024).
+    // macOS app icon: the tile keeps Apple's margin (the 224 tile of logo-icon at 0.92 = 824 of 1024).
     for (const size of [16, 32, 64, 128, 256, 512, 1024]) {
-      const bytes = await render(browser, forSize(size), size, 0.92);
-      fs.writeFileSync(path.join(pngDir, `thixcleaner-mac-${size}.png`), bytes);
+      write(pngDir, `thixcleaner-mac-${size}.png`, await render(browser, forSize(size), size, 0.92));
     }
 
     // Windows program icon.
     const icoSizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-    fs.writeFileSync(path.join(appAssets, 'thixcleaner.ico'), ico(icoSizes.map((size) => ({ size, bytes: bySize[size] }))));
-    fs.writeFileSync(path.join(appAssets, 'logo-256.png'), bySize[256]);
-    fs.writeFileSync(path.join(appAssets, 'logo-64.png'), bySize[64]);
+    write(appAssets, 'thixcleaner.ico', ico(icoSizes.map((size) => ({ size, bytes: bySize[size] }))));
+    write(appAssets, 'logo-256.png', bySize[256]);
 
-    // Tray: Windows uses the small colour icon (light and dark task bars), macOS the template glyph (22 pt menu bar).
-    fs.writeFileSync(path.join(appAssets, 'tray-windows.ico'), ico([16, 20, 24, 32].map((size) => ({ size, bytes: bySize[size] }))));
-    fs.writeFileSync(path.join(appAssets, 'tray-macos.png'), await render(browser, tray, 44, 0.82));
-    fs.writeFileSync(path.join(pngDir, 'thixcleaner-tray-44.png'), await render(browser, tray, 44, 0.82));
+    // Tray: Windows uses the small colour tile (reads on light and dark task bars), macOS the template glyph (22 pt menu bar).
+    // logo-64.png is the mark of the Windows tray (TrayIcon.Mark: MatTray draws it at 64 px with the state dot bottom right, the task bar
+    // shows it at 16-32 px), so it is the reduced level, logo-small, not the full icon.
+    write(appAssets, 'logo-64.png', await render(browser, small, 64));
+    write(appAssets, 'tray-windows.ico', ico([16, 20, 24, 32].map((size) => ({ size, bytes: bySize[size] }))));
+    const trayGlyph = await render(browser, tray, 44, 0.82);
+    write(appAssets, 'tray-macos.png', trayGlyph);
+    write(pngDir, 'thixcleaner-tray-44.png', trayGlyph);
 
     // The full-bleed tile with the cloud (home screen icons, maskable), as PNG in branding/png.
     for (const size of [180, 192, 512]) {
-      fs.writeFileSync(path.join(pngDir, `thixcleaner-cloud-${size}.png`), await render(browser, cloud, size));
+      write(pngDir, `thixcleaner-cloud-${size}.png`, await render(browser, cloud, size));
     }
-    fs.writeFileSync(path.join(pngDir, 'thixcleaner-full.png'),
-      await (async () => {
-        const context = await browser.newContext({ viewport: { width: 760, height: 200 } });
-        const tab = await context.newPage();
-        await tab.setContent(`<!doctype html><html><body style="margin:0;background:transparent">${svg('logo-full.svg')}</body></html>`);
-        const bytes = await tab.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width: 760, height: 200 } });
-        await context.close();
-        return bytes;
-      })());
+
+    // The full logo in the size its SVG declares.
+    const { width, height } = declaredSize(full);
+    const fullPage = `<!doctype html><html><body style="margin:0;background:transparent">${full}</body></html>`;
+    write(pngDir, 'thixcleaner-full.png', await screenshot(browser, fullPage, width, height));
 
     console.log('Icons written to', pngDir, appAssets);
   } finally {
