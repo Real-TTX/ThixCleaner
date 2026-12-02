@@ -1,29 +1,341 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using MatDesktop;
 using ThixCleaner.Controls;
+using ThixCleaner.Core.Business;
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
 
 namespace ThixCleaner.Pages;
 
 /// <summary>
-/// "Verlauf" (docs/DESIGN.md › UI 9): the runs with the toolbar and pagination; the detail with the tabs Übersicht | Elemente | Protokoll,
-/// "Rückgängig machen" and the backup.
-/// A stub of the scaffolding: the title, what the page is for and an empty state, until the feature is built.
+/// "Verlauf" (docs/DESIGN.md › UI 9): the runs of this device and – from the cloud – of the others. Above the table the toolbar (search, the filters
+/// Art / Gerät / Sicherung, the order), above that the totals of this device; below it the pagination and the actions (Öffnen, Rückgängig machen).
+/// A run opens in its detail (<see cref="RunDetailView"/>: Übersicht | Elemente | Protokoll). Everything is read and done through the business
+/// layer (HistoryService, RevertService, BackupService, HistoryActions).
 /// </summary>
-public sealed class HistoryPage : UserControl
+public sealed class HistoryPage : UserControl, IPage
 {
     public const string Heading = "Verlauf";
 
     public const string Intro = "Jede Reinigung mit ihren Elementen und ihrem Protokoll – was in der Sicherung liegt, holst du hier zurück.";
 
-    public const string EmptyText = "Noch keine Reinigung. Der Verlauf ist geplant.";
+    public const string EmptyText = "Noch keine Reinigung. Sobald ThixCleaner etwas entfernt, steht es hier – mit allem, was du zurückholen kannst.";
+
+    public const string NothingFoundText = "Kein Lauf passt zur Suche oder zu den Filtern.";
+
+    /// <summary>The states of the filter "Sicherung" after "Jede Sicherung", in this order.</summary>
+    public static readonly IReadOnlyList<BackupState> BackupFilterStates =
+        [BackupState.Backed, BackupState.Partial, BackupState.PartlyRestored, BackupState.Restored, BackupState.Expired, BackupState.Deleted, BackupState.None];
+
+    /// <summary>The orders of the toolbar, in the order of <see cref="RunSort"/>.</summary>
+    public static readonly IReadOnlyList<RunSort> Sorts = [RunSort.Newest, RunSort.Oldest, RunSort.Largest, RunSort.Kind];
+
+    private readonly IReadOnlyList<RunKind> _kinds;
+    private readonly ListToolbar _toolbar;
+    private readonly ComboBox _deviceFilter = new() { MinWidth = 160 };
+    private readonly ComboBox _backupFilter = new() { MinWidth = 160 };
+    private readonly ComboBox _sort = new() { MinWidth = 160 };
+    private readonly DataTable _table;
+    private readonly InfoBar _message = new();
+    private readonly TextBlock _count = new();
+    private readonly StatTile _runsTile = new("restore", "Läufe auf diesem Gerät", compact: true);
+    private readonly StatTile _removedTile = new("broom", "Bereinigt", compact: true);
+    private readonly StatTile _backupTile = new("archive", "In der Sicherung", compact: true);
+    private readonly Button _openButton = PageLayout.Button("eye", "Öffnen");
+    private readonly Button _revertButton = PageLayout.Button("restore", "Rückgängig machen");
+    private readonly Control _listView;
+    private readonly RunDetailView _detail = new();
+    private IReadOnlyList<string> _devices = [];
+    private bool _loading;
 
     public HistoryPage()
     {
         this.Use(BackgroundProperty, "Mat.Surface");
-        Content = PageLayout.List(Heading, Intro, toolbar: null, new InfoBar(),
-            PageLayout.EmptyState("restore", EmptyText), new ActionBar());
+        _kinds = [.. Enum.GetValues<RunKind>().Where(kind => kind != (Machine.IsMacOS ? RunKind.Registry : RunKind.Leftovers))];
+        _toolbar = new ListToolbar("Verlauf durchsuchen", ["Alle Arten", .. _kinds.Select(Texts.Of)]);
+        _toolbar.Search.Width = 220; // the four choices and the count fit in one line next to it
+        AutomationProperties.SetName(_toolbar.Filter!, "Art");
+        ToolTip.SetTip(_toolbar.Filter!, "Art");
+        AddFilter(_deviceFilter, "Gerät");
+        _backupFilter.ItemsSource = new[] { "Jede Sicherung" }.Concat(BackupFilterStates.Select(Texts.Of)).ToList();
+        _backupFilter.SelectedIndex = 0;
+        AddFilter(_backupFilter, "Sicherung");
+        _sort.ItemsSource = Sorts.Select(Texts.Of).ToList();
+        _sort.SelectedIndex = 0;
+        AddFilter(_sort, "Sortierung");
+        _toolbar.Changed += (_, _) => Show();
+
+        _table = new DataTable(
+        [
+            new TableColumn("Datum", new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(Ui.FormatDateTime(Run(row).StartedAt))),
+            new TableColumn("Art", new GridLength(1.2, GridUnitType.Star), row => TableCells.TwoLines(Texts.Of(Run(row).Kind), "", Texts.IconOf(Run(row).Kind))),
+            new TableColumn("Profil / Auslöser", new GridLength(1.5, GridUnitType.Star), row => TableCells.Pair(
+                Run(row).ProfileName.Length > 0 ? Run(row).ProfileName : "–", Texts.Of(Run(row).Trigger))),
+            new TableColumn("Elemente", new GridLength(0.8, GridUnitType.Star), row => TableCells.Text(Ui.FormatCount(Run(row).ItemCount)), HorizontalAlignment.Right),
+            new TableColumn("Bereinigt", new GridLength(0.9, GridUnitType.Star), row => TableCells.Text(Ui.FormatSize(Run(row).RemovedBytes)), HorizontalAlignment.Right),
+            new TableColumn("Sicherung", new GridLength(1.7, GridUnitType.Star), row => BackupCell(Run(row))),
+            new TableColumn("Gerät", new GridLength(1.4, GridUnitType.Star), row => DeviceCell(Run(row))),
+        ], "Läufe")
+        {
+            KeyOf = row => Run(row).Id,
+            EmptyText = EmptyText,
+        };
+        _table.SelectionChanged += (_, _) => UpdateActions();
+        _table.RowActivated += (_, row) => ShowRun(Run(row).Id);
+
+        _openButton.Click += (_, _) =>
+        {
+            if (Selected() is { } run)
+            {
+                ShowRun(run.Id);
+            }
+        };
+        _revertButton.Click += async (_, _) => await RevertSelectedAsync();
+        _detail.Closed += (_, done) =>
+        {
+            ShowList();
+            if (done is not null)
+            {
+                _message.Show(done, InfoSeverity.Success);
+            }
+        };
+
+        var tiles = new TilePanel { MinTileWidth = 220, Children = { _runsTile, _removedTile, _backupTile } };
+        _listView = PageLayout.List(Heading, Intro, _toolbar, _message, _table, new ActionBar { Children = { _openButton, _revertButton } }, _count, tiles);
+        Content = _listView;
+
+        DataEvents.Changed += (_, change) =>
+        {
+            if (change.Kind == EntityKind.Run)
+            {
+                Ui.Post(OnRunsChanged);
+            }
+        };
+        Load();
     }
 
-    /// <summary>The picture of the page.</summary>
-    public static IEnumerable<SnapshotScene> Scenes() => [new("main-history", window => window.Show(Section.History))];
+    public ListToolbar Toolbar => _toolbar;
+
+    public ComboBox DeviceFilter => _deviceFilter;
+
+    public ComboBox BackupFilter => _backupFilter;
+
+    public ComboBox SortBox => _sort;
+
+    public DataTable Table => _table;
+
+    public InfoBar Message => _message;
+
+    public TextBlock CountText => _count;
+
+    public Button OpenButton => _openButton;
+
+    public Button RevertButton => _revertButton;
+
+    public RunDetailView Detail => _detail;
+
+    /// <summary>The kinds of the filter "Art" after "Alle Arten" (the kind of the other system is left out).</summary>
+    public IReadOnlyList<RunKind> Kinds => _kinds;
+
+    /// <summary>The entries of the filter "Gerät": "Alle Geräte", "Dieses Gerät (…)", then the other devices of the history.</summary>
+    public IReadOnlyList<string> Devices => _devices;
+
+    /// <summary>The runs shown (every page of the table).</summary>
+    public IReadOnlyList<CleanRun> Runs => [.. _table.Items.OfType<CleanRun>()];
+
+    /// <summary>The totals of this device (tests).</summary>
+    public StatTile RunsTile => _runsTile;
+
+    public StatTile BackupTile => _backupTile;
+
+    /// <summary>
+    /// The pictures of "Verlauf": the list, the detail of this morning's clean on each of its tabs (the run with a backup and a skipped item).
+    /// </summary>
+    public static IEnumerable<SnapshotScene> Scenes() =>
+    [
+        new("main-history", window => window.Show(Section.History)),
+        new("main-run", window => ShowMorning(window, RunDetailView.OverviewTab)) { Leave = window => window.HistoryPage.ShowList() },
+        new("main-run-items", window => ShowMorning(window, RunDetailView.ItemsTab)) { Leave = window => window.HistoryPage.ShowList() },
+        new("main-run-protocol", window => ShowMorning(window, RunDetailView.ProtocolTab)) { Leave = window => window.HistoryPage.ShowList() },
+    ];
+
+    public void Refresh()
+    {
+        if (Content == _listView)
+        {
+            Load();
+            return;
+        }
+
+        _detail.Reload();
+    }
+
+    public void ShowList()
+    {
+        Content = _listView;
+        Load();
+    }
+
+    /// <summary>Opens a run in its detail (on a tab: <see cref="RunDetailView.OverviewTab"/> …).</summary>
+    public void ShowRun(Guid runId, string? tab = null)
+    {
+        if (HistoryService.Get(runId) is not { } run)
+        {
+            _message.Show("Diesen Lauf gibt es nicht mehr.", InfoSeverity.Warning);
+            Load();
+            return;
+        }
+
+        _message.Hide();
+        _detail.Load(run, tab);
+        Content = _detail;
+    }
+
+    /// <summary>Reads the runs again (the filter "Gerät" with the devices of the history) and shows them.</summary>
+    public void Load()
+    {
+        _loading = true;
+        try
+        {
+            var chosen = _deviceFilter.SelectedIndex >= 2 && _deviceFilter.SelectedIndex < _devices.Count ? _devices[_deviceFilter.SelectedIndex] : null;
+            var keep = Math.Max(0, Math.Min(_deviceFilter.SelectedIndex, 1));
+            var others = HistoryService.Devices().Where(device => !string.Equals(device, Machine.ComputerName, StringComparison.OrdinalIgnoreCase));
+            _devices = ["Alle Geräte", $"Dieses Gerät ({Machine.ComputerName})", .. others];
+            _deviceFilter.ItemsSource = _devices;
+            var index = chosen is null ? -1 : _devices.ToList().FindIndex(device => string.Equals(device, chosen, StringComparison.OrdinalIgnoreCase));
+            _deviceFilter.SelectedIndex = index >= 2 ? index : keep;
+            ShowTotals();
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        Show();
+    }
+
+    /// <summary>The query of the toolbar (every run of the filters: the table pages them).</summary>
+    public RunQuery Query()
+    {
+        var device = Math.Max(0, _deviceFilter.SelectedIndex);
+        var backup = Math.Max(0, _backupFilter.SelectedIndex);
+        return new RunQuery
+        {
+            Search = _toolbar.SearchText,
+            Kind = _toolbar.FilterIndex == 0 ? null : _kinds[_toolbar.FilterIndex - 1],
+            Local = device == 1 ? true : null,
+            Device = device >= 2 && device < _devices.Count ? _devices[device] : null,
+            Backup = backup == 0 ? null : BackupFilterStates[backup - 1],
+            Sort = Sorts[Math.Clamp(_sort.SelectedIndex, 0, Sorts.Count - 1)],
+            PageSize = int.MaxValue,
+        };
+    }
+
+    private static CleanRun Run(object row) => (CleanRun)row;
+
+    private static void ShowMorning(MainWindow window, string tab)
+    {
+        window.Show(Section.History);
+        if (HistoryService.LastRun(RunKind.Clean) is { } morning)
+        {
+            window.HistoryPage.ShowRun(morning.Id, tab);
+        }
+    }
+
+    private void AddFilter(ComboBox box, string name)
+    {
+        AutomationProperties.SetName(box, name);
+        ToolTip.SetTip(box, name);
+        box.SelectionChanged += (_, _) =>
+        {
+            if (!_loading)
+            {
+                _toolbar.RaiseChanged();
+            }
+        };
+        _toolbar.AddExtra(box);
+    }
+
+    private void OnRunsChanged()
+    {
+        if (Content == _listView)
+        {
+            Load();
+            return;
+        }
+
+        _detail.Reload();
+    }
+
+    private void Show()
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        var page = HistoryService.Runs(Query());
+        var total = HistoryService.Runs(new RunQuery { PageSize = 1 }).Total;
+        _table.EmptyText = total == 0 ? EmptyText : NothingFoundText;
+        _table.Items = [.. page.Runs];
+        _count.Text = page.Total == total ? Texts.Count(total, "Lauf", "Läufe") : $"{Ui.FormatCount(page.Total)} von {Texts.Count(total, "Lauf", "Läufen")}";
+        UpdateActions();
+    }
+
+    private void ShowTotals()
+    {
+        var totals = HistoryService.Totals();
+        _runsTile.Value = Ui.FormatCount(totals.RunCount);
+        _runsTile.Detail = totals.LastRun is { } last ? $"Zuletzt: {Ui.FormatDateTime(last)}" : "Noch keine Reinigung";
+        _removedTile.Value = Ui.FormatSize(totals.RemovedBytes);
+        _removedTile.Detail = "von allen Läufen zusammen";
+        _backupTile.Value = Ui.FormatSize(totals.BackupBytes);
+        _backupTile.Detail = totals.RevertibleRuns == 0
+            ? "Nichts zum Zurückholen"
+            : Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen") +
+              (totals.NextExpiry is { } expiry ? $" · die erste endet am {expiry.ToLocalTime():d.M.}" : "");
+    }
+
+    private CleanRun? Selected() => _table.SelectedItem as CleanRun;
+
+    private void UpdateActions()
+    {
+        var run = Selected();
+        _openButton.IsEnabled = run is not null;
+        _revertButton.IsEnabled = run is not null && RevertService.CanRevert(run);
+    }
+
+    private async Task RevertSelectedAsync()
+    {
+        if (Selected() is not { } run)
+        {
+            return;
+        }
+
+        ShowRun(run.Id);
+        if (Content == _detail)
+        {
+            await _detail.RevertRunAsync();
+        }
+    }
+
+    private static StackPanel BackupCell(CleanRun run)
+    {
+        var (word, color) = run.IsRemote ? ("Auf dem anderen Gerät", "Mat.TextFaint") : (Texts.Of(run.BackupState), Texts.ColorOf(run.BackupState));
+        return TableCells.Pair(new StatePill().Show(word, color), Texts.BackupDetailOf(run), indent: 17);
+    }
+
+    private static Control DeviceCell(CleanRun run)
+    {
+        if (!run.IsRemote)
+        {
+            return TableCells.Text(run.DeviceName, muted: true);
+        }
+
+        return new IconLabel { Icon = "cloud", Text = run.DeviceName, IconSize = 14 };
+    }
 }

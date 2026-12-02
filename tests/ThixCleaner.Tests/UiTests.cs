@@ -124,8 +124,6 @@ public sealed class UiTests
             (Section.SoftwareUpdates, SoftwareUpdatesPage.Heading, SoftwareUpdatesPage.EmptyText),
             (Section.Disk, DiskPage.Heading, DiskPage.EmptyText),
             (Section.Duplicates, DuplicatesPage.Heading, DuplicatesPage.EmptyText),
-            (Section.History, HistoryPage.Heading, HistoryPage.EmptyText),
-            (Section.Profiles, ProfilesPage.Heading, ProfilesPage.EmptyText),
         };
         foreach (var (section, heading, empty) in stubs)
         {
@@ -151,7 +149,8 @@ public sealed class UiTests
         window.ShowSettings(SettingsPage.CloudTab);
         Settle(window);
         var tabs = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window.SettingsPage).OfType<TabControl>().First();
-        Assert.Equal(["Allgemein", "Cloud", "Updates", "Erweitert"], tabs.Items.OfType<TabItem>().Select(tab => tab.Header as string));
+        Assert.Equal(["Allgemein", "Reinigung & Sicherung", "Ausnahmen", "Cookies", "Zeitplan", "Cloud", "Updates", "Erweitert"],
+            tabs.Items.OfType<TabItem>().Select(tab => tab.Header as string));
         Assert.Equal("Cloud", ((TabItem)tabs.SelectedItem!).Header);
         window.ShowSettings(SettingsPage.AdvancedTab);
         Settle(window);
