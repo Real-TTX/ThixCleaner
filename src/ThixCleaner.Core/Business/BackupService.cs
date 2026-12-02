@@ -98,7 +98,30 @@ public static class BackupService
             ActiveRuns.Add(run.Id);
         }
 
-        CleanerStore.Save(run, SyncState.LocalOnly);
+        try
+        {
+            CleanerStore.Save(run, SyncState.LocalOnly);
+        }
+        catch
+        {
+            // no row, no run: nothing stays active (an update would wait for it forever) and no empty backup folder is left behind
+            lock (Gate)
+            {
+                ActiveRuns.Remove(run.Id);
+            }
+
+            try
+            {
+                Machine.Files.DeleteEmptyFolder(folder);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Infrastructure.Log.Warning($"The empty backup folder {folder} could not be removed: {exception.Message}");
+            }
+
+            throw;
+        }
+
         var session = new RunSession(run, folder, start, AccessGuard.EffectiveBackupMode, settings.BackupMaxBytes, settings.BackupRetentionDays,
             RemovalRules.Current(start.ExcludePatterns), persist: true);
         var profile = start.ProfileName.Length > 0 ? $", Profil „{start.ProfileName}“" : "";
@@ -127,6 +150,38 @@ public static class BackupService
         {
             return ActiveRuns.Contains(runId);
         }
+    }
+
+    /// <summary>
+    /// A run removes or changes something in this process right now: an update, "Beenden" and the setup's exit signal wait for it, so every removal
+    /// reaches the journal (also the elevated helper's, which only its run merges).
+    /// </summary>
+    public static bool HasActiveRuns
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return ActiveRuns.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Waits until no run is in progress any more, at most <paramref name="timeout"/>; true when none is left.</summary>
+    public static bool WaitForActiveRuns(TimeSpan timeout)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (HasActiveRuns)
+        {
+            if (watch.Elapsed >= timeout)
+            {
+                return false;
+            }
+
+            Thread.Sleep(100);
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -198,11 +253,15 @@ public static class BackupService
         }
     }
 
-    /// <summary>Runs the program ended in the middle of (outcome Running, not in progress here) are closed as cancelled.</summary>
+    /// <summary>
+    /// Runs the program ended in the middle of (outcome Running, not in progress here) are closed as cancelled – with what the elevated helper did for
+    /// them: it may have gone on after the program ended, and its items lie only in the run's jobs/ folder until they are merged here.
+    /// </summary>
     public static void CloseInterruptedRuns()
     {
         foreach (var run in LocalRuns().Where(run => run.Outcome == RunOutcome.Running && !IsActive(run.Id)))
         {
+            MergeHelperResults(run);
             var items = CleanerStore.LoadItems(run.Id);
             var removed = items.Where(item => item.Outcome == RunItemOutcome.Removed).ToList();
             var backedUp = removed.Where(item => item.BackedUp).Sum(item => item.Bytes);
@@ -219,7 +278,76 @@ public static class BackupService
                 UpdateDate = AppClock.Stamp(),
             };
             CleanerStore.Save(closed);
+            WriteJournal(closed, items);
             DataEvents.Raise(EntityKind.Run, run.Id);
+        }
+    }
+
+    /// <summary>journal.json of a run closed here (the backup describes itself, also with what the helper did after the program ended).</summary>
+    private static void WriteJournal(CleanRun run, List<RunItem> items)
+    {
+        if (FolderOf(run) is not { } folder || Machine.Files.Info(folder) is not { Kind: FileEntryKind.Folder })
+        {
+            return;
+        }
+
+        try
+        {
+            Machine.Files.WriteAllText(MachinePath.Combine(folder, "journal.json"),
+                JsonSerializer.Serialize(new BackupJournal { Run = run, Items = items }, CleanerStore.ReadableJson));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Infrastructure.Log.Warning($"The journal of the interrupted run {run.Id} could not be written: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The items of the elevated helper's results in the run's own jobs/ folder (&lt;job&gt;.result.json; &lt;job&gt;.partial.json of a helper that ended
+    /// half way) that the database does not know yet: the run ended before it merged them. Only files inside that folder, only items of this run.
+    /// </summary>
+    private static void MergeHelperResults(CleanRun run)
+    {
+        if (FolderOf(run) is not { } folder)
+        {
+            return;
+        }
+
+        var jobs = MachinePath.Combine(folder, "jobs");
+        List<FileEntry> files;
+        try
+        {
+            files = Machine.Files.Info(jobs) is { Kind: FileEntryKind.Folder } ? [.. Machine.Files.List(jobs)] : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Infrastructure.Log.Warning($"The jobs of the interrupted run {run.Id} could not be read: {exception.Message}");
+            return;
+        }
+
+        var known = CleanerStore.LoadItems(run.Id).Select(item => item.Id).ToHashSet();
+        var found = new List<RunItem>();
+        foreach (var file in files.Where(file => file.IsFile))
+        {
+            try
+            {
+                List<RunItem>? items = file.Name.EndsWith(".result.json", StringComparison.OrdinalIgnoreCase)
+                    ? JsonSerializer.Deserialize<ElevationResult>(Machine.Files.ReadAllText(file.Path), CleanerStore.Json)?.Items
+                    : file.Name.EndsWith(".partial.json", StringComparison.OrdinalIgnoreCase)
+                        ? JsonSerializer.Deserialize<List<RunItem>>(Machine.Files.ReadAllText(file.Path), CleanerStore.Json)
+                        : null;
+                found.AddRange((items ?? []).Where(item => item.RunId == run.Id && known.Add(item.Id)));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Infrastructure.Log.Warning($"The helper result {file.Name} of the interrupted run {run.Id} could not be read: {exception.Message}");
+            }
+        }
+
+        if (found.Count > 0)
+        {
+            CleanerStore.SaveItems(found);
+            Infrastructure.Log.Info($"Merged {found.Count} items of the elevated helper into the interrupted run {run.Id}");
         }
     }
 

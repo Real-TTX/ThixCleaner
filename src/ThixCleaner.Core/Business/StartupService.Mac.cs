@@ -40,6 +40,20 @@ public static partial class StartupService
 
     private static int UserId => (Machine.IsThisComputer ? ElevationCheck.CurrentUserId() : null) ?? 501;
 
+    /// <summary>
+    /// Why osascript could not talk to System Events: a refused Apple event (-1743 errAEEventNotPermitted, -1744 the consent was not given)
+    /// names the switch that allows it; anything else is osascript's own message.
+    /// </summary>
+    internal static string SystemEventsProblem(ProcessResult result)
+    {
+        var message = result.Message;
+        var code = message.Contains("-1743", StringComparison.Ordinal) ? "-1743" : message.Contains("-1744", StringComparison.Ordinal) ? "-1744" : null;
+        return code is null
+            ? message
+            : $"macOS hat ThixCleaner die Steuerung von „System Events“ nicht erlaubt ({code}) – unter Systemeinstellungen › Datenschutz & Sicherheit › " +
+              "Automation bei ThixCleaner „System Events“ einschalten.";
+    }
+
     // ---- Reading --------------------------------------------------------------------------------------------------
 
     private static async Task<List<StartupEntry>> ListMacAsync(List<string> notes, CancellationToken cancellationToken)
@@ -132,6 +146,13 @@ public static partial class StartupService
         };
     }
 
+    /// <summary>
+    /// How many disabled LaunchAgents and login items live only in a backup (of the run <paramref name="runId"/>, or of every run): deleting that
+    /// backup removes them for good – "Aktivieren" is gone with it. Always 0 on Windows (a disabled entry stays in StartupApproved).
+    /// </summary>
+    public static int DisabledInBackupCount(Guid? runId = null) =>
+        Machine.IsMacOS ? DisabledInBackup().Count(entry => runId is null || entry.BackupRunId == runId) : 0;
+
     /// <summary>The LaunchAgents and login items ThixCleaner disabled: they lie in the backup of a run until "Aktivieren" or until the backup expires.</summary>
     private static List<StartupEntry> DisabledInBackup()
     {
@@ -198,7 +219,7 @@ public static partial class StartupService
         var result = await Machine.Commands.RunAsync("osascript", ["-l", "JavaScript", "-e", LoginItemsScript], cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            notes.Add($"Anmeldeobjekte ließen sich nicht lesen – ThixCleaner braucht die Erlaubnis für „System Events“ (Datenschutz & Sicherheit › Automation): {result.Message}");
+            notes.Add($"Anmeldeobjekte ließen sich nicht lesen: {SystemEventsProblem(result)}");
             return [];
         }
 
@@ -340,7 +361,7 @@ public static partial class StartupService
 
             var result = await Machine.Commands.RunAsync("osascript", ["-e", DeleteLoginItemScript(entry.ValueName)], cancellationToken: cancellationToken).ConfigureAwait(false);
             var done = result.Succeeded;
-            var message = !done ? $"Fehlgeschlagen: {result.Message}"
+            var message = !done ? $"Fehlgeschlagen: {SystemEventsProblem(result)}"
                 : disable ? "Deaktiviert – das Anmeldeobjekt ist im Journal, „Aktivieren“ legt es wieder an."
                 : keep ? "Gelöscht – „Rückgängig machen“ im Verlauf legt es wieder an."
                 : "Ohne Sicherung entfernt (Einstellung „Nichts sichern“).";
@@ -432,7 +453,7 @@ public static partial class StartupService
         }
 
         var result = Machine.Commands.RunAsync("osascript", ["-e", AddLoginItemScript(data.Path, data.Hidden)]).GetAwaiter().GetResult();
-        return result.Succeeded ? null : $"Das Anmeldeobjekt ließ sich nicht wieder anlegen: {result.Message}";
+        return result.Succeeded ? null : $"Das Anmeldeobjekt ließ sich nicht wieder anlegen: {SystemEventsProblem(result)}";
     }
 
     /// <summary>The maker of a bundle id or label ("com.spotify.webhelper" → "Spotify", "com.apple.…" → "Apple"); "" when it is none.</summary>

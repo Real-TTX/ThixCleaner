@@ -25,6 +25,9 @@ internal sealed class Scheduler : IDisposable
     private readonly bool _atLogin;
     private readonly DispatcherTimer _timer = new() { Interval = Interval };
     private readonly CancellationTokenSource _stop = new();
+
+    /// <summary>The due moment a profile's run failed at before it could start (no run row: the profile stays due) – tried once, not every minute.</summary>
+    private readonly Dictionary<Guid, DateTimeOffset> _failed = [];
     private bool _busy;
     private bool _first = true;
 
@@ -35,16 +38,31 @@ internal sealed class Scheduler : IDisposable
         _timer.Tick += (_, _) => _ = TickAsync();
     }
 
+    /// <summary>
+    /// A scheduled run is being analysed or cleaned, or "Bei der Anmeldung" has still to run (a start at the log-in): an automatic update waits, so
+    /// the restart (which says "--tray", not "--autostart") neither cuts the run nor skips it.
+    /// </summary>
+    public bool IsBusy => _busy || _atLogin && _first && !_stop.IsCancellationRequested;
+
     public void Start()
     {
         DispatcherTimer.RunOnce(() => _ = TickAsync(), FirstCheck);
         _timer.Start();
     }
 
-    public void Dispose()
+    /// <summary>No new run starts; the run in progress is cancelled (it completes as "Abgebrochen" with what it did).</summary>
+    public void Stop()
     {
         _timer.Stop();
-        _stop.Cancel();
+        if (!_stop.IsCancellationRequested)
+        {
+            _stop.Cancel();
+        }
+    }
+
+    public void Dispose()
+    {
+        Stop();
         _stop.Dispose();
     }
 
@@ -70,7 +88,7 @@ internal sealed class Scheduler : IDisposable
         return toast;
     }
 
-    /// <summary>"Rückgängig" of a notification or "Letzte Reinigung rückgängig machen" of the tray: the run goes back, a notification says how it went.</summary>
+    /// <summary>"Rückgängig" of a notification or "Letzten Lauf rückgängig machen" of the tray: the run goes back, a notification says how it went.</summary>
     public static void Revert(App app, CleanRun run)
     {
         try
@@ -118,24 +136,53 @@ internal sealed class Scheduler : IDisposable
         }
     }
 
-    private async Task RunDueAsync()
+    internal async Task RunDueAsync()
     {
         var atLogin = _atLogin && _first;
-        _first = false;
-        var due = await Task.Run(() => ScheduleService.DueRuns(AppClock.Now, atLogin));
-        foreach (var run in due)
+        try
         {
-            Log.Info($"Scheduled clean of the profile {run.Profile.Name} ({(run.Missed ? "missed" : "due")} {run.DueAt:yyyy-MM-dd HH:mm})");
-            var result = await CleanService.RunProfileAsync(run.Profile, RunTrigger.Schedule, quiet: true, _stop.Token);
-            NotifyCleaned(_app, result.Run);
-            if (!run.Profile.Quiet)
+            var due = await Task.Run(() => ScheduleService.DueRuns(AppClock.Now, atLogin));
+            foreach (var run in due.Where(run => !_failed.TryGetValue(run.Profile.Id, out var failedAt) || run.DueAt > failedAt))
             {
-                _app.ShowMainWindow(window =>
-                {
-                    window.Show(Section.Clean);
-                    window.CleanPage.ShowDone(result.Run, result.Items);
-                });
+                await RunProfileAsync(run);
             }
+        }
+        finally
+        {
+            _first = false;
+        }
+    }
+
+    /// <summary>
+    /// One due profile. A failure (a full disk, the database) is told once and remembered for this due moment: the profile is not analysed again every
+    /// minute, and the other due profiles still run.
+    /// </summary>
+    private async Task RunProfileAsync(DueRun run)
+    {
+        Log.Info($"Scheduled clean of the profile {run.Profile.Name} ({(run.Missed ? "missed" : "due")} {run.DueAt:yyyy-MM-dd HH:mm})");
+        CleanResult result;
+        try
+        {
+            result = await CleanService.RunProfileAsync(run.Profile, RunTrigger.Schedule, quiet: true, _stop.Token);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BusinessException or InvalidOperationException
+                                              or Microsoft.Data.Sqlite.SqliteException
+                                          || exception is OperationCanceledException && !_stop.IsCancellationRequested)
+        {
+            _failed[run.Profile.Id] = run.DueAt;
+            Log.Warning($"The scheduled clean of the profile {run.Profile.Name} failed: {exception.Message}");
+            _app.Notify("Geplante Reinigung nicht gelaufen", $"Das Profil „{run.Profile.Name}“ konnte nicht laufen: {exception.Message}", isWarning: true);
+            return;
+        }
+
+        NotifyCleaned(_app, result.Run);
+        if (!run.Profile.Quiet)
+        {
+            _app.ShowMainWindow(window =>
+            {
+                window.Show(Section.Clean);
+                window.CleanPage.ShowDone(result.Run, result.Items);
+            });
         }
     }
 

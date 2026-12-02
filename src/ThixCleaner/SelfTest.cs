@@ -12,8 +12,9 @@ namespace ThixCleaner;
 
 /// <summary>
 /// "ThixCleaner.exe --self-test &lt;report file&gt;": the published program checks itself – everything trimming or single-file packaging could
-/// break silently: JSON of settings, sync and update manifest, SQLite (the store), the protected token store, Windows shortcuts (COM) and every
-/// window of the app with its bindings. It runs in a fresh temporary data folder (Program sets it) on the demo computer in memory (the backup and
+/// break silently: JSON of settings, sync and update manifest, SQLite (the store), a revert with journal.json, a profile run whose administrator
+/// part goes as a real job file with its SHA-256 through the elevated helper (in process on the demo) and back, the command line
+/// (--health-check), the protected token store, Windows shortcuts (COM) and every window of the app with its bindings. It runs in a fresh temporary data folder (Program sets it) on the demo computer in memory (the backup and
 /// revert check works there), never touches the user's data or this computer, runs no program, writes a report and ends with exit code 0 (all
 /// passed) or 1. CI runs it on every Windows build.
 /// </summary>
@@ -91,6 +92,36 @@ internal static class SelfTest
             var result = RevertService.RevertRun(run.Id);
             Ensure(result.Restored > 0 && result.Run.BackupState is BackupState.Restored or BackupState.PartlyRestored, "nothing restored");
             return Task.FromResult($"{result.Restored} items back");
+        });
+
+        await Check("profile run with the elevated helper (job JSON + sha256) and its revert", async () =>
+        {
+            // the administrator cleaners and the recycle bin / Trash of this system: one elevated job (on the demo the helper runs in this process,
+            // with the real job file, its hash and its result file), RecycleBinItemData, then the way back through the helper too
+            var platform = Core.Machines.Machine.Platform;
+            var chosen = CleanerCatalog.For(platform).Where(cleaner => cleaner.RequiresAdmin || cleaner.Action == CleanerAction.RecycleBin).Select(cleaner => cleaner.Id).ToList();
+            var profile = ProfileService.Create(new ProfileInput { Name = "Selbsttest", SelectedCleanerIds = chosen });
+            var result = await CleanService.RunProfileAsync(profile, RunTrigger.Manual, quiet: false);
+            var folder = BackupService.FolderOf(result.Run)!;
+            Ensure(result.Items.Count > 0 && RevertService.CanRevert(result.Run), "the profile run removed nothing revertible");
+            Ensure(Core.Machines.Machine.Files.List(Core.Machines.MachinePath.Combine(folder, "jobs")).Any(file => file.Name.EndsWith(".result.json", StringComparison.Ordinal)),
+                "the elevated helper wrote no result");
+            Ensure(result.Items.Any(item => CleanerCatalog.Find(item.CleanerId) is { RequiresAdmin: true } && item.Outcome == RunItemOutcome.Removed),
+                "no item of the elevated helper was merged");
+            var revert = await RunRevert.AllAsync(result.Run.Id, CancellationToken.None);
+            Ensure(revert.Restored > 0 && revert.NeedsAdmin.Count == 0, "the run did not go back");
+            return $"{result.Items.Count} items, {revert.Restored} back";
+        });
+
+        await Check("command line (--health-check)", () =>
+        {
+            var output = new StringWriter();
+            var code = CleanCommand.Run(["--health-check"], output);
+            var text = output.ToString();
+            Ensure(code == 0, $"exit code {code}");
+            Ensure(new[] { "Datenschutz", "Speicherplatz", "Geschwindigkeit", "Sicherheit" }.All(area => text.Contains(area, StringComparison.Ordinal)),
+                "the four areas are missing");
+            return Task.FromResult("");
         });
 
         await Check("install options (installer.json, arguments)", () =>

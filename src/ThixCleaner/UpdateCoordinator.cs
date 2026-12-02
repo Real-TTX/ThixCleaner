@@ -7,7 +7,9 @@ namespace ThixCleaner;
 /// <summary>
 /// When to look for updates and what to do with one: check shortly after start and every 6 hours (when enabled),
 /// install on its own with "full auto update", otherwise only point to it (tray, settings). A full auto update never restarts ThixCleaner
-/// under the hands of an author: while the window is open and was used in the last minutes, it waits and tries again later.
+/// under the hands of an author: while the window is open and was used in the last minutes, it waits and tries again later. It never cuts a run
+/// either: while something is removed or changed (<see cref="App.IsBusy"/>: also a scheduled run being analysed, or "Bei der Anmeldung" that has
+/// still to run after a start at the log-in) it waits too; an install from the settings is refused then.
 /// </summary>
 internal static class UpdateCoordinator
 {
@@ -15,6 +17,9 @@ internal static class UpdateCoordinator
 
     /// <summary>How long the window has to be left alone before a full auto update installs while it is open.</summary>
     private static readonly TimeSpan QuietTime = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a full auto update waits before it looks again while a run removes or changes something (or "Bei der Anmeldung" waits).</summary>
+    private static readonly TimeSpan BusyRetry = TimeSpan.FromMinutes(2);
 
     /// <summary>Raised on the UI thread with the newest result.</summary>
     public static event EventHandler<UpdateCheckResult>? Checked;
@@ -46,9 +51,21 @@ internal static class UpdateCoordinator
     /// </summary>
     public static async Task InstallAsync(UpdateManifest manifest, IProgress<double>? progress = null, bool showWindow = false)
     {
+        // the restart would cut a run in the middle (and an elevated part of it would never reach the journal)
+        if (BackupService.HasActiveRuns)
+        {
+            throw new Core.Models.BusinessException("Gerade läuft eine Reinigung oder Änderung – das Update lässt sich installieren, sobald sie fertig ist.");
+        }
+
         await UpdateService.DownloadAndStartInstallerAsync(manifest, progress, showWindowAfter: showWindow || App.Instance.IsMainWindowShown);
         App.Instance.ExitApplication(forUpdate: true);
     }
+
+    /// <summary>Whether a full auto update must wait now: a run is going on, the schedule is busy, or the window was used in the last minutes.</summary>
+    internal static TimeSpan? WaitBeforeInstall(bool busy, bool windowShown, DateTime lastActivity, DateTime now) =>
+        busy ? BusyRetry
+        : windowShown && now - lastActivity < QuietTime ? QuietTime
+        : null;
 
     private static async Task CheckInBackgroundAsync()
     {
@@ -63,11 +80,14 @@ internal static class UpdateCoordinator
             var result = await CheckAsync();
             if (result is { IsUpdateAvailable: true, Manifest: { } manifest } && settings.InstallUpdatesAutomatically)
             {
-                if (App.Instance.IsMainWindowShown && App.Instance.MainWindow is { } window && DateTime.UtcNow - window.LastActivity < QuietTime)
+                // a run removes something (the restart would cut it), "Bei der Anmeldung" has still to run, or somebody uses the window: the
+                // update waits and looks again
+                var app = App.Instance;
+                var window = app.MainWindow;
+                if (WaitBeforeInstall(app.IsBusy, app.IsMainWindowShown && window is not null, window?.LastActivity ?? DateTime.MinValue, DateTime.UtcNow) is { } wait)
                 {
-                    // somebody is writing: the update waits until the window has been quiet for a while (or is hidden)
-                    Log.Info($"Full auto update: {manifest.Version} waits while the window is in use");
-                    DispatcherTimer.RunOnce(() => _ = CheckInBackgroundAsync(), QuietTime);
+                    Log.Info($"Full auto update: {manifest.Version} waits {wait.TotalMinutes:0} min ({(app.IsBusy ? "a run is in progress" : "the window is in use")})");
+                    DispatcherTimer.RunOnce(() => _ = CheckInBackgroundAsync(), wait);
                     return;
                 }
 

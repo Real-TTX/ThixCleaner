@@ -12,17 +12,20 @@ name: desktop
 #   every build      : workflow artifact "ThixCleaner-<version>" (all packages + update manifest)
 #   main (push or manual run) : rolling release "release-channel" (OTA feed of release builds) + versioned release "v<version>"
 #   dev  (push or manual run) : rolling pre-release "nightly-channel" (OTA feed of nightly builds)
+#   any other branch          : the workflow artifact only – never a release, never an update channel
 # The server is MatCloud (its own repository); src/ThixCleaner.Core/MatCloud is the copy of its contract.
 
 on:
   push:
-    branches: [main, dev]
+    # every branch builds; only main and dev publish (the steps of the job "publish" ask for their channel and branch)
+    branches: ['**']
     paths:
       - 'src/ThixCleaner/**'
       - 'src/ThixCleaner.Core/**'
       - 'tests/ThixCleaner.Tests/**'
       - 'branding/**'
       - 'scripts/package-macos.sh'
+      - 'scripts/update-channel.sh'
       - 'Directory.Build.props'
       - 'global.json'
       - '.github/workflows/desktop.yml'
@@ -34,6 +37,7 @@ on:
       - 'tests/ThixCleaner.Tests/**'
       - 'branding/**'
       - 'scripts/package-macos.sh'
+      - 'scripts/update-channel.sh'
       - 'Directory.Build.props'
       - 'global.json'
       - '.github/workflows/desktop.yml'
@@ -154,7 +158,7 @@ jobs:
   macos:
     needs: version
     # Intel runner: the Apple-Silicon runners (macos-latest) often found no free machine; the job cross-compiles osx-arm64 and
-    # osx-x64 either way and signs ad hoc, the tests run as x64 here
+    # osx-x64 either way and signs them (with the certificate of the secrets, else ad hoc), the tests run as x64 here
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -175,8 +179,46 @@ jobs:
         env:
           THIXCLEANER_SCREENSHOTS: ${{ github.workspace }}/screenshots
 
+      # A code-signing certificate of our own (self-signed is enough, no Apple account needed): the designated requirement of the app then
+      # stays the same from build to build, so the macOS permissions (Full Disk Access, Automation, the folders) survive an update. The
+      # secrets: MAC_SIGN_CERTIFICATE (the .p12 with certificate and key, base64) and MAC_SIGN_PASSWORD (its password). Without them (a fork,
+      # before the certificate exists) package-macos.sh signs ad hoc. The keychain lives only for this job.
+      - name: Import the signing certificate
+        id: signing
+        shell: bash
+        env:
+          MAC_SIGN_CERTIFICATE: ${{ secrets.MAC_SIGN_CERTIFICATE }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MAC_SIGN_CERTIFICATE}" ]; then
+            echo "No signing certificate (secret MAC_SIGN_CERTIFICATE): the app is signed ad hoc."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          printf '%s' "$MAC_SIGN_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "${MAC_SIGN_PASSWORD}" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046 # the existing keychains, one word each
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # a self-signed certificate is not "valid" for find-identity -v: take the first identity of the keychain by its SHA-1
+          identity=$(security find-identity -p codesigning "$keychain" | sed -nE 's/^ *1\) ([0-9A-F]{40}) .*/\1/p' | head -n 1)
+          if [ -z "$identity" ]; then
+            echo "The certificate holds no code-signing identity" >&2
+            exit 1
+          fi
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+
       - name: Publish and package (arm64 and x64)
         shell: bash
+        env:
+          MAC_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
         run: |
           set -euo pipefail
           chmod +x scripts/package-macos.sh
@@ -184,6 +226,11 @@ jobs:
             dotnet publish src/ThixCleaner/ThixCleaner.csproj -c Release -r "$rid" -o "publish/$rid" ${{ needs.version.outputs.props }}
             scripts/package-macos.sh "publish/$rid" "$rid" "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.build }}" artifacts
           done
+
+      - name: Remove the signing keychain
+        if: always() && steps.signing.outputs.keychain != ''
+        shell: bash
+        run: security delete-keychain "${{ steps.signing.outputs.keychain }}" || true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -206,7 +253,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: source
-          sparse-checkout: src/ThixCleaner.Core/installer.json
+          sparse-checkout: |
+            src/ThixCleaner.Core/installer.json
+            scripts/update-channel.sh
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v4
@@ -221,25 +270,28 @@ jobs:
 
       # The manifest the installed application reads for its update check (UpdateService): "setup"/"sha256" for
       # Windows, "packages" for each platform, "installer" what the setup offers (installer.json, SETUP-08).
+      # The manifest names the packages of THIS build (<name>-<build>.<attempt>.<ext>, copies of the packages): a file a manifest names is
+      # never replaced, so a client never reads a manifest whose file is missing or already another build's.
       - name: Write update manifest
         shell: bash
         run: |
           set -euo pipefail
           cd artifacts
           sha() { sha256sum "$1" | cut -d' ' -f1; }
+          id="${{ needs.version.outputs.build }}.${GITHUB_RUN_ATTEMPT}"
           cat > thixcleaner-update.json <<JSON
           {
             "version": "${{ needs.version.outputs.version }}",
             "channel": "${{ needs.version.outputs.channel }}",
             "buildNumber": ${{ needs.version.outputs.build }},
-            "setup": "ThixCleanerSetup.exe",
+            "setup": "ThixCleanerSetup-${id}.exe",
             "sha256": "$(sha ThixCleanerSetup.exe)",
             "publishedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "installer": $(cat ../source/src/ThixCleaner.Core/installer.json),
             "packages": {
-              "win-x64": { "file": "ThixCleanerSetup.exe", "sha256": "$(sha ThixCleanerSetup.exe)" },
-              "osx-arm64": { "file": "ThixCleaner-macOS-arm64.zip", "sha256": "$(sha ThixCleaner-macOS-arm64.zip)" },
-              "osx-x64": { "file": "ThixCleaner-macOS-x64.zip", "sha256": "$(sha ThixCleaner-macOS-x64.zip)" }
+              "win-x64": { "file": "ThixCleanerSetup-${id}.exe", "sha256": "$(sha ThixCleanerSetup.exe)" },
+              "osx-arm64": { "file": "ThixCleaner-macOS-arm64-${id}.zip", "sha256": "$(sha ThixCleaner-macOS-arm64.zip)" },
+              "osx-x64": { "file": "ThixCleaner-macOS-x64-${id}.zip", "sha256": "$(sha ThixCleaner-macOS-x64.zip)" }
             }
           }
           JSON
@@ -252,10 +304,15 @@ jobs:
           path: artifacts/
           retention-days: 30
 
-      # One rolling release per channel; each build replaces its files. The packages go up BEFORE the manifest,
-      # so an installation never reads a manifest whose package is not there yet.
+      # One rolling release per channel (only main = release and dev = nightly; every other branch, pull request and local build
+      # stops before this). Order: 1. the packages of this build under their own names (new names: nothing is replaced), 2. the
+      # fixed names for people who download by hand (ThixCleanerSetup.exe, the zips, the dmgs; no manifest names them), 3. the manifest
+      # LAST – so a client never reads a manifest whose files are missing or half replaced – 4. the own-name packages of older builds go,
+      # those of the build before stay (a client may hold its manifest still). A run older than the build the channel has (a re-run of
+      # an old run) publishes nothing; the clean-up reads the manifest back from the release and never deletes a file it names
+      # (scripts/update-channel.sh, tested in PlatformTests).
       - name: Publish to the update channel
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.version.outputs.channel != 'local'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'dev') && needs.version.outputs.channel != 'local'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -264,19 +321,55 @@ jobs:
           set -euo pipefail
           channel="${{ needs.version.outputs.channel }}"
           version="${{ needs.version.outputs.version }}"
+          id="${{ needs.version.outputs.build }}.${GITHUB_RUN_ATTEMPT}"
           tag="${channel}-channel"
           if [ "$channel" = "release" ]; then prerelease=""; title="ThixCleaner (Release-Kanal)"; else prerelease="--prerelease"; title="ThixCleaner (Nightly-Kanal)"; fi
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --title "$title" $prerelease \
               --notes "Neuester Build des Kanals ${channel}. Windows: ThixCleanerSetup.exe installiert oder aktualisiert ThixCleaner. macOS: ThixCleaner-macOS-arm64.dmg (Apple Silicon) bzw. -x64.dmg (Intel) öffnen und ThixCleaner in „Programme“ ziehen. Installierte Versionen aktualisieren sich von hier aus selbst."
           fi
+
+          # 0. never back to an older build: a re-run of an older run leaves the channel as it is (the same build may publish again)
+          rm -rf published && mkdir -p published
+          gh release download "$tag" -p thixcleaner-update.json -D published --clobber >/dev/null 2>&1 || true
+          published_build=$(bash source/scripts/update-channel.sh published-build published/thixcleaner-update.json)
+          if [ "$published_build" -gt "${{ needs.version.outputs.build }}" ]; then
+            echo "$tag already has build $published_build: build ${{ needs.version.outputs.build }} is not published"
+            exit 0
+          fi
+
+          # 1. the packages the manifest names: copies under the name of this build
+          mkdir -p channel
+          cp artifacts/ThixCleanerSetup.exe "channel/ThixCleanerSetup-${id}.exe"
+          for arch in arm64 x64; do cp "artifacts/ThixCleaner-macOS-${arch}.zip" "channel/ThixCleaner-macOS-${arch}-${id}.zip"; done
+          gh release upload "$tag" "channel/ThixCleanerSetup-${id}.exe" "channel/ThixCleaner-macOS-arm64-${id}.zip" "channel/ThixCleaner-macOS-x64-${id}.zip"
+
+          # 2. the fixed names for a download by hand
           gh release upload "$tag" artifacts/ThixCleanerSetup.exe artifacts/ThixCleaner-macOS-*.zip artifacts/ThixCleaner-macOS-*.dmg --clobber
+
+          # 3. the manifest last
           gh release upload "$tag" artifacts/thixcleaner-update.json --clobber
           gh release edit "$tag" --title "$title – $version"
           echo "Published $version to $tag"
 
+          # 4. keep every file the manifest in the release names (read back now), this build's packages and those of the newest other build;
+          #    without the manifest nothing goes; a failed clean-up never fails the publish
+          rm -rf live && mkdir -p live
+          if gh release download "$tag" -p thixcleaner-update.json -D live --clobber >/dev/null 2>&1; then
+            names=$(gh release view "$tag" --json assets -q '.assets[].name' || true)
+            obsolete=$(printf '%s\n' "$names" | bash source/scripts/update-channel.sh cleanup live/thixcleaner-update.json "$id" || true)
+            printf '%s\n' "$obsolete" | while read -r name; do
+              if [ -n "$name" ]; then
+                gh release delete-asset "$tag" "$name" -y || echo "Could not remove the old package $name"
+              fi
+            done
+          else
+            echo "The manifest of $tag could not be read back: no clean-up"
+          fi
+
+      # A re-run of the same build (same version) finds its release: the files are replaced instead of failing on the existing tag.
       - name: Versioned release
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.version.outputs.channel == 'release'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main' && needs.version.outputs.channel == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -287,5 +380,9 @@ jobs:
           cd artifacts
           cp ThixCleanerSetup.exe "ThixCleanerSetup-${version}.exe"
           for arch in arm64 x64; do cp "ThixCleaner-macOS-${arch}.dmg" "ThixCleaner-${version}-macOS-${arch}.dmg"; done
-          gh release create "v${version}" --target "$GITHUB_SHA" --title "ThixCleaner ${version}" --generate-notes \
-            "ThixCleanerSetup-${version}.exe" "ThixCleaner-${version}-macOS-arm64.dmg" "ThixCleaner-${version}-macOS-x64.dmg"
+          files=("ThixCleanerSetup-${version}.exe" "ThixCleaner-${version}-macOS-arm64.dmg" "ThixCleaner-${version}-macOS-x64.dmg")
+          if gh release view "v${version}" >/dev/null 2>&1; then
+            gh release upload "v${version}" "${files[@]}" --clobber
+          else
+            gh release create "v${version}" --target "$GITHUB_SHA" --title "ThixCleaner ${version}" --generate-notes "${files[@]}"
+          fi

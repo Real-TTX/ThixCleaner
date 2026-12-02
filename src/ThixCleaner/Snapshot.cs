@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using MatDesktop;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Models;
 using ThixCleaner.Pages;
 
 namespace ThixCleaner;
@@ -243,9 +244,18 @@ internal static class Snapshot
         window.Close();
     }
 
+    /// <summary>The real notification of a scheduled run (Scheduler.NotifyCleaned: its title, its backup sentence, "Rückgängig") – the demo's clean of this morning.</summary>
     private static void RenderToast(string folder, string theme, SnapshotReport report)
     {
-        var toast = MatNotification.Show("ThixCleaner hat 1,2 GB bereinigt", "Profil „Standard“ – alles liegt 7 Tage in der Sicherung. Klicke, um es anzusehen.");
+        var run = HistoryService.Runs(new RunQuery { Kind = RunKind.Clean, Local = true, PageSize = 100 }).Runs
+            .FirstOrDefault(candidate => candidate.Trigger == RunTrigger.Schedule);
+        if (run is null)
+        {
+            report.Skipped.Add(($"toast-{theme}.png", "the demo history has no scheduled clean"));
+            return;
+        }
+
+        var toast = Scheduler.NotifyCleaned(App.Instance, run);
         Settle(toast);
         Save(toast, folder, $"toast-{theme}.png", report);
         toast.Close();
