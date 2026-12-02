@@ -385,16 +385,26 @@ file, one test file per area.
   `items/<id>/<App>.app.owner.json` in its backup, then "Rückgängig machen": the system must ask for the password, and the app must come back
   with its owner, group and mode as before (also a folder of it with another owner); a revert of the user's own caches must not ask.
 - **Needs a real Mac (and Apple silicon): the helper's descriptors** (`MacVerifiedPaths`, DESIGN.md › Elevation). Tried on real files only in
-  the macOS job of CI, which runs on Intel (x64). fcntl and openat are variadic: on Apple silicon their declarations fill the free registers so
-  the argument goes on the stack, as Apple's arm64 ABI wants – that variant has never run. F_GETPATH is expected to spell a firmlinked place
-  (/Users, /Applications, /private) as realpath does; if it does not, the helper refuses every path (it never acts on a wrong one).
+  the macOS job of CI, which runs on Intel (x64) – and only from the first push of review round 3 on (until then the new Mac tests, and the
+  existing swap test on the descriptor path, have run nowhere). fcntl and openat are variadic: on Apple silicon their declarations fill the free
+  registers so the argument goes on the stack, as Apple's arm64 ABI wants – that variant has never run. F_GETPATH is expected to spell a
+  firmlinked place (/Users, /Applications, /private) as realpath does; if it does not, the helper refuses every path (it never acts on a wrong one).
+- **macOS: a file of root swapped in the backup** (older than the descriptors, DESIGN.md › Owners on macOS): the backup folders belong to the
+  user, so a process of the user can replace a file of root in a backup with a file of its own. A revert by the helper then moves it into the
+  place of root and only says that its owner changed – root could run the user's file (e.g. the program of a daemon put back). Closing it needs
+  an owner check after the rename inside the root-owned target folder (fstatat) that refuses or undoes such a file. Also older, on both
+  systems: a process of the user that may write a source folder can swap a file for a folder between the check and the rename, and the whole
+  folder moves.
 - **Smaller macOS points:** A rule's item in a folder of root goes to the helper even when every file in it is the user's (one
   password prompt more). The helper still reads its job file (checked by its hash) and, after a failure, its partial result by path: a FIFO
   swapped in there by a process of the user could block that helper run (it acts on nothing through it); a crash report of an unhandled error
   (`ProblemReports`, never on the way of a job's own errors) is still written by path. A folder of an item whose owner could
   not be read when the record was taken (nobody) comes back with the owner of the restore, not its own. A move of the helper across volumes
   (a backup on another drive) keeps a file's bytes, extended attributes, access list, owner, permission bits and times, but not its creation
-  date or file flags (e.g. hidden), and a link made again belongs to root (the item's message names a changed owner).
+  date or file flags (e.g. hidden), and a link made again belongs to root (the item's message names a changed owner). A log file of the day,
+  the logs folder or a log.txt that the helper makes in the user's data folder belongs to root (as with the old `File.AppendAllText`).
+  `MacOwnership.GiveOwner` catches neither `ArgumentOutOfRangeException` (only a forged job with a negative owner) nor
+  `NotSupportedException`; the job still writes a result (`ExecuteJobFile`'s catch-all).
 - **Windows registry, raw kinds:** the raw write-back (RegSetValueEx of `RegistryKind.Raw`) is tested only with `MemoryRegistry` – nothing may
   be written to this computer; the raw read side was checked read-only. A DWORD or QWORD shorter than its size is written back at full size
   (kept as its number on purpose: the registry cleaner checks numbers such as SystemComponent=1). A key that is itself a registry link is not
@@ -405,6 +415,14 @@ file, one test file per area.
   changed and set back to the same since (State 1 → 2 → 1) is not seen as changed.
 - **The lock of runs and reverts** (`WorkLock`, DESIGN.md › The golden rule): a revert with a question between its two parts (Verlauf, Speicher,
   Duplikate: "Administratorrechte nötig") gives the lock back while the question is open – a run that begins meanwhile makes the helper's part
-  wait (its note, the item stays in the backup). A data folder whose `work.lock` may not be opened at all (its rights) keeps runs exclusive in
-  the process only (a warning in the log). A ThixCleaner older than the lock (during an update) does not take it.
+  wait (its note, the item stays in the backup). The result pages' "Rückgängig machen" (`RunRevert.AllAsync`, no question) also gives it back
+  for a moment between the part as the user and the helper's part: a run that begins exactly then makes the helper's part refuse with the busy
+  note (the items stay in the backup), and when the helper's part throws, the page shows only the note and Verlauf shows the run as it was until
+  it reloads. A data folder whose `work.lock` may not be opened at all (its rights) keeps runs exclusive in the process only (a warning in the
+  log). A ThixCleaner older than the lock (during an update) does not take it. `BackupService.HasActiveRuns` (the automatic update, "Beenden")
+  counts only runs: an update restart or "Beenden" can still end the process in the middle of a revert or a pruning. `WorkLock.IsHeld` (the
+  quick look) does not retry: if the tray's 30-second look and the start of a `--clean` meet in the same instant, `--clean` can end with exit
+  code 4 although nothing runs (the task tries again next time). `ProgramService.UninstallWindowsAsync` calls `Registry.KeyExists`,
+  `RecordCommand` and `Skip` outside its `Abort` guard – an exception there (unlikely: the key was readable when the program was listed) would
+  leave the run active with its lock until the process ends.
 - **Taste:** with BackupMode None the protocol line can still name the drive's room.

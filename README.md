@@ -260,6 +260,12 @@ Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
 - **Ein echter Mac fehlt noch:** Besitzer und Rechte, die eine App von root beim Rückgängigmachen zurückbekommt, sind nur auf dem Demo-Mac
   und in der CI geprüft. Der Hilfsprozess arbeitet auf dem Mac mit geöffneten, geprüften Ordnern statt mit Pfaden – geprüft nur in der CI
   auf einem Intel-Mac, noch nie auf Apple silicon.
+- **Mac, Sicherungen:** Die Sicherungen gehören dem Benutzer. Ein Programm des Benutzers könnte darin eine Datei von root gegen eine eigene
+  tauschen; der Hilfsprozess legt sie beim Rückgängigmachen an den Platz von root zurück und meldet nur, dass sich der Besitzer geändert hat.
+- **Ein Lauf nach dem anderen:** Läufe und Rückgängigmachen warten aufeinander, auch zwischen mehreren ThixCleaner-Prozessen. Solange die Frage
+  nach Administratorrechten offen ist, kann aber ein anderer Lauf beginnen – dann bleibt, was die Rechte braucht, in der Sicherung und kommt
+  über den Verlauf zurück. Ein automatisches Update und „Beenden“ warten nur auf Läufe, nicht auf ein Rückgängigmachen oder das Aufräumen der
+  Sicherungen.
 - **Registry:** Werte, die .NET nicht lesen kann, werden roh zurückgeschrieben – das ist nur im Speicher getestet, denn auf diesem Computer
   wird nichts geschrieben.
 - **Apps aus Paketen:** ThixCleaner schreibt wie der Task-Manager nur ihren Zustand „State“. `UserEnabledStartupOnce`, das die

@@ -31,7 +31,7 @@ public sealed class PhysicalFileSystem : IFileSystem
 
     /// <summary>macOS, the elevated helper: what is made and written goes through checked descriptors too (it runs as root in folders of the user).</summary>
     [SupportedOSPlatformGuard("macos")]
-    private static bool VerifyWrites =>VerifyEveryPath && OperatingSystem.IsMacOS();
+    private static bool VerifyWrites => VerifyEveryPath && OperatingSystem.IsMacOS();
 
     public FileEntry? Info(string path)
     {
