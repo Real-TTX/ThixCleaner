@@ -1,0 +1,115 @@
+using System.Runtime.InteropServices;
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
+
+namespace ThixCleaner.Core.Business;
+
+/// <summary>
+/// The command line of the cleaning (docs/DESIGN.md › Command line), headless, before any window:
+///  - "ThixCleaner --clean [profile]" cleans with the profile (default: the one of this device, "Standard") – without a prompt: what needs
+///    administrator rights is skipped unless the program runs with them. Exit code 0 done, 1 with errors, 2 wrong arguments / unknown profile,
+///    3 cancelled.
+///  - "ThixCleaner --health-check" prints the four areas of the health check (nothing is changed). Exit code 0.
+/// Program.Main hands the arguments here (THIXCLEANER_DEMO works on the demo computer).
+/// </summary>
+public static class CleanCommand
+{
+    public const string CleanArgument = "--clean";
+
+    public const string HealthCheckArgument = "--health-check";
+
+    public static bool IsRequested(IReadOnlyList<string> args) => args.Contains(CleanArgument) || args.Contains(HealthCheckArgument);
+
+    /// <summary>Runs the command and writes what happened to <paramref name="output"/>; the exit code comes back.</summary>
+    public static int Run(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return args.Contains(HealthCheckArgument) ? HealthCheck(output, cancellationToken) : Clean(args, output, cancellationToken);
+        }
+        catch (BusinessException exception)
+        {
+            output.WriteLine(exception.Message);
+            return 2;
+        }
+        catch (OperationCanceledException)
+        {
+            output.WriteLine("Abgebrochen.");
+            return 3;
+        }
+    }
+
+    /// <summary>Windows: a program without a console writes into the console it was started from (cmd, PowerShell).</summary>
+    public static void AttachToParentConsole()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            _ = AttachConsole(-1);
+        }
+    }
+
+    private static int Clean(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken)
+    {
+        var index = args.ToList().IndexOf(CleanArgument);
+        var name = index + 1 < args.Count && !args[index + 1].StartsWith("--", StringComparison.Ordinal) ? args[index + 1].Trim() : null;
+        var profile = name is null
+            ? ProfileService.ForThisDevice()
+            : ProfileService.List().FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.CurrentCultureIgnoreCase));
+        if (profile is null)
+        {
+            output.WriteLine($"Das Profil „{name}“ gibt es nicht. Vorhanden: {string.Join(", ", ProfileService.List().Select(candidate => $"„{candidate.Name}“"))}.");
+            return 2;
+        }
+
+        output.WriteLine($"ThixCleaner reinigt {Machine.ComputerName} mit dem Profil „{profile.Name}“ …");
+        var result = CleanService.RunProfileAsync(profile, RunTrigger.CommandLine, quiet: true, cancellationToken).GetAwaiter().GetResult();
+        var run = result.Run;
+        output.WriteLine(run.Summary);
+        if (run.HasBackup && run.BackupExpiresAt is { } expiry)
+        {
+            output.WriteLine($"{GermanText.Size(run.BackedUpBytes)} liegen bis {GermanText.Date(expiry)} in der Sicherung – rückgängig machen im Verlauf.");
+        }
+
+        foreach (var item in result.Items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed && item.Message != "Nichts zu entfernen."))
+        {
+            output.WriteLine($"  {(item.Outcome == RunItemOutcome.Failed ? "Fehlgeschlagen" : "Übersprungen")}: {item.Location} – {item.Message}");
+        }
+
+        return run.Outcome switch
+        {
+            RunOutcome.Completed => 0,
+            RunOutcome.Cancelled => 3,
+            _ => 1,
+        };
+    }
+
+    private static int HealthCheck(TextWriter output, CancellationToken cancellationToken)
+    {
+        var report = HealthCheckService.Check(cancellationToken: cancellationToken);
+        output.WriteLine($"Zustandsprüfung von {Machine.ComputerName} ({GermanText.Stamp(report.CheckedAt)}):");
+        foreach (var section in report.Sections)
+        {
+            var title = section.Area switch
+            {
+                HealthArea.Privacy => "Datenschutz",
+                HealthArea.Space => "Speicherplatz",
+                HealthArea.Speed => "Geschwindigkeit",
+                _ => "Sicherheit",
+            };
+            output.WriteLine($"  {title}: {section.Headline}{(section.Detail.Length > 0 ? " – " + section.Detail : "")}");
+            foreach (var line in section.Lines)
+            {
+                output.WriteLine($"    {line}");
+            }
+        }
+
+        output.WriteLine($"„Alles bereinigen“ (Profil „{report.ProfileName}“, nur Sicheres): {GermanText.Size(report.SafePart.TotalBytes)} – ThixCleaner {CleanArgument}");
+        return 0;
+    }
+
+#pragma warning disable SYSLIB1054 // one call at start-up
+    [DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(int processId);
+#pragma warning restore SYSLIB1054
+}

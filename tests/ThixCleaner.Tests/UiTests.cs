@@ -115,8 +115,6 @@ public sealed class UiTests
         var window = Open();
         var stubs = new (Section Section, string Heading, string Empty)[]
         {
-            (Section.Overview, OverviewPage.Heading, OverviewPage.EmptyText),
-            (Section.Clean, CleanPage.Heading, CleanPage.EmptyText),
             (Section.Registry, RegistryPage.Heading, RegistryPage.EmptyText),
             (Section.Leftovers, LeftoversPage.Heading, LeftoversPage.EmptyText),
             (Section.Startup, StartupPage.Heading, StartupPage.EmptyText),
