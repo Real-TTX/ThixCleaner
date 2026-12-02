@@ -13,13 +13,18 @@ using ThixCleaner.Dialogs;
 namespace ThixCleaner.Pages;
 
 /// <summary>
-/// The settings (docs/DESIGN.md › UI 11): Allgemein | Cloud | Updates | Erweitert – the features add their tabs (Reinigung &amp; Sicherung,
-/// Ausnahmen, Cookies, Zeitplan). Every change goes through the business layer (SettingsService, AutostartService, SyncService,
-/// UpdateService), which checks values and policies; an error is shown at its field or above the tabs.
+/// The settings (docs/DESIGN.md › UI 11): Allgemein | Reinigung &amp; Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert
+/// (the four of the cleaning are views of their own in Pages/Settings). Every change goes through the business layer (SettingsService,
+/// AutostartService, SyncService, UpdateService, ExclusionService, CookieKeepService), which checks values and policies; an error is shown at its
+/// field or above the tabs.
 /// </summary>
 public partial class SettingsPage : UserControl
 {
     public const string GeneralTab = "general";
+    public const string BackupTab = "backup";
+    public const string ExclusionsTab = "exclusions";
+    public const string CookiesTab = "cookies";
+    public const string ScheduleTab = "schedule";
     public const string CloudTab = "cloud";
     public const string UpdatesTab = "updates";
     public const string AdvancedTab = "advanced";
@@ -60,12 +65,24 @@ public partial class SettingsPage : UserControl
     public bool IsSigningInInBrowser => _browserSignIn is not null;
 
     /// <summary>
-    /// The pictures of the settings: Allgemein, the cloud tab before the sign-in and with the code the browser confirms (no network: a fixed
-    /// code), Updates.
+    /// The pictures of the settings: Allgemein, Reinigung &amp; Sicherung, the lists of Ausnahmen and Cookies, Zeitplan, the cloud tab before the
+    /// sign-in and with the code the browser confirms (no network: a fixed code), Updates.
     /// </summary>
     public static IEnumerable<SnapshotScene> Scenes() =>
     [
         new("main-settings", window => window.ShowSettings(GeneralTab)),
+        new("main-settings-backup", window => window.ShowSettings(BackupTab)),
+        new("main-settings-exclusions", window =>
+        {
+            window.ShowSettings(ExclusionsTab);
+            window.SettingsPage.ExclusionsView.ShowList();
+        }),
+        new("main-settings-cookies", window =>
+        {
+            window.ShowSettings(CookiesTab);
+            window.SettingsPage.CookiesView.ShowList();
+        }),
+        new("main-settings-schedule", window => window.ShowSettings(ScheduleTab)),
         new("main-cloud", window =>
         {
             window.ShowSettings(CloudTab);
@@ -81,6 +98,10 @@ public partial class SettingsPage : UserControl
 
     public void SelectTab(string tab) => Tabs.SelectedItem = tab switch
     {
+        BackupTab => BackupTabItem,
+        ExclusionsTab => ExclusionsTabItem,
+        CookiesTab => CookiesTabItem,
+        ScheduleTab => ScheduleTabItem,
         CloudTab => CloudTabItem,
         UpdatesTab => UpdatesTabItem,
         AdvancedTab => AdvancedTabItem,
@@ -95,7 +116,7 @@ public partial class SettingsPage : UserControl
         {
             var settings = SettingsService.Get();
             var locked = AccessPolicy.IsConfigurationLocked;
-            PolicyNote.IsVisible = locked || AccessPolicy.IsCloudDisabled || AccessPolicy.AreUpdatesDisabled;
+            PolicyNote.IsVisible = locked || AccessPolicy.IsCloudDisabled || AccessPolicy.AreUpdatesDisabled || AccessPolicy.IsBackupRequired;
 
             AutostartSwitch.IsChecked = AutostartService.IsEnabled();
             AutostartSwitch.IsEnabled = AutostartService.IsSupported && !locked;

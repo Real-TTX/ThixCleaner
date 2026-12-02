@@ -25,7 +25,9 @@ public sealed class CleanerTree : UserControl
     private readonly Dictionary<string, CleanerRow> _rows = new(StringComparer.Ordinal);
     private bool _syncing;
 
-    public CleanerTree(OsPlatform platform)
+    /// <param name="platform">The system whose cleaners the tree shows.</param>
+    /// <param name="scroll">Whether the tree scrolls by itself; false inside a page that already scrolls (the profile's tab "Bereiche").</param>
+    public CleanerTree(OsPlatform platform, bool scroll = true)
     {
         Platform = platform;
         var stack = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 14, 12) };
@@ -61,7 +63,7 @@ public sealed class CleanerTree : UserControl
             stack.Children.Add(new Border { Padding = new Thickness(0, 4), Child = rows }.Themed("MatCard"));
         }
 
-        Content = new ScrollViewer { Content = stack, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Content = scroll ? new ScrollViewer { Content = stack, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } : stack;
         AutomationProperties.SetName(this, "Bereiche der Reinigung");
     }
 

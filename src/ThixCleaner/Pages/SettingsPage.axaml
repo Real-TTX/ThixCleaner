@@ -2,10 +2,11 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mat="using:MatDesktop"
              xmlns:controls="using:ThixCleaner.Controls"
+             xmlns:settings="using:ThixCleaner.Pages.Settings"
              x:Class="ThixCleaner.Pages.SettingsPage">
   <!--
-    Settings in tabs: Allgemein | Cloud | Updates | Erweitert. A switch applies at once (like macOS). The tabs of the features (Reinigung &
-    Sicherung, Ausnahmen, Cookies, Zeitplan; docs/DESIGN.md) come between Allgemein and Cloud.
+    Settings in tabs (docs/DESIGN.md): Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. A switch
+    applies at once (like macOS). Ausnahmen and Cookies are a list and one create/update page with delete (Pages/Settings).
   -->
   <Border Background="{DynamicResource Mat.Surface}">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -30,6 +31,26 @@
                 </ComboBox>
               </mat:MatSettingRow>
             </StackPanel>
+          </TabItem>
+
+          <!-- ===== Cleaning and backup ===== -->
+          <TabItem x:Name="BackupTabItem" Header="Reinigung &amp; Sicherung">
+            <settings:BackupSettingsView x:Name="BackupView" />
+          </TabItem>
+
+          <!-- ===== Exclusions: list + create/update with delete ===== -->
+          <TabItem x:Name="ExclusionsTabItem" Header="Ausnahmen">
+            <settings:ExclusionsView x:Name="ExclusionsView" />
+          </TabItem>
+
+          <!-- ===== Cookies to keep: list + create/update with delete ===== -->
+          <TabItem x:Name="CookiesTabItem" Header="Cookies">
+            <settings:CookiesView x:Name="CookiesView" />
+          </TabItem>
+
+          <!-- ===== Schedule: this device's profile and the smart cleaning; the schedules belong to the profiles ===== -->
+          <TabItem x:Name="ScheduleTabItem" Header="Zeitplan">
+            <settings:ScheduleSettingsView x:Name="ScheduleView" />
           </TabItem>
 
           <!-- ===== Cloud ===== -->
