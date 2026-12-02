@@ -358,7 +358,7 @@ public static class BackupService
     }
 
     /// <summary>An item recorded before its files moved (the program ended in the middle): its bytes and files are what lies in the backup now.</summary>
-    private static List<RunItem> RecountPending(string folder, List<RunItem> items)
+    internal static List<RunItem> RecountPending(string folder, List<RunItem> items)
     {
         var result = new List<RunItem>();
         foreach (var item in items)

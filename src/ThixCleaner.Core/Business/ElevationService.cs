@@ -69,8 +69,8 @@ public static class ElevationService
             return result;
         }
 
-        // the helper ended without a result: what it recorded as it went is in the run, only the rest counts as failed
-        session.Merge(result.Items);
+        // the helper ended without a result: what it recorded as it went is in the run (counted from the backup), only the rest counts as failed
+        session.Merge(BackupService.RecountPending(session.BackupFolder, result.Items));
         var reason = result.Declined ? "Administratorrechte abgelehnt." : $"Mit Administratorrechten fehlgeschlagen: {result.Error}";
         foreach (var operation in job.Operations.Where(operation => !result.Items.Any(item => Covers(item, operation))))
         {

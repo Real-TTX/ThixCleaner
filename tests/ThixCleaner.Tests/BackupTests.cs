@@ -757,6 +757,61 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public async Task A_helper_that_ends_without_its_result_still_counts_what_it_did()
+    {
+        var windowsTemp = Machine.Paths[KnownFolder.WindowsTemp]!;
+        Files.AddFile(MachinePath.Combine(windowsTemp, "cbs.log"), MB, DateTimeOffset.UtcNow.AddDays(-5));
+        Files.NeedsAdmin(windowsTemp);
+        var commands = (ScriptedCommandRunner)Machine.Commands;
+        commands.Elevated = (_, arguments) =>
+        {
+            Files.IsElevated = true;
+            try
+            {
+                ElevationService.ExecuteJobFile(arguments[1], arguments[2]);
+            }
+            finally
+            {
+                Files.IsElevated = false;
+            }
+
+            // the helper was ended before it wrote its result (a log-off, a kill): only what it wrote as it went is there
+            Files.DeleteFile(arguments[1][..^".json".Length] + ".result.json");
+            return new ProcessResult(-1, "", "beendet");
+        };
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+        var job = ElevationService.CreateJob(session,
+        [
+            JobOperation.RemoveRuleMatches(CleanerCatalog.ById("win.system.windowstemp")!.Rules[0], windowsTemp, ItemOptions.For("win.system.windowstemp", recreatable: true)),
+        ]);
+        var result = await ElevationService.RunElevatedAsync(session, job);
+        session.Complete();
+
+        Assert.False(result.Completed);
+        var item = Assert.Single(session.Items);
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true, FileCount: 1 }, item.Message);
+    }
+
+    [Fact]
+    public void A_folder_put_back_in_part_as_the_user_asks_for_the_rights_for_the_rest()
+    {
+        var folder = MachinePath.Combine(Temp, "Setup");
+        Files.AddFile(MachinePath.Combine(folder, "a.txt"), 1000);
+        Files.AddFile(MachinePath.Combine(folder, @"System\b.txt"), 1000);
+        var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup));
+        var item = session.RemoveFolder(folder, Temp, ItemOptions.For("disk"));
+        var run = session.Complete();
+        Assert.Equal(2, item.FileCount);
+
+        // meanwhile a part of the place needs administrator rights: a.txt goes back as the user, b.txt asks for the helper
+        Files.NeedsAdmin(MachinePath.Combine(folder, "System"));
+        var result = RevertService.RevertRun(run.Id);
+        Assert.Equal([item.Id], result.NeedsAdmin);
+        Assert.True(Files.FileExists(MachinePath.Combine(folder, "a.txt")));
+        Assert.Contains("Administratorrechte", Assert.Single(result.Items).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Exclusions_and_patterns_with_umlauts_hold_for_the_decomposed_names_of_a_mac()
     {
         // the Finder keeps "Für" decomposed (u + U+0308), a typed exclusion is composed
