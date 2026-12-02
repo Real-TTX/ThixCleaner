@@ -145,11 +145,32 @@ internal static class VerifiedPaths
     private static void EnsureRealFolder(string folder)
     {
         var real = RealPath(folder);
-        if (real is null || !string.Equals(real.TrimEnd('/'), Path.GetFullPath(folder).TrimEnd('/'), StringComparison.Ordinal))
+        var expected = ThroughSystemLinks(Path.GetFullPath(folder)).TrimEnd('/');
+        if (real is null || !string.Equals(real.TrimEnd('/'), expected, StringComparison.Ordinal))
         {
             throw new UnauthorizedAccessException($"{folder} leads to {real}: a link on the way – not followed.");
         }
     }
+
+    /// <summary>
+    /// macOS's own links at the root (/var, /tmp and /etc lead to /private/…) belong to the system and only root can change them: a path
+    /// through them is spelled the way realpath spells it before the comparison, so the temp and cache folders below /var/folders are not
+    /// taken for a swapped link.
+    /// </summary>
+    internal static string ThroughSystemLinks(string path)
+    {
+        foreach (var link in MacSystemLinks)
+        {
+            if (path == link || path.StartsWith(link + "/", StringComparison.Ordinal))
+            {
+                return "/private" + path;
+            }
+        }
+
+        return path;
+    }
+
+    private static readonly string[] MacSystemLinks = ["/var", "/tmp", "/etc"];
 
     private static SafeFileHandle Open(string path, uint access, uint share, uint flags)
     {

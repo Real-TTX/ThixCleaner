@@ -219,7 +219,9 @@ public sealed class MachineTests : IDisposable
         Directory.CreateDirectory(Path.Combine(temp, "Empty"));
         var backup = Path.Combine(_data.Sandbox, "backup-items");
         Directory.CreateDirectory(backup);
-        Assert.Equal(Path.GetFullPath(work), Machine.Files.FinalPath(work));
+        // macOS: the temp folder lies below /var/folders, which the system's own link leads to /private/var/folders
+        var realWork = OperatingSystem.IsWindows() ? Path.GetFullPath(work) : VerifiedPaths.ThroughSystemLinks(Path.GetFullPath(work));
+        Assert.Equal(realWork, Machine.Files.FinalPath(work));
 
         PhysicalFileSystem.VerifyEveryPath = true;
         try
@@ -236,7 +238,7 @@ public sealed class MachineTests : IDisposable
             // after the check, another program swaps the folder for a link to a protected place: nothing goes through it
             Directory.Move(work, work + "-alt");
             Links.CreateFolderLink(work, outside);
-            Assert.NotEqual(Path.GetFullPath(work), Machine.Files.FinalPath(work));
+            Assert.NotEqual(realWork, Machine.Files.FinalPath(work));
             Assert.ThrowsAny<Exception>(() => Machine.Files.MoveFile(Path.Combine(work, "secret.dll"), Path.Combine(backup, "secret.dll")));
             Assert.ThrowsAny<Exception>(() => Machine.Files.DeleteFile(Path.Combine(work, "secret.dll")));
             Assert.True(File.Exists(Path.Combine(outside, "secret.dll")));
@@ -254,6 +256,16 @@ public sealed class MachineTests : IDisposable
             PhysicalFileSystem.VerifyEveryPath = false;
         }
     }
+
+    [Theory]
+    [InlineData("/var/folders/20/xy/T/Work", "/private/var/folders/20/xy/T/Work")]
+    [InlineData("/tmp", "/private/tmp")]
+    [InlineData("/etc/hosts", "/private/etc/hosts")]
+    [InlineData("/variable/x", "/variable/x")]
+    [InlineData("/Users/anna/Library/Caches", "/Users/anna/Library/Caches")]
+    [InlineData("/private/var/log", "/private/var/log")]
+    public void The_helper_on_macOS_spells_a_path_through_the_systems_own_links_like_realpath(string path, string expected) =>
+        Assert.Equal(expected, VerifiedPaths.ThroughSystemLinks(path));
 
     [Fact]
     public void The_registry_in_memory_takes_a_snapshot_writes_it_back_and_writes_a_reg_file()
