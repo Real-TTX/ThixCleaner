@@ -14,7 +14,7 @@ namespace ThixCleaner.Tests;
 /// The read-only analyses against THIS Windows computer (opt-in: THIXCLEANER_E2E_READONLY=1; without it the test returns at once, like ThixDock's
 /// EngineEndToEndTests): every cleaner of the catalog analyzed, the health check, the registry scan, the value kinds .NET cannot read, the startup
 /// list (with the real "schtasks /query /fo csv /v" and the startup tasks of the packaged apps of "Get-AppxPackage"), the installed programs, the real
-/// "winget upgrade" listing parsed, the disk analysis of %TEMP%.
+/// "winget upgrade" listing parsed, the disk analysis of %TEMP%, the tweaks with their states and the plans both ways (never applied).
 ///
 /// Nothing may change: the machine is this computer (Machine.UseThisComputer) behind guards that refuse every file write outside the test's own
 /// data folder, every registry write, every elevated start and every command but the three listings; afterwards a snapshot of %TEMP% (the files older
@@ -66,6 +66,7 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
         await StepAsync("winget raw + parse", WingetRaw);
         await StepAsync("software update check", UpdateCheck);
         Step("disk analysis of %TEMP%", DiskTemp);
+        await StepAsync("tweaks (states and plans, nothing applied)", Tweaks);
 
         var after = Snapshot.Take();
         var gone = before.MissingIn(after);
@@ -387,6 +388,33 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
         Line($"  {check.Programs.Count} outdated programs");
         var security = HealthCheckService.SecurityOf(check, SoftwareUpdateService.Tools());
         Line($"  health check: {security.State} · {security.Headline} · {security.Detail}");
+    }
+
+    /// <summary>The tweaks of this computer: their states and the plans both ways – read only, nothing is applied (the guards refuse every write).</summary>
+    private async Task Tweaks()
+    {
+        var list = await TweakService.ListAsync();
+        Line($"Windows {list.SystemVersion} · {list.Entries.Count} tweaks, {list.NotAvailable} not available here");
+        if (list.SystemVersion is null)
+        {
+            Fail("the version of Windows could not be read");
+        }
+
+        foreach (var entry in list.Entries)
+        {
+            Line($"  {entry.Id,-40} {entry.State,-12} {string.Join(" | ", entry.Changes.Select(change => $"{change.Change.Name}={change.Now}"))} {entry.Reason}");
+        }
+
+        var available = list.Available.Select(entry => entry.Id).ToList();
+        foreach (var side in new[] { TweakSide.Applied, TweakSide.Default })
+        {
+            var plan = await TweakService.PlanAsync(available, side);
+            Line($"  plan {side}: {plan.Steps.Count} changes, {plan.Skipped.Count} left out, admin={plan.NeedsAdmin}, final={plan.IsFinal}");
+            foreach (var step in plan.Steps)
+            {
+                Line($"    {step.Tweak.Id}: {step.Place} › {step.Name}: {step.Before} → {step.After}");
+            }
+        }
     }
 
     private void DiskTemp()

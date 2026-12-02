@@ -141,7 +141,9 @@ public static class RevertService
             }
             else if (HandlerOf(item.Kind) is { } handler)
             {
-                outcome = new Outcome(handler(item));
+                // a feature's value changed since is final, like the registry's
+                var reason = handler(item);
+                outcome = new Outcome(reason, Final: reason == ChangedSince);
             }
             else
             {
@@ -396,7 +398,7 @@ public static class RevertService
 
             if (!data.Partial && Machine.Registry.KeyExists(key.Key))
             {
-                return new Outcome(Changed, Final: true);
+                return new Outcome(ChangedSince, Final: true);
             }
 
             RegistrySnapshots.Restore(Machine.Registry, key);
@@ -418,7 +420,7 @@ public static class RevertService
         var now = Machine.Registry.GetValue(data.Key, data.ValueName);
         if (!RegistrySnapshots.SameData(now, data.After) || RegistrySnapshots.IsUnreadable(Machine.Registry, data.Key, data.ValueName, now))
         {
-            return new Outcome(Changed, Final: true);
+            return new Outcome(ChangedSince, Final: true);
         }
 
         if (data.Before is { } value)
@@ -428,12 +430,64 @@ public static class RevertService
         else
         {
             Machine.Registry.DeleteValue(data.Key, data.ValueName);
+            RemoveCreatedKeys(data, elevated);
         }
 
         return new Outcome(null);
     }
 
-    private const string Changed = "Seit der Änderung verändert – nicht zurückgeschrieben (der Wert von heute bleibt).";
+    /// <summary>
+    /// The keys the change made (<see cref="RegistryItemData.CreatedKeys"/>) go again, the deepest first – each only while it holds nothing, lies
+    /// above the item's key and passes the rules of a key (the helper: only its own places). A key that holds something now stays, and so do its
+    /// parents.
+    /// </summary>
+    private static void RemoveCreatedKeys(RegistryItemData data, bool elevated)
+    {
+        foreach (var key in data.CreatedKeys.Where(created => IsAbove(created, data.Key)).OrderByDescending(RegistryPath.Depth))
+        {
+            if (SafetyGuard.CheckRegistryKey(key) is not null || elevated && !ElevationService.IsJobRegistryKey(key))
+            {
+                return;
+            }
+
+            if (!Machine.Registry.KeyExists(key))
+            {
+                continue;
+            }
+
+            if (Machine.Registry.ValueNames(key).Count > 0 || Machine.Registry.SubKeyNames(key).Count > 0)
+            {
+                return;
+            }
+
+            try
+            {
+                Machine.Registry.DeleteKey(key);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // the value is back as it was; an empty key that stays changes nothing
+                Log.Warning($"The empty key {key} could not be removed after the revert: {exception.Message}");
+                return;
+            }
+        }
+    }
+
+    /// <summary>The created key is the item's key or one of its parents (a journal that names anything else is not followed).</summary>
+    private static bool IsAbove(string created, string key)
+    {
+        try
+        {
+            return RegistryPath.IsAtOrInside(key, created);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The reason of a value or key that was changed since the run (final: nothing offers it again).</summary>
+    internal const string ChangedSince = "Seit der Änderung verändert – nicht zurückgeschrieben (der Wert von heute bleibt).";
 
     private static IEnumerable<string> KeysOf(RegistryKeySnapshot snapshot) => [snapshot.Key, .. snapshot.SubKeys.SelectMany(KeysOf)];
 

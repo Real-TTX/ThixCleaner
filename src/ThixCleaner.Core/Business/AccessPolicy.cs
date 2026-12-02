@@ -21,6 +21,7 @@ namespace ThixCleaner.Core.Business;
 ///   DisableRegistryCleaner  no registry fix (Windows): the page "Registry" only shows
 ///   DisableUninstall        no program is uninstalled and no uninstall entry removed
 ///   RequireBackup           everything goes into the backup first: the setting BackupMode is "All" and cannot be changed
+///   DisableTweaks           no tweak is applied, set back or taken over: the page "Tweaks" only shows (a revert from Verlauf stays possible)
 /// </summary>
 public static class AccessPolicy
 {
@@ -28,7 +29,7 @@ public static class AccessPolicy
 
     /// <summary>Every policy an administrator can set (the settings page lists them).</summary>
     public static readonly IReadOnlyList<string> Names =
-        ["LockConfiguration", "DisableCloud", "DisableUpdates", "DisableRegistryCleaner", "DisableUninstall", "RequireBackup"];
+        ["LockConfiguration", "DisableCloud", "DisableUpdates", "DisableRegistryCleaner", "DisableUninstall", "RequireBackup", "DisableTweaks"];
 
     private const string PolicyKeyPath = @"SOFTWARE\Policies\ThixCleaner";
 
@@ -53,6 +54,9 @@ public static class AccessPolicy
 
     /// <summary>Everything is backed up before it is removed (BackupMode "All", fixed).</summary>
     public static bool IsBackupRequired => _readPolicy("RequireBackup");
+
+    /// <summary>No tweak is changed: the page "Tweaks" only shows.</summary>
+    public static bool AreTweaksDisabled => _readPolicy("DisableTweaks");
 
     public static void EnsureConfigurationEditable()
     {
@@ -91,6 +95,14 @@ public static class AccessPolicy
         if (IsUninstallDisabled)
         {
             throw new BusinessException("Das Deinstallieren von Programmen wurde von einem Administrator deaktiviert (Richtlinie DisableUninstall).");
+        }
+    }
+
+    public static void EnsureTweaksAllowed()
+    {
+        if (AreTweaksDisabled)
+        {
+            throw new BusinessException("Tweaks wurden von einem Administrator deaktiviert (Richtlinie DisableTweaks).");
         }
     }
 

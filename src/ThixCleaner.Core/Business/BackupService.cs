@@ -676,6 +676,7 @@ public static class BackupService
         RunKind.Startup => "Autostart",
         RunKind.Programs => "Programme",
         RunKind.Duplicates => "Duplikate",
+        RunKind.Tweak => "Tweaks",
         _ => "Speicher",
     };
 

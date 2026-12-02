@@ -370,8 +370,10 @@ public sealed class RunSession
             return Add(Skipped(item, skip));
         }
 
+        List<string> created;
         try
         {
+            created = before is null ? MissingKeys(key) : [];
             Machine.Registry.SetValue(key, value);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -380,7 +382,7 @@ public sealed class RunSession
             return Add(Skipped(item, ReasonOf(exception)));
         }
 
-        var data = new RegistryItemData { Key = RegistryPath.Normalize(key), ValueName = value.Name, Before = before, After = value };
+        var data = new RegistryItemData { Key = RegistryPath.Normalize(key), ValueName = value.Name, Before = before, After = value, CreatedKeys = created };
         return Add(RegistryDone(item, backUp, 0, data, options.Message ?? note ?? "Geändert (der Wert davor ist in der Sicherung)."));
     }
 
@@ -436,6 +438,21 @@ public sealed class RunSession
 
         return Add(RegistryDone(item, backUp, snapshot.ByteSize, data,
             options.Message ?? note ?? $"Entfernt mit {GermanText.Count(snapshot.ValueCount, "Wert", "Werten")} (in der Sicherung und in registry.reg)."));
+    }
+
+    /// <summary>
+    /// The keys a write to <paramref name="key"/> makes because they are missing, from the topmost down (only keys the rules would let go again):
+    /// the way back deletes them while they are empty.
+    /// </summary>
+    private static List<string> MissingKeys(string key)
+    {
+        var missing = new List<string>();
+        for (var current = RegistryPath.Normalize(key); current is not null && !Machine.Registry.KeyExists(current); current = RegistryPath.Parent(current))
+        {
+            missing.Insert(0, current);
+        }
+
+        return [.. missing.Where(created => SafetyGuard.CheckRegistryKey(created) is null)];
     }
 
     /// <summary>Whether the key is still exactly as its snapshot (after a delete that failed).</summary>

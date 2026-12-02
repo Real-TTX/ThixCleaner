@@ -126,6 +126,7 @@ internal static partial class Texts
         RunKind.Startup => "Autostart",
         RunKind.Programs => "Programme",
         RunKind.Duplicates => "Duplikate",
+        RunKind.Tweak => "Tweaks",
         _ => "Speicher",
     };
 
@@ -167,6 +168,7 @@ internal static partial class Texts
         RunItemKind.StartupEntry => "Autostart-Eintrag",
         RunItemKind.DatabaseRows => "Datenbank-Einträge",
         RunItemKind.Command => "Befehl",
+        RunItemKind.Preference => "Einstellung",
         _ => "Programm",
     };
 

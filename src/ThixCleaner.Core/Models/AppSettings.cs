@@ -62,6 +62,9 @@ public sealed record AppSettings
     /// <summary>The menu at the left of the main window is folded to its icons.</summary>
     public bool IsSidebarCollapsed { get; init; }
 
+    /// <summary>The tweak offers of other devices the person hid ("Ausblenden"): the set and the state of it that was hidden (local only).</summary>
+    public Dictionary<Guid, DateTimeOffset> HiddenTweakOffers { get; init; } = [];
+
     public CloudSettings Cloud { get; init; } = new();
 }
 

@@ -16,6 +16,7 @@ internal static partial class Texts
         RunKind.Startup => "power",
         RunKind.Programs => "box",
         RunKind.Duplicates => "copy",
+        RunKind.Tweak => "sliders",
         _ => "hard-drive",
     };
 
@@ -28,6 +29,7 @@ internal static partial class Texts
         RunItemKind.StartupEntry => "power",
         RunItemKind.DatabaseRows => "database",
         RunItemKind.Command => "terminal",
+        RunItemKind.Preference => "sliders",
         _ => "box",
     };
 
@@ -194,6 +196,12 @@ internal static partial class Texts
     {
         if (item.Kind is RunItemKind.RegistryValue or RunItemKind.RegistryKey or RunItemKind.StartupEntry && RunSession.DataOf(item) is { } data)
         {
+            if (data.Name.Length > 0 && TweakCatalog.FromCleanerId(item.CleanerId) is not null)
+            {
+                // a tweak's value or key is named by the tweak
+                return (data.Name, data.Key);
+            }
+
             if (data.KeyBefore is not null || item.Kind == RunItemKind.RegistryKey)
             {
                 var cut = data.Key.LastIndexOf('\\');

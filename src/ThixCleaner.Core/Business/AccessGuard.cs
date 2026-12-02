@@ -25,6 +25,12 @@ public static class AccessGuard
 
     public static bool CanUninstall => !AccessPolicy.IsUninstallDisabled;
 
+    /// <summary>Tweaks may be applied, set back and taken over (policy DisableTweaks; the page only shows otherwise).</summary>
+    public static bool CanApplyTweaks => !AccessPolicy.AreTweaksDisabled;
+
+    /// <summary>Tweaks may be changed (policy DisableTweaks).</summary>
+    public static void EnsureTweaksAllowed() => AccessPolicy.EnsureTweaksAllowed();
+
     /// <summary>Profiles, exclusions, cookies and the settings may be changed (policy LockConfiguration).</summary>
     public static void EnsureConfigurationEditable() => AccessPolicy.EnsureConfigurationEditable();
 

@@ -49,7 +49,8 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   rows the clean removed go back into the database as it is now (the copy attached, missing rows inserted, ids mapped), so bookmarks, logins
   and history written since stay; the database before the revert stays in the backup; a browser that runs or left a `-wal` / `-journal`
   refuses the revert. Registry values/keys are written back – only while the place is as the change left it: a value or key written again
-  since (a program installed anew) is never overwritten ("Seit der Änderung verändert", final). Startup entries are enabled again. Each item
+  since (a program installed anew) is never overwritten ("Seit der Änderung verändert", final); a key a write made because it was missing
+  (`RegistryItemData.CreatedKeys`) goes again while it holds nothing. Startup entries are enabled again. Each item
   reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or "Teilweise
   wiederhergestellt". While a run is reverted no pruning or deleting touches its backup. A recycle bin entry goes back only with its `$I`
   file (`HistoryService.WithCompanions`): chosen alone the `$I` file is refused, chosen with its `$R` file it comes along; the history names
@@ -165,7 +166,11 @@ hide the class from all code in `ThixCleaner.Core.*`):
   read), the names of all values (`ValueNames`, also of one that cannot be read), sub keys, set/delete values, create/delete keys.
   `RegistrySnapshots` takes a key with everything in it (or throws `IncompleteSnapshotException`), writes it back and writes the .reg file.
   `WindowsRegistry` (real, Windows only; RegQueryValueEx / RegSetValueEx for the raw kinds) and `MemoryRegistry` (HKLM needs `IsElevated`;
-  `SeedUnreadable` for a value that cannot be read).
+  `SeedUnreadable` for a value that cannot be read; `DenyWrites` for a key Windows protects from programs).
+- `PreferenceValue` (Machine/Preferences.cs) – a value of the macOS preferences with its exact type (bool, integer, real, string; JSON-friendly),
+  its `defaults write` arguments, `SameData` (exact) and `SameMeaning` (true = 1 = "YES", for the state only). `MemoryDefaults` is the
+  `defaults` tool in memory (export as XML, read, typed write, delete, a domain that refuses writes), routed into a `ScriptedCommandRunner`
+  (`Route(program, handler)`: a program with a state of its own).
 - `IProcessList` – running process names (a browser that must be closed). `SystemProcessList` / `MemoryProcessList`.
 - `ICommandRunner` – external commands (`winget`, `brew`, `mas`, `ipconfig /flushdns`, `osascript`, `launchctl`, `mdfind`, `powershell`
   Get-AppxPackage) with output,
@@ -209,7 +214,8 @@ merges them into the run. Declining the prompt skips those items with "Administr
 `backups`, every path passes `SafetyGuard` again – right before each move, nothing remembered –, the folders of the backup it writes into
 must be no links, a rule is the catalog's own rule of an administrator cleaner with a root the helper resolves itself (never the job's
 rule), a registry change must lie in the places of the features (`ElevationService.IsJobRegistryKey`: CurrentVersion's Run, RunOnce,
-App Paths, Uninstall, SharedDLLs, StartupApproved of HKLM), a command is one of `ElevationService.AllowedCommands` – a fixed program with
+App Paths, Uninstall, SharedDLLs, StartupApproved of HKLM, and exactly the HKLM places of the tweak catalog – there each operation must be
+exactly the catalog tweak's key, value name and data, `TweakCatalog.AllowsElevated`), a command is one of `ElevationService.AllowedCommands` – a fixed program with
 fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP mDNSResponder`). On Windows the helper turns on the
 system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
 junction swapped in after the check leads nowhere. It writes its items as they happen (`<job>.partial.json`), stops between operations when
@@ -259,15 +265,20 @@ nothing. This has not run on a real Mac yet (CLAUDE.md › Open points).
 - `CookieKeep` (synced `cookies`): Domain (`example.com` keeps its sub domains; typed addresses are reduced to the domain without "www."),
   Note.
 - `CleanRun` (summary synced `runs`, never with paths): Kind (`Clean`, `Registry`, `Leftovers`, `Startup`, `Programs`, `Duplicates`,
-  `DiskCleanup`), ProfileName, Trigger (`Manual`, `Schedule`, `Tray`, `CommandLine`, `HealthCheck`), StartedAt, FinishedAt, DeviceName,
+  `DiskCleanup`, `Tweak`), ProfileName, Trigger (`Manual`, `Schedule`, `Tray`, `CommandLine`, `HealthCheck`), StartedAt, FinishedAt, DeviceName,
   ItemCount, SkippedCount, FailedCount, RemovedBytes, BackedUpBytes (what lies in the backup now), BackupFolder (its name, local only:
   `ForCloud()` leaves it out), BackupExpiresAt, BackupState (`Backed`, `Partial`, `None`, `Expired`, `Deleted`, `Restored`,
   `PartlyRestored`), Outcome (`Running`, `Completed`, `CompletedWithErrors`, `Cancelled`), Summary (German), IsRemote (from another device:
   only the summary, no items, not revertible here; never sent back), `HasBackup`.
 - `RunItem` (local only): RunId, Kind (`File`, `Folder`, `Files` = the matches of a rule below a folder, `RegistryValue`, `RegistryKey`,
-  `StartupEntry`, `DatabaseRows`, `Command`, `Program`), CleanerId, Location (original path / registry path / entry), BackupPath (relative to
-  the backup folder: `items/<id>/<name>`), Bytes, FileCount, Outcome (`Removed`, `Skipped`, `Failed`, `Restored`, `RestoreFailed`),
-  Revertible, BackedUp, Message, Data (JSON: `RegistryItemData` – key, value name, value before / after, key before – or a feature's own).
+  `StartupEntry`, `DatabaseRows`, `Command`, `Program`, `Preference`), CleanerId, Location (original path / registry path / entry), BackupPath
+  (relative to the backup folder: `items/<id>/<name>`), Bytes, FileCount, Outcome (`Removed`, `Skipped`, `Failed`, `Restored`,
+  `RestoreFailed`), Revertible, BackedUp, Message, Data (JSON: `RegistryItemData` – key, value name, value before / after, key before, the
+  keys the write made (`CreatedKeys`), a name – or a feature's own, e.g. `PreferenceItemData` of a macOS tweak).
+- Tweaks (Models/Tweak.cs): `TweakDefinition` with its `TweakChange`s (`RegistryChange`, `RegistryBitChange`, `PreferenceChange`),
+  `TweakCondition`, `TweakPolicy`, `TweakCategory`, `TweakEffect`; `TweakState`, `ChangeSide`, `TweakEntry`, `TweakChangeState`, `TweakList`,
+  `TweakQuery`; `TweakSide`, `TweakStep`, `TweakSkip`, `TweakPlan`, `TweakResult`, `TweakHistoryEntry`; `TweakSet` (synced `tweaks`: device,
+  system, the applied ids) and `TweakOffer`; `PreferenceItemData`.
 - Backup models: `BackupNeed`, `BackupPlan` (the pre-check), `RunStart`, `ItemOptions`, `RunProgress`, `RevertResult`, `PruneResult`,
   `BackupJournal`; the elevated helper: `ElevationJob`, `JobOperation`, `ElevationResult`, `OwnershipRecord` + `OwnedEntry` (macOS, a file
   in the backup next to the item – never a column, never synced); history: `RunQuery`, `RunPage`, `ItemQuery`,
@@ -275,21 +286,21 @@ nothing. This has not run on a real Mac yet (CLAUDE.md › Open points).
 - `AppSettings` (JSON settings store of the scaffolding): window, BackupMode, BackupRetentionDays (1–90), BackupMaxBytes (256 MB–2 TB),
   ConfirmBeforeCleaning, CloseBrowsers (`Skip` / `Ask`), DefaultProfileId (this device's profile of "Jetzt reinigen", null = "Standard"),
   SmartCleaning + SmartCleaningThresholdMegabytes (+ LastSmartCleaningCheck, remembered), update checks and full auto update, cloud
-  settings. Autostart is the system's entry (AutostartService); an autostart always starts in the tray. On macOS the LaunchAgent starts the
+  settings, the tweak offers the person hid (`HiddenTweakOffers`, local). Autostart is the system's entry (AutostartService); an autostart always starts in the tray. On macOS the LaunchAgent starts the
   bundle only while it is there (else it removes itself), is written only for an installed bundle and repaired at the start after a move. The
   full auto update remembers the version it installs (`update-attempt`): when the old version comes back it does not try that version again
   for 12 hours (no loop of downloads and restarts; "Update installieren" always installs); a Mac bundle on a disk image or translocated never
   updates itself (`MacAppBundle.IsInstalledLocation`).
 
 Store: SQLite `cleaner.db` with the relational rules of the Thix apps (PascalCase, `Id` 64 bit, `CreateDate`, `CreateUserId`, `UpdateDate`,
-`UpdateUserId`, `UpdateState`, `SyncId` GUID, tombstones until the cloud has them). Tables: Profile, Exclusion, CookieKeep, Run (the JSON
-shape of the scaffolding: SyncId, Name, Data, ClientUpdateDate, SyncState), RunItem (real columns; `RunId` → `Run.Id`; local only, goes with
+`UpdateUserId`, `UpdateState`, `SyncId` GUID, tombstones until the cloud has them). Tables: Profile, Exclusion, CookieKeep, Run, TweakSet (the
+JSON shape of the scaffolding: SyncId, Name, Data, ClientUpdateDate, SyncState), RunItem (real columns; `RunId` → `Run.Id`; local only, goes with
 its run). The app is not live yet: no migrations, schema version 1.
 
 ## Business layer (static classes, `ThixCleaner.Core.Business`)
 
 - Foundation: `Machine`, `SafetyGuard`, `AccessPolicy` (machine policies: `LockConfiguration`, `DisableCloud`, `DisableUpdates`,
-  `DisableRegistryCleaner`, `DisableUninstall`, `RequireBackup` – forces BackupMode `All`), `AccessGuard` (every change asks it: policies,
+  `DisableRegistryCleaner`, `DisableUninstall`, `RequireBackup` – forces BackupMode `All` –, `DisableTweaks`), `AccessGuard` (every change asks it: policies,
   admin rights, BackupMode: `EffectiveBackupMode`, `Ensure…`, `Can…`), `BackupService` (`Plan(needs)`, `BeginRun(RunStart)` →
   `RunSession`: `RemoveFile`, `RemoveFolder`, `RemoveRuleMatches`, `RemoveRule(cleaner, rule)`, `BackUpBeforeChange` (a database before
   SQL changes it), `RemoveRegistryValue`, `RemoveRegistryKey`, `SetRegistryValue`, `RecordCommand`, `RunCommandAsync`, `Record`, `Skip`,
@@ -316,6 +327,10 @@ its run). The app is not live yet: no migrations, schema version 1.
   `WingetOutput`, `BrewOutput` / `MasOutput`, `ScheduledTaskOutput`, `AppPackages` (Get-AppxPackage, AppxManifest.xml), `ShortcutFile`, `Plist`,
   `WindowsCommand`.
 - `DiskAnalyzerService`, `DuplicateService`.
+- `TweakCatalog` (+ .Windows, .Mac; `All`, `For(platform)`, `ForThisMachine`, `ById`, `FromCleanerId`, `CategoryName`, `IsElevatedPlace`,
+  `AllowsElevated`), `TweakService` (+ .State, .Windows, .Mac, .Sync; `ListAsync`, `GetAsync`, `Query`, `PlanAsync`, `ApplyAsync`, `ResetAsync`,
+  `RevertAsync`, `HistoryOf`, `RestartAsync`, `SystemVersionAsync`, `Offers`, `HideOffer`, `PlanOfferAsync`), `MacDefaults` (the `defaults`
+  tool: export, typed write, delete, managed preferences).
 - `ProfileService`, `ExclusionService`, `CookieKeepService`.
 
 Validation and permission checks live in the business layer; errors are `BusinessException(message, field)`.
@@ -473,6 +488,76 @@ Details as built:
   criterion; empty files are always left out; folders in a protected tree are not entered. Before a file is removed it must be unchanged
   since the search and another copy of its group must still be there, unchanged and not chosen – a whole group is never chosen.
 
+## Tweaks
+
+A **tweak** is a named, catalogued setting of the system made of one or more changes (`TweakDefinition`, `TweakCatalog`): on Windows a
+registry value or a key the tweak makes (`RegistryChange`, `RegistryBitChange` for one bit of a number such as the sticky keys' flags), on macOS
+a key of the person's preferences (`PreferenceChange`, written with `defaults`). Every change knows its applied data and the system's standard
+(absent, a value, other values Windows treats as standard, "any value" for a value the tweak only removes). Ids are stable
+(`win.explorer.file-extensions`, `mac.finder.show-path-bar`); the items of a run carry `tweak.<id>`.
+
+- **The catalog** holds exactly the vetted tweaks (TweakCatalog.Windows.cs: 30, TweakCatalog.Mac.cs: 23) with German names, descriptions and
+  notes, the version they need (`MinVersion`, `BeforeVersion`; Windows 10.0.&lt;build&gt;.&lt;UBR&gt; – Windows 11 is build 22000 and newer,
+  never `ProductName`; macOS from `sw_vers`, 16.x counts as 26; `VerifiedThrough`: a newer macOS shows "nicht geprüft" and is never
+  recommended), what else must exist (`TweakCondition`: a class Windows registers, a folder of the person such as iCloud Drive or Pictures;
+  per change too: the CPSS mirrors are written only where their key already is, the second class of the classic context menu only where
+  Windows registers it), the policies that manage it (read only) and whether the effect is uncertain. Its edge is `SafetyGuard`, unchanged:
+  no tweak writes a Policies key, HKLM\SYSTEM, Winlogon, HKU or HKCR – so "Websuche im Startmenü aus" (HKCU\Software\Policies, written
+  through HKU), "Nur erforderliche Diagnosedaten" and "Aktivitätsverlauf nicht speichern" (HKLM\SOFTWARE\Policies) are not in the catalog
+  although they were vetted. Nothing lowers security (Defender, SmartScreen, UAC, firewall, updates, Gatekeeper, quarantine, SIP), nothing
+  UCPD protects (TaskbarDa, the Search and SearchSettings keys, the feeds), no service, no keys of sandboxed apps or /Library/Preferences.
+  `TweakTests` holds these rules on the catalog.
+- **States** (`TweakService.ListAsync`, `TweakEntry`), in this precedence: *Nicht verfügbar* (another system, the version unknown or out of
+  range, a missing class or folder, no change applies) → *Von der Organisation verwaltet* (a value of one of the tweak's policies, or on
+  macOS a key in the managed preferences of the device or the user – a policy that cannot be read counts as set) → *Unbekannt* (a value of its
+  own, "Eigener Wert bei „…“: 2", or one that cannot be read or has another type – never written) → *Geändert* / *Standard* / *Teilweise*.
+  Managed and unavailable tweaks can be neither applied nor set back; the page hides the unavailable ones and counts them.
+  `TweakService.Query` filters (Alle | Geändert | Standard | Empfohlen), searches (name, description, area, value names) and sorts (area,
+  name, state).
+- **Applying and "Auf Standard zurücksetzen"** (`PlanAsync` → the confirmation → `ApplyAsync(plan)`): the plan lists exactly the changes not
+  at their target yet ("HKCU\…\Advanced › HideFileExt: 1 → 0"), the tweaks left out with their reason, the restarts, the backup's pre-check
+  and whether Windows asks for administrator rights. The run reads every tweak again (the page names ids, never keys) and makes only the
+  confirmed changes that are still to do: ONE run of kind `Tweak`, one item per change, summary "„Dateiendungen anzeigen“ angewendet" /
+  "3 Tweaks auf Standard zurückgesetzt" (never a path). Windows writes only through `RunSession.SetRegistryValue` / `RemoveRegistryValue` /
+  `RemoveRegistryKey` (with its snapshot); HKLM goes as one job of the elevated helper. A write Windows refuses below HKCU stays a skipped
+  item "Windows lässt diesen Wert nicht von Programmen ändern" and is never escalated. macOS reads the key right before (type and value, or
+  not set), writes it typed (`-bool`, `-int`, `-float`, `-string`) or deletes it, reads it back and records an item of kind `Preference` with
+  both values (`PreferenceItemData`; the same precedent as the login items: no plist file is copied, cfprefsd caches them). The items carry
+  the tweak's name (`RegistryItemData.Name`) and no bytes ("Bereinigt" counts nothing of a tweak). A BusinessException of `BeginRun` (another
+  run in progress, RequireBackup) goes to the page unchanged and leaves no run. A tweak is never applied by the health check, "Alles
+  bereinigen", a schedule or the command line.
+- **The way back** is Verlauf's (`TweakService.RevertAsync` = `RunRevert`): a registry value or key goes back only while it is what the run
+  left; a value written since is never overwritten ("Seit der Änderung verändert", final). Keys a write made because they were missing
+  (`RegistryItemData.CreatedKeys`, from the topmost down) are deleted again, the deepest first, while they hold nothing – every value of a
+  tweak in such a key carries them, so the last one that goes back removes them, whatever the order (the classic context menu comes back to
+  Windows' own). macOS: the preference handler (`RevertService.RegisterHandler(RunItemKind.Preference, …)`) writes the value before in its
+  exact type or deletes the key – only while the key is still what the run left, else final. Under BackupMode None the items are not
+  revertible (the confirmation says "Endgültig – „Auf Standard zurücksetzen“ bleibt möglich"); RequireBackup forces the backup. A revert
+  cannot restart Explorer or Finder: the item's message says when the change shows.
+- **Restarts** (`RestartAsync`): only on the person's click – Windows `taskkill /f /im explorer.exe` (Windows starts the shell again; when not
+  within 5 s, `cmd /c start "" explorer.exe`), macOS `/usr/bin/killall Finder | Dock | SystemUIServer`. Fixed commands, never elevated, no
+  run. Signing out or restarting the computer is never done by ThixCleaner.
+- **The elevated helper** takes a tweak's HKLM change only when it is exactly the catalog's: `TweakCatalog.IsElevatedPlace` (the HKLM keys of
+  the catalog's changes and the trees of their keys to remove) extends `ElevationService.IsJobRegistryKey`, and `TweakCatalog.AllowsElevated`
+  checks the cleaner id, key, value name and data of each operation – from the compiled catalog, never from the job. The vetted catalog has no
+  HKLM change today, so the list is empty; the tests run it with a catalog of their own.
+- **Policy** `DisableTweaks`: the page only shows; applying, "Standard" and "Übernehmen" are refused in the business layer. A revert from
+  Verlauf stays possible (it only puts back what was there before).
+- **Sync** (collection `tweaks`, `TweakSet`): one row per device with the ids of the applied tweaks – never a key, a value or a path; its id
+  comes from the system and the computer's name (`TweakService.ThisDeviceSetId`, a reinstall keeps it). The row is written after a run of
+  tweaks or a revert and kept up to date once it exists; the cloud never changes it (`CleanerSyncItems`, the rule of the own runs). The rows of
+  other devices of the same system are offers (`Offers`: what is available here, not managed and not applied yet; ids this version does not
+  know are counted); "Übernehmen…" plans them from this machine's catalog (`PlanOfferAsync`) and goes through the normal confirmation – the
+  sync never applies anything. "Ausblenden" hides an offer until that device changes its set (`AppSettings.HiddenTweakOffers`, local).
+- **No** health check finding, no `--tweaks` on the command line, no schedule: tweaks are preferences, not defects, and every one needs its
+  confirmation.
+- **The page** (section "Tweaks" after "Autostart"): toolbar (search "Tweaks durchsuchen", filter, area, sort), the table grouped by area with
+  check boxes (none for managed ones), the badges "Empfohlen", "Vorsicht", "Wirkung nicht garantiert", "Administratorrechte", the state as a
+  word; tiles Geändert / Empfohlen offen / Verwaltet; an offer card of another device; below, left-aligned: Anwenden, Auf Standard zurücksetzen,
+  Details, Neu einlesen – after a run "Explorer / Finder / Dock neu starten", Im Verlauf ansehen, Rückgängig machen. A detail view with the tabs
+  Übersicht | Änderungen | Verlauf (`HistoryOf`), the confirmation as a sheet over the page with the exact lines. Under DisableTweaks an info
+  bar and no buttons.
+
 ## Profiles, exclusions, cookies, schedule
 
 - Profiles (Reinigungsprofile): which cleaners, own folders, exclusions, schedule. The default profile "Standard" is the cleaner defaults.
@@ -495,7 +580,8 @@ Details as built:
 ## ThixCloud (MatCloud)
 
 General sync of MatCloud, app id `clean`, collections `profiles`, `exclusions`, `cookies`, `runs` (summaries of every device:
-date, kind, profile, counts, bytes, device; never a path). Last writer wins by `UpdatedAt`; deletes leave tombstones. The settings page
+date, kind, profile, counts, bytes, device; never a path), `tweaks` (per device the ids of the applied tweaks; never a key, value or path;
+offered to other devices of the same system, never applied by the sync – see Tweaks). Last writer wins by `UpdatedAt`; deletes leave tombstones. The settings page
 shows the sign-in (browser), the state and what is synced. History shows runs of other devices (filter "Gerät").
 
 ## UI (MatDesktop, rules DESK, TRAY, SETUP of MatDesign)
@@ -573,8 +659,8 @@ tests/ThixCleaner.Tests
 
 Extension points that keep parallel work apart: `static partial class Texts` (one file per area; Texts.cs has `Texts.Of(value)` for every
 enum of the models and `BackupLine(run)`), `static partial class DemoMachine` (one seed file per area implementing one of the partial
-methods `SeedClean`, `SeedRegistry`, `SeedLeftovers`, `SeedStartup`, `SeedPrograms`, `SeedUpdates`, `SeedDisk`, `SeedDuplicates` with a
-`DemoBuilder`, and `SeedHistory(DemoHistory)` for runs), `static partial class CleanerCatalog` (`AddDefinitions`; the catalog is in
+methods `SeedClean`, `SeedRegistry`, `SeedLeftovers`, `SeedStartup`, `SeedPrograms`, `SeedUpdates`, `SeedDisk`, `SeedDuplicates`, `SeedTweaks`
+with a `DemoBuilder`, and `SeedHistory(DemoHistory)` for runs), `static partial class CleanerCatalog` (`AddDefinitions`; the catalog is in
 CleanerCatalog.Definitions.cs), `RevertService.RegisterHandler`, every page has `public static IEnumerable<SnapshotScene> Scenes()` in its
 own file (Snapshot.cs only lists the pages), one test file per area.
 

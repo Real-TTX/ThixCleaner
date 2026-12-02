@@ -241,7 +241,8 @@ public static class ElevationService
 
     /// <summary>
     /// The places the helper changes the registry in: HKLM below CurrentVersion's Run, RunOnce, App Paths, Uninstall, SharedDLLs and
-    /// Explorer\StartupApproved (both views) – what the registry fix, the startup manager and the programs change. Nothing else, whatever a job says.
+    /// Explorer\StartupApproved (both views) – what the registry fix, the startup manager and the programs change –, and exactly the HKLM places of
+    /// the tweak catalog (<see cref="TweakCatalog.IsElevatedPlace"/>). Nothing else, whatever a job says.
     /// </summary>
     public static bool IsJobRegistryKey(string key)
     {
@@ -255,9 +256,25 @@ public static class ElevationService
             return false;
         }
 
-        return new[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion" }
+        return IsFeatureRegistryKey(normalized) || TweakCatalog.IsElevatedPlace(normalized);
+    }
+
+    /// <summary>The places of the registry fix, the startup manager and the programs (the tweaks' places are the catalog's own).</summary>
+    private static bool IsFeatureRegistryKey(string normalized) =>
+        new[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion" }
             .SelectMany(version => JobRegistryPlaces.Select(place => version + "\\" + place))
             .Any(place => RegistryPath.IsAtOrInside(normalized, place));
+
+    /// <summary>
+    /// A registry operation at a place that is the helper's only because of a tweak must be exactly what the catalog's tweak does
+    /// (<see cref="TweakCatalog.AllowsElevated"/>: the key, the value name, the data).
+    /// </summary>
+    private static void EnsureTweakOperation(JobOperation operation)
+    {
+        if (!IsFeatureRegistryKey(RegistryPath.Normalize(operation.Key)) && !TweakCatalog.AllowsElevated(operation))
+        {
+            throw new BusinessException($"„{operation.Key}“ ändert der Hilfsprozess so nicht.");
+        }
     }
 
     private static void Execute(RunSession session, JobOperation operation, List<RunItem> restored)
@@ -286,15 +303,18 @@ public static class ElevationService
                 break;
             case JobOperationKind.RemoveRegistryValue:
                 EnsureJobRegistryKey(operation.Key);
+                EnsureTweakOperation(operation);
                 session.RemoveRegistryValue(operation.Key, operation.ValueName, options);
                 break;
             case JobOperationKind.RemoveRegistryKey:
                 EnsureJobRegistryKey(operation.Key);
+                EnsureTweakOperation(operation);
                 session.RemoveRegistryKey(operation.Key, options);
                 break;
             case JobOperationKind.SetRegistryValue:
-                // the helper only switches startup entries (StartupApproved, like Task Manager)
-                if (!RegistryPath.Normalize(operation.Key).Contains(@"\Explorer\StartupApproved\", StringComparison.OrdinalIgnoreCase))
+                // the helper only switches startup entries (StartupApproved, like Task Manager) and writes exactly the data of a catalog tweak
+                if (!RegistryPath.Normalize(operation.Key).Contains(@"\Explorer\StartupApproved\", StringComparison.OrdinalIgnoreCase)
+                    && !TweakCatalog.AllowsElevated(operation))
                 {
                     throw new BusinessException($"„{operation.Key}“ ändert der Hilfsprozess nicht.");
                 }

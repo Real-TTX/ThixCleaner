@@ -15,6 +15,7 @@ public enum EntityKind
     Exclusion,
     CookieKeep,
     Run,
+    TweakSet,
 }
 
 /// <summary>Table, collection and type of each <see cref="EntityKind"/>.</summary>
@@ -30,6 +31,7 @@ public static class EntityKinds
         [EntityKind.Exclusion] = ("Exclusion", "exclusions", typeof(ExclusionRule)),
         [EntityKind.CookieKeep] = ("CookieKeep", "cookies", typeof(CookieKeep)),
         [EntityKind.Run] = ("Run", "runs", typeof(CleanRun)),
+        [EntityKind.TweakSet] = ("TweakSet", "tweaks", typeof(TweakSet)),
     };
 
     /// <summary>Every kind, in the order of the enum (the sync applies the items of the cloud in this order).</summary>

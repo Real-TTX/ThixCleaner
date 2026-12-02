@@ -12,6 +12,9 @@ public enum RunKind
     Programs,
     Duplicates,
     DiskCleanup,
+
+    /// <summary>Tweaks applied or set back to the standard (one item per change).</summary>
+    Tweak,
 }
 
 /// <summary>What started a run.</summary>
@@ -75,6 +78,9 @@ public enum RunItemKind
     DatabaseRows,
     Command,
     Program,
+
+    /// <summary>A key of the macOS preferences a tweak changed (<see cref="PreferenceItemData"/>: the value before and after).</summary>
+    Preference,
 }
 
 /// <summary>What happened to an item.</summary>

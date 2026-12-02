@@ -85,6 +85,12 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
 - **Duplikate**: gleiche Dateien in mehreren Ordnern finden – nach Name, Größe, Datum und Inhalt (SHA-256, nur bei gleich großen Dateien),
   mit Mindestgröße, versteckte und Systemdateien übersprungen; „Alle außer der neuesten / ältesten / im ersten Ordner“ auswählen, von jeder
   Gruppe bleibt immer mindestens eine Datei; Entfernen in die Sicherung, „Rückgängig machen“.
+- **Tweaks**: kleine, sonst versteckte Einstellungen von Windows und macOS – Dateiendungen anzeigen, Werbe-ID und Tipps aus, das klassische
+  Kontextmenü, die Pfadleiste des Finders, Bildschirmfotos im Ordner „Bilder“ … (30 unter Windows, 23 unter macOS, jede geprüft). Jeder Tweak
+  zeigt seinen Zustand (Standard, Geändert, Teilweise, Unbekannt, „Von der Organisation verwaltet“) und vor dem Anwenden die genauen
+  Änderungen; Anwenden und „Auf Standard zurücksetzen“ stehen im Verlauf und lassen sich rückgängig machen. Nie etwas, das die Sicherheit
+  senkt, nie eine Richtlinie. Explorer, Finder oder Dock startet ThixCleaner nur auf Klick neu. Mit der ThixCloud bietet ein zweites Gerät
+  „Übernehmen…“ an – angewendet wird nie von selbst.
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
   Art, Gerät und Sicherung. **Rückgängig machen** – den ganzen Lauf oder einzelne Elemente; ist ein Platz inzwischen belegt, kommt die Datei
   daneben als „… (wiederhergestellt)“; ein Eintrag des Papierkorbs steht mit seinem ursprünglichen Namen da und kommt nur als Ganzes zurück.
@@ -134,6 +140,7 @@ Nicht alles – deshalb steht es vor jeder Aktion dabei:
 | Registry-Werte und -Schlüssel (Windows) | ja | Schnappschuss und `.reg` vor dem Löschen (jede Art von Wert, auch Verknüpfungen und Ressourcenlisten), werden zurückgeschrieben – außer ein Programm hat dort seitdem neu geschrieben; ein Schlüssel mit einem Wert, der sich nicht lesen lässt, wird gar nicht erst entfernt |
 | Autostart-Eintrag deaktiviert oder gelöscht | ja | Windows: der `StartupApproved`-Wert bzw. der Registry-Wert (bei Apps aus Paketen ihr Wert „State“) wird gesichert; macOS: die LaunchAgent-Datei kommt in die Sicherung, Anmeldeobjekte werden wieder hinzugefügt – deaktiviert bleibt es auf dem Mac nur, solange die Sicherung lebt |
 | macOS-App deinstalliert (App und ihre Reste) | ja | App und Reste kommen in die Sicherung |
+| Tweak angewendet oder auf Standard gesetzt | ja | der Wert davor steht im Verlauf (Windows auch in `registry.reg`) und wird zurückgeschrieben – außer er wurde seitdem geändert; Schlüssel, die der Tweak angelegt hat, gehen wieder; „Auf Standard zurücksetzen“ geht immer |
 | Windows-Programm mit seinem eigenen Deinstallationsprogramm entfernt | nein | das Deinstallationsprogramm des Herstellers lässt sich nicht umkehren |
 | Software-Update installiert (winget, Homebrew, App Store) | nein | kein Downgrade |
 | DNS-Cache geleert, Zwischenablage geleert | nein | da gibt es nichts aufzuheben |
@@ -180,6 +187,7 @@ im Konfigurationsprofil `info.schmoldt.thixcleaner`:
 - `DisableRegistryCleaner` lässt die Registry nur anzeigen.
 - `DisableUninstall` verbietet das Deinstallieren und das Entfernen von Deinstallations-Einträgen (auch in der Registry-Reinigung).
 - `RequireBackup` sichert immer alles vorher.
+- `DisableTweaks` lässt Tweaks nur anzeigen (Rückgängigmachen im Verlauf bleibt möglich).
 
 ## Sync mit der ThixCloud
 
@@ -189,7 +197,8 @@ Die ThixCloud (MatCloud) ist die selbst betriebene Cloud der Thix-Apps. ThixClea
 der Seite der Cloud) oder mit Benutzername und Passwort. Das Passwort wird nie gespeichert, nur ein Geräte-Token (DPAPI unter Windows,
 Schlüsselbund unter macOS). Installiert ThixLauncher ThixCleaner, übernimmt ThixCleaner dessen Anmeldung.
 
-**Was abgeglichen wird:** Profile, Ausnahmen, behaltene Cookies und die Zusammenfassungen der Reinigungen – nie ein Dateipfad.
+**Was abgeglichen wird:** Profile, Ausnahmen, behaltene Cookies, die Zusammenfassungen der Reinigungen und je Gerät, welche Tweaks
+angewendet sind (nur ihre Namen, nie ein Wert) – nie ein Dateipfad.
 Die zuletzt gemachte Änderung gewinnt, Gelöschtes verschwindet überall.
 
 ## Aufbau
