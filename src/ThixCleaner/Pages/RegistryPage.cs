@@ -23,8 +23,9 @@ public sealed class RegistryPage : UserControl, IPage
     public const string Heading = "Registry";
 
     public const string Intro = "Verwaiste Einträge finden und beheben: fehlende DLLs, ungültige Programmpfade, alte Deinstallations- und Autostart-Einträge, " +
-                                "ungenutzte Dateiendungen und defekte Verknüpfungen. Bevor etwas geändert wird, kommt es in die Sicherung (Schnappschuss " +
-                                "und registry.reg) – rückgängig machen geht jederzeit.";
+                                "ungenutzte Dateiendungen und defekte Verknüpfungen. Bevor etwas geändert wird, kommt es – wie unter „Reinigung & Sicherung“ " +
+                                "eingestellt – in die Sicherung (Schnappschuss und registry.reg); im Verlauf lässt sich das rückgängig machen, solange " +
+                                "die Sicherung da ist.";
 
     public const string EmptyText = "Noch keine Prüfung. „Nach Problemen suchen“ liest die Registry und die Verknüpfungen – geändert wird dabei nichts.";
 
@@ -54,10 +55,10 @@ public sealed class RegistryPage : UserControl, IPage
     private readonly Button _selectNone = PageLayout.Button("minus", "Keine auswählen");
     private readonly Button _rescan = PageLayout.Button("refresh", "Erneut suchen");
     private readonly Button _confirm = PageLayout.Primary("wrench", "Jetzt beheben");
-    private readonly Button _withoutBackup = PageLayout.Button("alert", "Ohne Sicherung fortfahren").Themed("MatButton.Warning");
+    private readonly Button _withoutBackup = ReviewSteps.WithoutBackupButton();
     private readonly Button _back = PageLayout.Back();
-    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
-    private readonly Button _history = PageLayout.Button("clock", "Im Verlauf ansehen");
+    private readonly Button _undo = ReviewSteps.UndoButton();
+    private readonly Button _history = ReviewSteps.HistoryButton();
 
     private IReadOnlyList<RegistryIssue> _issues = [];
     private Step _step = Step.Start;
@@ -109,7 +110,7 @@ public sealed class RegistryPage : UserControl, IPage
         _back.Click += (_, _) => Show(Step.Results);
         _undo.Click += (_, _) => _ = UndoAsync();
         _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _run);
-        _actions.Children.AddRange([_scan, _fix, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _undo, _history, _rescan, _cancel]);
+        _actions.Children.AddRange([_scan, _fix, _selectAll, _selectNone, _confirm, _withoutBackup, _back, _rescan, _history, _undo, _cancel]);
 
         var body = new Grid { Children = { _empty, _nothing, _progress, _table, _cardHost } };
         Content = PageLayout.List(Heading, Intro, _toolbar, _message, body, _actions, _count);
@@ -242,11 +243,11 @@ public sealed class RegistryPage : UserControl, IPage
         if (plan.NeedsDecision)
         {
             return ReviewSteps.Note("alert", "Mat.WarningText", "Sicherung voll",
-                $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung. Ohne Sicherung fortfahren oder abbrechen?");
+                ReviewSteps.OverLimitNote(plan));
         }
 
         return ReviewSteps.Note("shield", "Mat.SuccessText", "Sicherung",
-            $"Jeder Wert und Schlüssel kommt vorher als Schnappschuss und in registry.reg in die Sicherung, jede Verknüpfung als Datei – bis {until:d.M.} " +
+            $"Jeder Wert und Schlüssel kommt vorher als Schnappschuss und in registry.reg in die Sicherung, jede Verknüpfung als Datei – bis {Texts.Until(until)} " +
             "lässt sich alles rückgängig machen.");
     }
 
@@ -296,7 +297,7 @@ public sealed class RegistryPage : UserControl, IPage
 
         _work = new CancellationTokenSource();
         var plan = _plan;
-        _progress.Show("wrench", $"Behebe {Texts.Problems(chosen.Count)} …", "Erst in die Sicherung, dann entfernen.");
+        _progress.Show("wrench", $"Behebe {Texts.Problems(chosen.Count)} …", plan is { IsFinal: true } ? "Endgültig – ohne Sicherung." : "Erst in die Sicherung, dann entfernen.");
         Show(Step.Fixing);
         try
         {
@@ -318,8 +319,10 @@ public sealed class RegistryPage : UserControl, IPage
         var fixedCount = items.Count(item => item.Outcome == RunItemOutcome.Removed);
         var skipped = items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed).ToList();
         var title = fixedCount == 0 ? "Nichts behoben" : $"{Texts.Problems(fixedCount)} behoben";
-        var subtitle = run.HasBackup && run.BackupExpiresAt is { } expiry
-            ? $"Alles liegt in der Sicherung bis {expiry.ToLocalTime():d.M.} – „Rückgängig machen“ stellt jeden Wert, Schlüssel und jede Verknüpfung wieder her."
+        // by the run's backup state: "Alles" only when all of it is in the backup
+        var subtitle = run.BackupState == BackupState.Backed && run.BackupExpiresAt is { } expiry
+            ? $"Alles liegt in der Sicherung bis {Texts.Until(expiry)} – „Rückgängig machen“ stellt jeden Wert, Schlüssel und jede Verknüpfung wieder her."
+            : run.HasBackup ? Texts.BackupSentence(run)
             : fixedCount > 0 ? "Ohne Sicherung entfernt – das lässt sich nicht rückgängig machen." : "Es wurde nichts geändert.";
         var content = new List<Control>();
         if (skipped.Count > 0)

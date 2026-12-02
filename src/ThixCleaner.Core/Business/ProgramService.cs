@@ -107,6 +107,12 @@ public static class ProgramService
     public static BackupPlan PlanRemoveEntry(InstalledProgram program) => BackupService.Plan([new BackupNeed(1024)]);
 
     /// <summary>
+    /// "Rückgängig machen" of "Eintrag entfernen" or of a macOS "Deinstallieren": every item of the run goes back – what needs administrator rights
+    /// (an entry of HKLM, an app of /Applications) through the elevated helper. A Windows uninstall has nothing to put back.
+    /// </summary>
+    public static Task<RevertResult> RevertAsync(Guid runId, CancellationToken cancellationToken = default) => RunRevert.AllAsync(runId, cancellationToken);
+
+    /// <summary>
     /// "Deinstallieren". Windows: the vendor's uninstaller runs (final). macOS: the bundle and its leftovers into the backup (revertible); with the plan
     /// of <see cref="PlanUninstall"/> and the person's "Ohne Sicherung fortfahren" when it is over the limit.
     /// </summary>

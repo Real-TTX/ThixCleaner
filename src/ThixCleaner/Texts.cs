@@ -50,8 +50,38 @@ internal static partial class Texts
         return run.BackupState switch
         {
             BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored when run.BackupExpiresAt is { } expiry =>
-                $"{removed} · {Ui.FormatSize(run.BackedUpBytes)} in der Sicherung bis {expiry.ToLocalTime():d.M.}",
+                $"{removed} · {Ui.FormatSize(run.BackedUpBytes)} in der Sicherung bis {Until(expiry)}",
             _ => $"{removed} · {Of(run.BackupState)}",
+        };
+    }
+
+    /// <summary>
+    /// The deadline of a backup, written the same way everywhere (DESIGN.md: "bis 9.12."): "7.12.", in another year "7.1.2027". Every "bis …"
+    /// of a backup goes through here.
+    /// </summary>
+    public static string Until(DateTimeOffset expiry) => Core.Infrastructure.GermanText.Date(expiry);
+
+    /// <summary>
+    /// What lies in the backup of a run now – by its state, never more: "Alles liegt bis 7.12. in der Sicherung – „Rückgängig machen“ holt es
+    /// zurück." (Backed), "1,20 GB liegen bis 7.12. in der Sicherung … Der Rest ging ohne Sicherung." (Partial), what came back (Restored,
+    /// PartlyRestored), "Ohne Sicherung …". <paramref name="undo"/> names the button that brings it back (empty: no hint).
+    /// </summary>
+    public static string BackupSentence(CleanRun run, string undo = "Rückgängig machen")
+    {
+        var until = run.BackupExpiresAt is { } expiry ? $" bis {Until(expiry)}" : "";
+        string Back(string what) => undo.Length > 0 ? $" – „{undo}“ holt {what} zurück." : ".";
+        var part = run.BackedUpBytes > 0 ? $"{Ui.FormatSize(run.BackedUpBytes)} liegen" : "Ein Teil liegt";
+        return run.BackupState switch
+        {
+            BackupState.Backed => $"Alles liegt{until} in der Sicherung{Back("es")}",
+            BackupState.Partial => $"{part}{until} in der Sicherung{Back("das")} Der Rest ging ohne Sicherung.",
+            BackupState.PartlyRestored => run.BackedUpBytes > 0
+                ? $"Ein Teil ist wiederhergestellt; {Ui.FormatSize(run.BackedUpBytes)} liegen noch{until} in der Sicherung."
+                : $"Ein Teil ist wiederhergestellt; der Rest liegt noch{until} in der Sicherung.",
+            BackupState.Restored => "Alles, was gesichert war, ist wiederhergestellt.",
+            BackupState.Expired => "Die Sicherung ist abgelaufen – das lässt sich nicht mehr zurückholen.",
+            BackupState.Deleted => "Die Sicherung ist gelöscht – das lässt sich nicht mehr zurückholen.",
+            _ => "Ohne Sicherung – das lässt sich nicht zurückholen.",
         };
     }
 

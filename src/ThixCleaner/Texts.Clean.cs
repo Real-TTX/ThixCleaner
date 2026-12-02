@@ -73,7 +73,9 @@ internal static partial class Texts
         FindingState.Blocked => $"{finding.Cleaner.Group} läuft – wird übersprungen, solange es geöffnet ist.",
         FindingState.NeedsAdmin when finding.Bytes == 0 && finding.HasUnreadable => "Administratorrechte nötig – die Größe zeigt sich erst beim Reinigen.",
         FindingState.NeedsAdmin => "Wird mit Administratorrechten bereinigt (das System fragt nach).",
-        FindingState.NoAccess when Core.Machines.Machine.IsMacOS => "ThixCleaner braucht „Festplattenvollzugriff“ (Systemeinstellungen › Datenschutz & Sicherheit).",
+        FindingState.NoAccess when Core.Machines.Machine.IsMacOS =>
+            "ThixCleaner braucht „Festplattenvollzugriff“ (Systemeinstellungen › Datenschutz & Sicherheit). Steht der Schalter schon auf an, " +
+            "erkennt macOS die Freigabe nach einem Update nicht mehr – ThixCleaner dort einmal aus- und wieder einschalten.",
         FindingState.NoAccess => "Nicht lesbar.",
         _ => "",
     };
@@ -147,7 +149,13 @@ internal static partial class Texts
         return names.Count <= max ? string.Join(", ", names) : $"{string.Join(", ", names.Take(max))} und {names.Count - max} weitere";
     }
 
-    /// <summary>The backup line of the confirmation: what goes in, until when; what goes without; what is released.</summary>
+    /// <summary>Something of the preview goes into the backup (else everything of it is final).</summary>
+    public static bool BacksUp(CleanPreview preview) => preview.Plan.Mode != BackupMode.None && (preview.Plan.BackupBytes > 0 || preview.Entries > 0);
+
+    /// <summary>
+    /// The backup line of the confirmation: what goes in, until when; what goes without; what is released. "Alles" only when nothing of the
+    /// clean is final and nothing goes without a backup – else "Alles andere" (the "Endgültig" line names the rest).
+    /// </summary>
     public static string BackupOf(CleanPreview preview)
     {
         var plan = preview.Plan;
@@ -156,14 +164,16 @@ internal static partial class Texts
             return "Nichts kommt in die Sicherung (Einstellung „Nichts sichern“) – die Reinigung ist endgültig.";
         }
 
-        var until = preview.BackupUntil is { } date
-            ? " bis " + date.ToLocalTime().ToString("dddd, d.M.", System.Globalization.CultureInfo.GetCultureInfo("de-DE"))
-            : "";
+        if (!BacksUp(preview))
+        {
+            return "Nichts davon lässt sich sichern – das ist endgültig.";
+        }
+
+        var until = preview.BackupUntil is { } date ? $" bis {Until(date)}" : "";
+        var everything = preview.Final.Count == 0 && plan.RecreatableOverLimitBytes == 0 ? "Alles" : "Alles andere";
         var text = plan.DirectBytes > 0 && plan.Mode == BackupMode.Important
             ? $"{Ui.FormatSize(plan.BackupBytes)} kommen in die Sicherung{until}. {Ui.FormatSize(plan.DirectBytes)} Caches und temporäre Dateien entstehen von selbst neu und werden direkt entfernt."
-            : plan.BackupBytes > 0 || preview.Entries > 0
-                ? $"Alles kommt zuerst in die Sicherung – du kannst es{until} zurückholen."
-                : "Nichts davon lässt sich sichern.";
+            : $"{everything} kommt zuerst in die Sicherung – du kannst es{until} zurückholen.";
         if (plan.RecreatableOverLimitBytes > 0)
         {
             text += $" {Ui.FormatSize(plan.RecreatableOverLimitBytes)} Caches passen nicht mehr hinein und werden ohne Sicherung entfernt.";
@@ -175,6 +185,36 @@ internal static partial class Texts
         }
 
         return text;
+    }
+
+    /// <summary>
+    /// What "Alles bereinigen" promises about the backup, from its plan (the hero of the overview – with the confirmation switched off it is the
+    /// only text the person sees before the clean): "alles kommt bis 7.12. in die Sicherung", "1,2 GB Caches … werden direkt entfernt, der Rest
+    /// kommt …", "endgültig – nichts kommt in die Sicherung". Never more than the plan keeps.
+    /// </summary>
+    public static string BackupPromise(CleanPreview preview)
+    {
+        var plan = preview.Plan;
+        if (plan.Mode == BackupMode.None)
+        {
+            return "endgültig, nichts kommt in die Sicherung (Einstellung „Nichts sichern“).";
+        }
+
+        if (!BacksUp(preview))
+        {
+            return "endgültig, nichts davon lässt sich sichern.";
+        }
+
+        var until = preview.BackupUntil is { } date ? $" bis {Until(date)}" : "";
+        var direct = plan.DirectBytes + plan.RecreatableOverLimitBytes;
+        if (direct > 0)
+        {
+            return $"{Ui.FormatSize(direct)} Caches und temporäre Dateien entstehen neu und werden direkt entfernt, der Rest kommt{until} in die Sicherung.";
+        }
+
+        return preview.Final.Count > 0
+            ? $"bis auf {NamesOf(preview.Final)} (endgültig) kommt alles{until} in die Sicherung."
+            : $"alles kommt{until} in die Sicherung.";
     }
 
     public static string Of(HealthArea area) => area switch
@@ -210,12 +250,12 @@ internal static partial class Texts
     /// <summary>The notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt".</summary>
     public static string CleanedTitle(CleanRun run) => run.RemovedBytes > 0 ? $"ThixCleaner hat {Ui.FormatSize(run.RemovedBytes)} bereinigt" : "ThixCleaner hat bereinigt";
 
-    /// <summary>The sentence of that notification: the profile, the backup.</summary>
+    /// <summary>The sentence of that notification: the profile, what lies in the backup (by the run's state – "Alles" only when it is all there).</summary>
     public static string CleanedText(CleanRun run)
     {
         var profile = run.ProfileName.Length > 0 ? $"Profil „{run.ProfileName}“" : "Reinigung";
-        return run.HasBackup && run.BackupExpiresAt is { } expiry
-            ? $"{profile} – alles liegt bis {expiry.ToLocalTime():d.M.} in der Sicherung."
+        return run.HasBackup
+            ? $"{profile}: {BackupSentence(run, undo: "")}"
             : $"{profile} – {run.Summary}.";
     }
 }

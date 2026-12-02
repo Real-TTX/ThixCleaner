@@ -8,7 +8,6 @@ using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
-using ThixCleaner.Dialogs;
 
 namespace ThixCleaner.Pages;
 
@@ -43,10 +42,15 @@ public sealed class StartupPage : UserControl, IPage
     private readonly Button _details = PageLayout.Button("eye", "Details");
     private readonly Button _reveal = PageLayout.Button("folder-open", "Im Ordner zeigen");
     private readonly Button _reload = PageLayout.Button("refresh", "Neu einlesen");
+    private readonly Button _history = ReviewSteps.HistoryButton();
+    private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly Button _delete = PageLayout.Delete();
     private readonly Grid _list;
     private readonly StartupDetailView _detail = new();
     private IReadOnlyList<StartupEntry> _entries = [];
+
+    /// <summary>The run of the last "Löschen" that went into the backup: "Rückgängig machen" and "Im Verlauf ansehen" until the next change or "Neu einlesen".</summary>
+    private CleanRun? _lastRun;
     private CancellationTokenSource? _loading;
     private OsPlatform? _platform;
     private string? _wanted;
@@ -55,6 +59,7 @@ public sealed class StartupPage : UserControl, IPage
     public StartupPage()
     {
         this.Use(BackgroundProperty, "Mat.Surface");
+        Confirm = Confirmation.DialogFor(this);
         AutomationProperties.SetName(_state, "Status");
         ToolTip.SetTip(_state, "Status");
         AutomationProperties.SetName(_sort, "Sortierung");
@@ -88,7 +93,13 @@ public sealed class StartupPage : UserControl, IPage
             }
         };
         _reveal.Click += (_, _) => Reveal(Selected);
-        _reload.Click += async (_, _) => await LoadAsync();
+        _reload.Click += async (_, _) =>
+        {
+            _lastRun = null;
+            await LoadAsync();
+        };
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _lastRun);
+        _undo.Click += async (_, _) => await UndoAsync();
         _delete.Click += async (_, _) => await DeleteAsync(Selected);
 
         _detail.ToggleRequested += async (_, _) => await ToggleAsync(_detail.Entry);
@@ -98,7 +109,7 @@ public sealed class StartupPage : UserControl, IPage
 
         var tiles = new TilePanel { MinTileWidth = 200, Children = { _enabledTile, _highTile, _missingTile } };
         _list = PageLayout.List(Heading, Intro, _toolbar, _message, _table,
-            new ActionBar { Children = { _toggle, _details, _reveal, _reload, _delete } }, _count, tiles);
+            new ActionBar { Children = { _toggle, _details, _reveal, _reload, _history, _undo, _delete } }, _count, tiles);
         Content = _list;
         UpdateButtons();
     }
@@ -125,6 +136,14 @@ public sealed class StartupPage : UserControl, IPage
     public StartupDetailView Detail => _detail;
 
     public InfoBar Message => _message;
+
+    /// <summary>How the page asks before "Löschen" (the dialog; a test answers itself).</summary>
+    public Func<Confirmation, Task<bool>> Confirm { get; set; }
+
+    /// <summary>"Rückgängig machen" of the last "Löschen" (shown while there is one; tests).</summary>
+    public Button UndoButton => _undo;
+
+    public Button HistoryButton => _history;
 
     /// <summary>Whether the detail of an entry is shown.</summary>
     public bool IsDetailShown => Content == _detail;
@@ -281,6 +300,24 @@ public sealed class StartupPage : UserControl, IPage
         _reveal.IsEnabled = !_busy && entry is not null && StartupService.RevealPathOf(entry) is not null;
         _delete.IsEnabled = !_busy && entry is { CanDelete: true };
         _reload.IsEnabled = !_busy;
+        _undo.IsVisible = _history.IsVisible = _lastRun is not null;
+        _undo.IsEnabled = !_busy;
+    }
+
+    /// <summary>"Rückgängig machen" of the last "Löschen": its run goes back (what needs administrator rights through the helper), the list is read again.</summary>
+    public async Task UndoAsync()
+    {
+        if (_lastRun is not { } run)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await StartupService.RevertAsync(run.Id);
+            _lastRun = null;
+            CurrentMessage.Show(Texts.RevertOutcome(result), result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
+        });
     }
 
     private async Task ToggleAsync(StartupEntry? entry)
@@ -293,12 +330,14 @@ public sealed class StartupPage : UserControl, IPage
         var verb = entry.IsEnabled ? "deaktiviert" : "aktiviert";
         await RunAsync(async () =>
         {
+            // "Aktivieren" is the way back of a disable: the entry stays in the list
+            _lastRun = null;
             var result = entry.IsEnabled ? await StartupService.DisableAsync(entry) : await StartupService.EnableAsync(entry);
             Report(entry, result, verb);
         });
     }
 
-    private async Task DeleteAsync(StartupEntry? entry)
+    public async Task DeleteAsync(StartupEntry? entry)
     {
         if (entry is null)
         {
@@ -314,17 +353,20 @@ public sealed class StartupPage : UserControl, IPage
             text += Machine.IsMacOS ? " macOS fragt nach dem Passwort eines Administrators." : " Windows fragt nach Administratorrechten.";
         }
 
-        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), $"„{entry.Name}“ aus dem Autostart löschen?", text, "Löschen", isDestructive: true))
+        if (!await Confirm(new Confirmation($"„{entry.Name}“ aus dem Autostart löschen?", text, "Löschen", IsDestructive: true)))
         {
             return;
         }
 
         await RunAsync(async () =>
         {
+            _lastRun = null;
             var result = await StartupService.DeleteAsync(entry, plan);
             if (result.Succeeded)
             {
                 ShowList();
+                // the entry left the list: the way back is offered right here
+                _lastRun = RevertService.CanRevert(result.Run) ? result.Run : null;
             }
 
             Report(entry, result, "gelöscht");
@@ -405,31 +447,7 @@ public sealed class StartupPage : UserControl, IPage
     /// A name with a muted line under it, both on one line and shortened with "…" when the column is too narrow (the long names of tasks, the paths of
     /// missing programs) – the full text is the tool tip. Used by the tables of Autostart, Programme and Software-Updates.
     /// </summary>
-    internal static Control NameCell(string first, string second, string? icon = null)
-    {
-        var title = new TextBlock { Text = first, FontWeight = Avalonia.Media.FontWeight.SemiBold, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
-        var top = new DockPanel();
-        if (icon is not null)
-        {
-            var mark = new MatIcon { Icon = icon, Size = 15, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }
-                .Use(MatIcon.ForegroundProperty, "Mat.AccentText");
-            DockPanel.SetDock(mark, Dock.Left);
-            top.Children.Add(mark);
-        }
-
-        top.Children.Add(title);
-        var panel = new StackPanel { Spacing = 2, Children = { top } };
-        if (second.Length > 0)
-        {
-            var line = new TextBlock { Text = second, FontSize = MatTokens.Type.FsXs }.Themed("MatText.Muted");
-            line.TextWrapping = Avalonia.Media.TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
-            line.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
-            panel.Children.Add(line);
-        }
-
-        ToolTip.SetTip(panel, second.Length > 0 ? $"{first}\n{second}" : first);
-        return panel;
-    }
+    internal static Control NameCell(string first, string second, string? icon = null) => ReviewSteps.TwoLines(first, second, icon);
 
     private static Control NameCell(StartupEntry entry)
     {

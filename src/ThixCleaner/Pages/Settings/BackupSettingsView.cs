@@ -220,7 +220,7 @@ public sealed class BackupSettingsView : UserControl
 
         var question = new Confirmation("Alle Sicherungen löschen?",
             $"{Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")} ({Ui.FormatSize(totals.BackupBytes)}) werden gelöscht – der Platz ist sofort frei. " +
-            "Danach lässt sich keine dieser Reinigungen mehr rückgängig machen. Die Protokolle bleiben.",
+            "Danach lässt sich keiner dieser Läufe mehr rückgängig machen. Die Protokolle bleiben." + Texts.DisabledStartupLoss(StartupService.DisabledInBackupCount()),
             "Alle löschen", IsDestructive: true);
         if (!await Confirm(question))
         {
@@ -246,8 +246,8 @@ public sealed class BackupSettingsView : UserControl
         _backupsDetail.Text = totals.RevertibleRuns == 0
             ? "Gerade liegt nichts in der Sicherung."
             : $"in {Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")}" +
-              (totals.NextExpiry is { } expiry ? $" – die erste läuft am {expiry.ToLocalTime():d.M.} ab." : ".") +
-              " Löschen gibt den Platz sofort frei; die Reinigungen lassen sich dann nicht mehr rückgängig machen.";
+              (totals.NextExpiry is { } expiry ? $" – die erste läuft am {Texts.Until(expiry)} ab." : ".") +
+              " Löschen gibt den Platz sofort frei; die Läufe lassen sich dann nicht mehr rückgängig machen.";
         _deleteAllButton.IsVisible = totals.RevertibleRuns > 0;
     }
 

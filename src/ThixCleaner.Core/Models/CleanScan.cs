@@ -225,6 +225,9 @@ public sealed record CleanPreview
 public sealed record RecycleBinItemData
 {
     public string OriginalPath { get; init; } = "";
+
+    /// <summary>The "$I…" metadata file of a Windows recycle bin entry: it goes back with its "$R…" file, never alone (HistoryService.IsCompanion).</summary>
+    public bool IsCompanion { get; init; }
 }
 
 /// <summary>What a clean did: the run and its items.</summary>

@@ -74,7 +74,7 @@ public sealed class ScheduleSettingsView : UserControl
                 new MatSettingRow
                 {
                     Title = "Profil dieses Geräts",
-                    Description = "„Jetzt reinigen“ im Infobereich, „Alles bereinigen“ in der Übersicht und die intelligente Reinigung nehmen dieses Profil. " +
+                    Description = $"„Jetzt reinigen“ {Ui.TrayPlace}, „Alles bereinigen“ in der Übersicht und die intelligente Reinigung nehmen dieses Profil. " +
                                   "Jedes Gerät wählt sein eigenes.",
                     Content = _profile,
                 },
@@ -99,7 +99,7 @@ public sealed class ScheduleSettingsView : UserControl
                     new TextBlock
                     {
                         Text = "Zeitpläne gehören zu den Profilen: jedes Profil kann bei der Anmeldung, täglich oder wöchentlich von selbst laufen – auf jedem " +
-                               "Gerät, das es hat, solange ThixCleaner im Infobereich läuft. Eine verpasste Reinigung wird nach dem Start einmal nachgeholt.",
+                               $"Gerät, das es hat, solange ThixCleaner {Ui.TrayPlace} läuft. Eine verpasste Reinigung wird nach dem Start einmal nachgeholt.",
                         TextWrapping = TextWrapping.Wrap,
                     }.Themed("MatText.Muted"),
                     _schedules,

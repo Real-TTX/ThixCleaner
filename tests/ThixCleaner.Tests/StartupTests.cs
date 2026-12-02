@@ -399,11 +399,24 @@ public sealed class StartupTests : IDisposable
         Assert.Equal(1, reverted.Restored);
         Assert.Contains(Commands.Calls, call => call.Arguments.Last().Contains("path:\"/Applications/Notes Pro.app\", hidden:true", StringComparison.Ordinal));
 
-        // a failing osascript (no permission for System Events) is a failed item, nothing is kept to put back
-        Commands.Answer("osascript", "-e", "", exitCode: 1, error: "execution error: Not authorized to send Apple events to System Events. (-1743)");
+        // deleted while System Events answered; then macOS refuses the Apple events (no permission for System Events, -1743)
+        var kept = await StartupService.DeleteAsync(spotify);
+        Assert.True(kept.Succeeded, kept.Problem);
+        const string refusedEvent = "execution error: Not authorized to send Apple events to System Events. (-1743)";
+        Commands.Answer("osascript", "-e", "", exitCode: 1, error: refusedEvent);
+
+        // a failing delete is a failed item, nothing is kept to put back; its message names the switch, not osascript's words
         var failed = await StartupService.DeleteAsync(spotify);
         Assert.True(failed.Items.Single() is { Outcome: RunItemOutcome.Failed, Revertible: false });
         Assert.Contains("-1743", failed.Problem, StringComparison.Ordinal);
+        Assert.Contains("Datenschutz & Sicherheit › Automation", failed.Problem, StringComparison.Ordinal);
+
+        // the list says the same, and so does the way back of the login item deleted before
+        Commands.Answer("osascript", "-l JavaScript -e", "", exitCode: 1, error: refusedEvent); // longer than the list answer above: it wins
+        Assert.Contains((await StartupService.ListAsync()).Notes, note => note.Contains("Automation bei ThixCleaner „System Events“ einschalten", StringComparison.Ordinal));
+        var refused = RevertService.RevertRun(kept.Run.Id);
+        Assert.Equal(0, refused.Restored);
+        Assert.Contains(refused.Items, item => item.Outcome == RunItemOutcome.RestoreFailed && item.Message.Contains("Automation", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -426,6 +439,36 @@ public sealed class StartupTests : IDisposable
         // deleting under "Nichts sichern" is final
         var deleted = await StartupService.DeleteAsync(agent);
         Assert.True(deleted.Items.Single() is { Outcome: RunItemOutcome.Removed, BackedUp: false, Revertible: false });
+    }
+
+    [AvaloniaFact]
+    public async Task Deleting_the_backups_on_macOS_says_that_a_disabled_startup_entry_goes_for_good()
+    {
+        Machine.UseDemo(OsPlatform.MacOS);
+        var agent = (await StartupService.ListAsync()).Entries.Single(entry => entry.FilePath == "/Users/anna/Library/LaunchAgents/com.spotify.webhelper.plist");
+        Assert.Equal(0, StartupService.DisabledInBackupCount());
+        var disabled = await StartupService.DisableAsync(agent);
+        Assert.Equal(1, StartupService.DisabledInBackupCount());
+        Assert.Equal(1, StartupService.DisabledInBackupCount(disabled.Run.Id));
+        Assert.Equal(0, StartupService.DisabledInBackupCount(Guid.NewGuid()));
+
+        // "Sicherungen freigeben" of the overview and "Alle Sicherungen löschen" of the settings say it ("Aktivieren" lives only in the backup)
+        const string loss = "1 deaktivierter Autostart-Eintrag verschwindet dann endgültig – „Aktivieren“ geht danach nicht mehr.";
+        Assert.Contains(loss, OverviewPage.ReleaseQuestion(HistoryService.Totals()), StringComparison.Ordinal);
+        var view = new Pages.Settings.BackupSettingsView();
+        var questions = new List<Confirmation>();
+        view.Confirm = question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(false);
+        };
+        await view.DeleteAllBackupsAsync();
+        Assert.Contains(loss, Assert.Single(questions).Message, StringComparison.Ordinal);
+        Assert.True(HistoryService.Get(disabled.Run.Id)!.HasBackup); // "Nein": nothing went
+
+        // on Windows a disabled entry stays in StartupApproved: nothing to say
+        Machine.UseDemo(OsPlatform.Windows);
+        Assert.Equal(0, StartupService.DisabledInBackupCount());
     }
 
     [AvaloniaFact]
@@ -454,6 +497,41 @@ public sealed class StartupTests : IDisposable
         Assert.False(page.Detail.ToggleButton.IsVisible);
         Assert.False(page.Detail.DeleteButton.IsVisible);
         Assert.Contains("Aufgabenplanung", page.Detail.Message.Text, StringComparison.Ordinal);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task After_deleting_an_entry_the_page_offers_its_way_back_and_its_run()
+    {
+        Machine.UseDemo(OsPlatform.Windows);
+        var page = new StartupPage();
+        var window = new Avalonia.Controls.Window { Content = page, Width = 1400, Height = 800 };
+        window.Show();
+        await page.LoadAsync();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(page.UndoButton.IsVisible);
+        Assert.False(page.HistoryButton.IsVisible);
+
+        var discord = page.Entries.Single(entry => entry.Name == "Discord");
+        var questions = new List<Confirmation>();
+        page.Confirm = question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(true);
+        };
+        await page.DeleteAsync(discord);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains("Rückgängig machen", Assert.Single(questions).Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(page.Entries, entry => entry.Id == discord.Id);
+        // the entry left the list: "Rückgängig machen" and "Im Verlauf ansehen" stand right there
+        Assert.True(page.UndoButton.IsVisible);
+        Assert.True(page.HistoryButton.IsVisible);
+
+        await page.UndoAsync();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains(page.Entries, entry => entry.Id == discord.Id);
+        Assert.EndsWith("wiederhergestellt.", page.Message.Text, StringComparison.Ordinal);
+        Assert.False(page.UndoButton.IsVisible);
         window.Close();
     }
 

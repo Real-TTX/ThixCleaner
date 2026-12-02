@@ -694,6 +694,112 @@ public sealed class CleanUiTests
         window.Close();
     }
 
+    [AvaloniaTheory]
+    [InlineData(BackupMode.None)]
+    [InlineData(BackupMode.Important)]
+    public void The_overview_promises_only_what_the_backup_mode_keeps_also_without_the_question(BackupMode mode)
+    {
+        using var data = new TestData();
+        Machine.UseDemo(OsPlatform.Windows);
+        SettingsService.Update(settings => settings with { BackupMode = mode, ConfirmBeforeCleaning = false });
+        var window = Open();
+        var page = window.OverviewPage;
+        page.StartCheck();
+        WaitUntil(window, () => page.Report is not null);
+
+        // with the question switched off the hero is the only text before the clean: it follows the plan
+        Assert.DoesNotContain("Tage in die Sicherung", page.HeroText, StringComparison.Ordinal);
+        Assert.DoesNotContain("alles kommt", page.HeroText, StringComparison.Ordinal);
+        if (mode == BackupMode.None)
+        {
+            Assert.Contains("endgültig, nichts kommt in die Sicherung", page.HeroText, StringComparison.Ordinal);
+            Assert.True(page.HeroSaysFinal);
+        }
+        else
+        {
+            Assert.True(page.HeroText.Contains("direkt entfernt", StringComparison.Ordinal) || page.HeroText.Contains("endgültig", StringComparison.Ordinal), page.HeroText);
+        }
+
+        // "Alles bereinigen" at once: the result and the notification never say "Alles liegt" for a run that is not all in the backup
+        _ = page.CleanAllAsync();
+        WaitUntil(window, () => page.HeroTitle.EndsWith("bereinigt", StringComparison.Ordinal));
+        var run = HistoryService.LastRun()!;
+        Assert.NotEqual(BackupState.Backed, run.BackupState);
+        Assert.DoesNotContain("Alles liegt", page.HeroText, StringComparison.Ordinal);
+        Assert.DoesNotContain("lles liegt", Texts.CleanedText(run), StringComparison.Ordinal);
+        if (run.BackupState == BackupState.Partial)
+        {
+            Assert.Contains("Der Rest ging ohne Sicherung", Texts.CleanedText(run), StringComparison.Ordinal);
+        }
+
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_confirmation_says_alles_only_when_nothing_is_final_and_a_final_line_is_no_green_restore()
+    {
+        using var data = new TestData();
+        Machine.UseDemo(OsPlatform.Windows);
+        var window = Open();
+        var host = window.CleanPage.Host;
+
+        // files and the DNS cache: the backup line says "Alles andere", the "Endgültig" line names the DNS cache; the tray asks the same
+        var mixed = CleanService.Preview(ScanService.Scan(new ScanRequest { Cleaners = [CleanerCatalog.ById("win.system.temp")!, CleanerCatalog.ById("win.system.dns")!] }));
+        Assert.StartsWith("Alles andere kommt zuerst in die Sicherung", Texts.BackupOf(mixed), StringComparison.Ordinal);
+        Assert.Contains("Endgültig – lässt sich nicht zurückholen: Windows – DNS-Cache", Tray.TrayIcon.CleanNowQuestion("Standard", mixed), StringComparison.Ordinal);
+        _ = CleanConfirmSheet.ShowAsync(host, () => mixed);
+        Settle(window);
+        var sheet = CleanConfirmSheet.Current(host)!;
+        Assert.Equal("restore", sheet.BackupLine.Children.OfType<MatDesktop.MatIcon>().Single().Icon);
+        sheet.Decide(CleanDecision.Cancel);
+
+        // only what cannot be kept: no "Alles", an alert instead of the green restore mark
+        var final = CleanService.Preview(ScanService.Scan(new ScanRequest { Cleaners = [CleanerCatalog.ById("win.system.dns")!, CleanerCatalog.ById("win.system.clipboard")!] }));
+        Assert.Equal("Nichts davon lässt sich sichern – das ist endgültig.", Texts.BackupOf(final));
+        _ = CleanConfirmSheet.ShowAsync(host, () => final);
+        Settle(window);
+        sheet = CleanConfirmSheet.Current(host)!;
+        Assert.Equal("alert", sheet.BackupLine.Children.OfType<MatDesktop.MatIcon>().Single().Icon);
+        sheet.Decide(CleanDecision.Cancel);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_scheduled_run_that_cannot_start_is_tried_once_per_due_moment_not_every_minute()
+    {
+        using var data = new TestData();
+        DateTimeOffset Local(int day, int hour, int minute = 0) => new(new DateTime(2026, 12, day, hour, minute, 0, DateTimeKind.Local));
+        AppClock.Pin(Local(1, 6));
+        ProfileService.Create(new ProfileInput
+        {
+            Name = "Morgens",
+            Schedule = new Schedule { Kind = ScheduleKind.Daily, Time = new TimeOnly(7, 0) },
+            SelectedCleanerIds = ["win.system.crashdumps"],
+            Quiet = true,
+        });
+        AppClock.Pin(Local(2, 9));
+        // the backup folder cannot be made (a file stands in its way, as on a broken data folder): the run fails before its row exists
+        var files = (MemoryFileSystem)Machine.Files;
+        files.AddFile(Machine.BackupFolder, 1);
+        using var scheduler = new Scheduler(App.Instance, atLogin: false);
+
+        await scheduler.RunDueAsync();
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+        Assert.False(BackupService.HasActiveRuns); // nothing stays "in progress" (an update would wait for it)
+
+        // a minute later the profile is still due (no run row) – but this due moment was tried: no new analysis every minute
+        files.DeleteFile(Machine.BackupFolder);
+        AppClock.Pin(Local(2, 9, 1));
+        await scheduler.RunDueAsync();
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+
+        // the next due moment runs again
+        AppClock.Pin(Local(3, 7, 1));
+        await scheduler.RunDueAsync();
+        Assert.Equal(RunTrigger.Schedule, Assert.Single(HistoryService.Runs(new RunQuery()).Runs).Trigger);
+        AppClock.Pin(null);
+    }
+
     private static void Click(CheckBox box) => box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

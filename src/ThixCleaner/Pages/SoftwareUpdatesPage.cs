@@ -158,7 +158,7 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
         }
 
         _updatesTile.Value = check is null ? "–" : Ui.FormatCount(check.Programs.Count);
-        _updatesTile.SetDetail(check is null ? "noch nicht gesucht" : $"gesucht {Ui.FormatDateTime(check.CheckedAt)}");
+        _updatesTile.SetDetail(check is null ? "noch nicht gesucht" : $"gesucht {Ui.FormatDateTimeInline(check.CheckedAt)}");
         _tiles.Children.Add(_updatesTile);
         ShowRows();
     }

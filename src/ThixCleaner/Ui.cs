@@ -99,6 +99,21 @@ internal static class Ui
         return local.Date == AppClock.Today.AddDays(-1) ? $"Gestern, {local:HH:mm}" : local.ToString("dd.MM.yyyy, HH:mm");
     }
 
+    /// <summary>Where the running program's icon lives: "im Infobereich" (Windows) or "in der Menüleiste" (macOS) – never both words at once.</summary>
+    public static string TrayPlace => OperatingSystem.IsMacOS() ? "in der Menüleiste" : "im Infobereich";
+
+    /// <summary>A bare date, the same in every table column: "12.11.2026".</summary>
+    public static string FormatDate(DateTimeOffset value) => value.ToLocalTime().ToString("dd.MM.yyyy");
+
+    /// <summary><see cref="FormatDateTime"/> inside a sentence: "geprüft heute, 13:47", "gestern, 09:02", "12.11.2026, 13:47".</summary>
+    public static string FormatDateTimeInline(DateTimeOffset value)
+    {
+        var text = FormatDateTime(value);
+        return text.StartsWith("Heute", StringComparison.Ordinal) || text.StartsWith("Gestern", StringComparison.Ordinal)
+            ? char.ToLowerInvariant(text[0]) + text[1..]
+            : text;
+    }
+
     private static readonly System.Globalization.CultureInfo German = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
 
     /// <summary>"0 B", "512 B", "12,3 KB", "4,56 MB", "123 GB", "1,23 TB" (1 KB = 1024 B, as Explorer and Finder count on their drives).</summary>

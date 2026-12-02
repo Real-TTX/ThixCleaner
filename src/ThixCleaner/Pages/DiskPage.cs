@@ -70,7 +70,8 @@ public sealed class DiskPage : UserControl, IPage
     private readonly DataTable _folderTable;
     private readonly DataTable _fileTable;
     private readonly Button _reveal = PageLayout.Button("external", "Im Ordner zeigen");
-    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
+    private readonly Button _undo = ReviewSteps.UndoButton();
+    private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _rescan = PageLayout.Button("refresh", "Erneut analysieren");
     private readonly Button _back = new() { Content = new IconLabel { Icon = "back", Text = "Andere Auswahl" }, IsCancel = true };
     private readonly Button _remove = PageLayout.Delete("Entfernen");
@@ -88,7 +89,7 @@ public sealed class DiskPage : UserControl, IPage
         _fileToolbar = new ListToolbar("Dateien suchen", ["Alle Arten", .. Enum.GetValues<FileCategory>().Select(Texts.Of)], FileSorts);
         _folderTable = new DataTable(FolderColumns(), "Größte Ordner") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Ordner gefunden." };
         _fileTable = new DataTable(FileColumns(), "Größte Dateien") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Dateien gefunden." };
-        _actions = new ActionBar { Children = { _reveal, _undo, _rescan, _back, _remove } };
+        _actions = new ActionBar { Children = { _reveal, _history, _undo, _rescan, _back, _remove } };
         // the path and, beside it, the button that chooses it ("Ordner wählen …": the system's folder picker)
         ToolTip.SetTip(_chooseFolder, "Ordner wählen …");
         AutomationProperties.SetName(_chooseFolder, "Ordner wählen …");
@@ -103,6 +104,7 @@ public sealed class DiskPage : UserControl, IPage
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
         };
         _undo.IsVisible = false;
+        _history.IsVisible = false;
 
         _form = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), Margin = PageLayout.PageMargin };
         _title.Themed("MatText.PageTitle");
@@ -151,6 +153,7 @@ public sealed class DiskPage : UserControl, IPage
         _cancelScan.Click += (_, _) => _scanCancel?.Cancel();
         _reveal.Click += (_, _) => Reveal();
         _undo.Click += async (_, _) => await UndoAsync();
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _lastRemoval?.Run);
         _rescan.Click += (_, _) =>
         {
             if (_scan is { } scan)
@@ -509,7 +512,7 @@ public sealed class DiskPage : UserControl, IPage
 
     private static string SubtitleOf(DiskScanResult scan) =>
         $"{(scan.IsDrive ? scan.Label : scan.Root)} · {Ui.FormatSize(scan.TotalBytes)} in {Texts.Count(scan.FileCount, "Datei", "Dateien")} und " +
-        $"{Texts.Count(scan.FolderCount, "Ordner", "Ordnern")} · analysiert {Ui.FormatDateTime(scan.ScannedAt).Replace("Heute", "heute", StringComparison.Ordinal)}";
+        $"{Texts.Count(scan.FolderCount, "Ordner", "Ordnern")} · analysiert {Ui.FormatDateTimeInline(scan.ScannedAt)}";
 
     // ---- Lists ------------------------------------------------------------------------------------------------------
 
@@ -571,7 +574,7 @@ public sealed class DiskPage : UserControl, IPage
         new("Datei", new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, Texts.IconOf(((DiskEntry)item).Category))),
         new("Art", new GridLength(150), item => DataTable.Text(Texts.Of(((DiskEntry)item).Category), muted: true)),
         new("Größe", new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
-        new("Geändert", new GridLength(110), item => DataTable.Text(((DiskEntry)item).LastWriteTime.ToLocalTime().ToString("dd.MM.yyyy"), muted: true), HorizontalAlignment.Right),
+        new("Geändert", new GridLength(110), item => DataTable.Text(Ui.FormatDate(((DiskEntry)item).LastWriteTime), muted: true), HorizontalAlignment.Right),
         new("", new GridLength(110), item => ProtectionCell((DiskEntry)item)),
     ];
 
@@ -611,6 +614,7 @@ public sealed class DiskPage : UserControl, IPage
         _remove.IsEnabled = !_busy && removable.Count > 0;
         ToolTip.SetTip(_remove, selected.Count > 0 && removable.Count == 0 ? selected[0].Protection : null);
         _undo.IsVisible = _lastRemoval is { } removal && removal.Run.HasBackup;
+        _history.IsVisible = _lastRemoval is not null;
         _undo.IsEnabled = !_busy;
         _rescan.IsEnabled = !_busy;
         _back.IsEnabled = !_busy;

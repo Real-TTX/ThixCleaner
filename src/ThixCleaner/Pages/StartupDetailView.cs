@@ -100,7 +100,7 @@ public sealed class StartupDetailView : UserControl
         }
         else if (entry.BackupExpiresAt is { } expiry && changed)
         {
-            Message.Show($"„{entry.Name}“ liegt in der Sicherung bis {expiry.ToLocalTime():d.M.yyyy} – „Aktivieren“ holt es zurück, danach ist es endgültig weg.",
+            Message.Show($"„{entry.Name}“ liegt in der Sicherung bis {Texts.Until(expiry)} – „Aktivieren“ holt es zurück, danach ist es endgültig weg.",
                 InfoSeverity.Info);
         }
     }
@@ -154,7 +154,7 @@ public sealed class StartupDetailView : UserControl
 
         if (entry.BackupExpiresAt is { } expiry)
         {
-            facts.Add(new MatFact("In der Sicherung bis", expiry.ToLocalTime().ToString("d.M.yyyy")));
+            facts.Add(new MatFact("In der Sicherung bis", Texts.Until(expiry)));
         }
 
         if (entry.RequiresAdmin && !entry.IsReadOnly)

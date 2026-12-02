@@ -20,7 +20,7 @@
           <!-- ===== General ===== -->
           <TabItem x:Name="GeneralTabItem" Header="Allgemein">
             <StackPanel>
-              <mat:MatSettingRow Title="Bei der Anmeldung starten" Description="ThixCleaner startet unsichtbar im Infobereich / in der Menüleiste – so laufen Zeitpläne und die Hinweise der intelligenten Reinigung.">
+              <mat:MatSettingRow x:Name="AutostartRow" Title="Bei der Anmeldung starten">
                 <ToggleSwitch x:Name="AutostartSwitch" OnContent="" OffContent="" AutomationProperties.Name="Bei der Anmeldung starten" />
               </mat:MatSettingRow>
               <mat:MatSettingRow Title="Erscheinungsbild" BorderThickness="0">
@@ -183,7 +183,7 @@
                 <ToggleSwitch x:Name="CheckUpdatesSwitch" OnContent="" OffContent="" AutomationProperties.Name="Automatisch nach Updates suchen" />
               </mat:MatSettingRow>
               <mat:MatSettingRow Title="Updates automatisch installieren" BorderThickness="0"
-                                   Description="Full-Auto-Update: neue Versionen werden ohne Rückfrage installiert, ThixCleaner startet danach neu im Hintergrund.">
+                                   Description="Neue Versionen werden ohne Rückfrage installiert; ThixCleaner startet danach im Hintergrund neu.">
                 <ToggleSwitch x:Name="AutoInstallSwitch" OnContent="" OffContent="" AutomationProperties.Name="Updates automatisch installieren" />
               </mat:MatSettingRow>
             </StackPanel>

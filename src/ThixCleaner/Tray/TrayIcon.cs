@@ -11,7 +11,7 @@ namespace ThixCleaner.Tray;
 /// The icon in the notification area (Windows) or the menu bar (macOS), with MatDesktop's tray (TRAY-01 … TRAY-04): the menu in the order of
 /// every Mat tray – "ThixCleaner 1.0.0", the state in words, "ThixCleaner öffnen", ThixCleaner's own items, "Update installieren …" while one
 /// waits, "Beenden". The own items of docs/DESIGN.md: "Zustand prüfen" (the overview checks), "Jetzt reinigen" (the profile of this device, with the
-/// notification and its "Rückgängig"), "Letzte Reinigung rückgängig machen" (<see cref="Update"/>). Windows: a left click opens the window, the right
+/// notification and its "Rückgängig"), "Letzten Lauf rückgängig machen" (<see cref="Update"/>). Windows: a left click opens the window, the right
 /// button the menu; macOS: every click opens the menu.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
@@ -73,7 +73,7 @@ internal sealed class TrayIcon : IDisposable
             window.OverviewPage.StartCheck();
         }));
         _menu.AddOwn(_cleaning ? "Reinigt …" : "Jetzt reinigen", () => _ = CleanNowAsync(), enabled: !_cleaning);
-        _menu.AddOwn("Letzte Reinigung rückgängig machen", RevertLast, enabled: !_cleaning && HistoryService.LastRevertibleRun() is not null);
+        _menu.AddOwn("Letzten Lauf rückgängig machen", RevertLast, enabled: !_cleaning && HistoryService.LastRevertibleRun() is not null);
     }
 
     private bool _cleaning;
@@ -105,8 +105,7 @@ internal sealed class TrayIcon : IDisposable
             var allowWithoutBackup = false;
             if (SettingsService.Get().ConfirmBeforeCleaning || preview.Plan.NeedsDecision)
             {
-                var question = $"Das Profil „{profile.Name}“ entfernt {Ui.FormatSize(preview.Bytes)}. {Texts.BackupOf(preview)}" +
-                               (preview.Skipped.Count > 0 ? $" Übersprungen wird: {Texts.NamesOf(preview.Skipped)}." : "");
+                var question = CleanNowQuestion(profile.Name, preview);
                 var confirmed = await Dialogs.ConfirmDialog.AskAsync(_app.IsMainWindowShown ? _app.MainWindow : null, "Jetzt reinigen?", question,
                     preview.Plan.NeedsDecision ? "Ohne Sicherung fortfahren" : "Reinigen", isDestructive: preview.Plan.NeedsDecision);
                 if (!confirmed || preview.Plan.NeedsDecision && !AccessGuard.CanRemoveWithoutBackup)
@@ -131,7 +130,16 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
-    /// <summary>"Letzte Reinigung rückgängig machen": the newest run of this device whose backup is still there.</summary>
+    /// <summary>
+    /// The question of "Jetzt reinigen": what goes, the backup line of the confirmation and – as on the sheet of "Reinigung" – what is "Endgültig"
+    /// and what is skipped.
+    /// </summary>
+    internal static string CleanNowQuestion(string profileName, CleanPreview preview) =>
+        $"Das Profil „{profileName}“ entfernt {Ui.FormatSize(preview.Bytes)}. {Texts.BackupOf(preview)}" +
+        (preview.Final.Count > 0 && Texts.BacksUp(preview) ? $" Endgültig – lässt sich nicht zurückholen: {Texts.NamesOf(preview.Final)}." : "") +
+        (preview.Skipped.Count > 0 ? $" Übersprungen wird: {Texts.NamesOf(preview.Skipped)}." : "");
+
+    /// <summary>"Letzten Lauf rückgängig machen": the newest run of this device whose backup is still there.</summary>
     private void RevertLast()
     {
         if (HistoryService.LastRevertibleRun() is { } run)

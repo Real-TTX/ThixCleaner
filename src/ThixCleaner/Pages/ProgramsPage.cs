@@ -7,7 +7,6 @@ using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
-using ThixCleaner.Dialogs;
 
 namespace ThixCleaner.Pages;
 
@@ -38,11 +37,16 @@ public sealed class ProgramsPage : UserControl, IPage
     private readonly Button _details = PageLayout.Primary("eye", "Details");
     private readonly Button _reveal = PageLayout.Button("folder-open", "Im Ordner zeigen");
     private readonly Button _reload = PageLayout.Button("refresh", "Neu einlesen");
+    private readonly Button _history = ReviewSteps.HistoryButton();
+    private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly Button _uninstall = PageLayout.Delete("Deinstallieren");
     private readonly Button _removeEntry = PageLayout.Delete("Eintrag entfernen");
     private readonly Grid _list;
     private readonly ProgramDetailView _detail = new();
     private IReadOnlyList<InstalledProgram> _programs = [];
+
+    /// <summary>The run of the last "Eintrag entfernen" or macOS "Deinstallieren" that went into the backup: "Rückgängig machen" and "Im Verlauf ansehen".</summary>
+    private CleanRun? _lastRun;
     private CancellationTokenSource? _loading;
     private OsPlatform? _platform;
     private string? _wanted;
@@ -51,6 +55,7 @@ public sealed class ProgramsPage : UserControl, IPage
     public ProgramsPage()
     {
         this.Use(BackgroundProperty, "Mat.Surface");
+        Confirm = Confirmation.DialogFor(this);
         _toolbar.Changed += (_, _) => ShowRows();
         _table = new DataTable(
         [
@@ -58,7 +63,7 @@ public sealed class ProgramsPage : UserControl, IPage
             new TableColumn("Version", new GridLength(1, GridUnitType.Star), row => DataTable.Text(((InstalledProgram)row).Version, muted: true)),
             new TableColumn("Größe", new GridLength(100), row => DataTable.Text(((InstalledProgram)row).SizeBytes is { } size ? Ui.FormatSize(size) : "–"),
                 HorizontalAlignment.Right),
-            new TableColumn("Datum", new GridLength(110), row => DataTable.Text(((InstalledProgram)row).InstallDate is { } date ? date.ToLocalTime().ToString("dd.MM.yyyy") : "–",
+            new TableColumn("Datum", new GridLength(110), row => DataTable.Text(((InstalledProgram)row).InstallDate is { } date ? Ui.FormatDate(date) : "–",
                 muted: true), HorizontalAlignment.Right),
         ], "Programme", pageSize: 50)
         {
@@ -78,7 +83,13 @@ public sealed class ProgramsPage : UserControl, IPage
             }
         };
         _reveal.Click += (_, _) => Reveal(Selected);
-        _reload.Click += async (_, _) => await LoadAsync();
+        _reload.Click += async (_, _) =>
+        {
+            _lastRun = null;
+            await LoadAsync();
+        };
+        _history.Click += (_, _) => ReviewSteps.ShowInHistory(this, _lastRun);
+        _undo.Click += async (_, _) => await UndoAsync();
         _uninstall.Click += async (_, _) => await UninstallAsync(Selected);
         _removeEntry.Click += async (_, _) => await RemoveEntryAsync(Selected);
         _detail.RevealRequested += (_, _) => Reveal(_detail.Program);
@@ -88,7 +99,7 @@ public sealed class ProgramsPage : UserControl, IPage
 
         var tiles = new TilePanel { MinTileWidth = 200, Children = { _countTile, _sizeTile, _orphanTile } };
         _list = PageLayout.List(Heading, Intro, _toolbar, _message, _table,
-            new ActionBar { Children = { _details, _reveal, _reload, _uninstall, _removeEntry } }, _count, tiles);
+            new ActionBar { Children = { _details, _reveal, _reload, _history, _undo, _uninstall, _removeEntry } }, _count, tiles);
         Content = _list;
         UpdateButtons();
     }
@@ -114,6 +125,14 @@ public sealed class ProgramsPage : UserControl, IPage
     public ProgramDetailView Detail => _detail;
 
     public InfoBar Message => _message;
+
+    /// <summary>How the page asks before a removal (the dialog; a test answers itself).</summary>
+    public Func<Confirmation, Task<bool>> Confirm { get; set; }
+
+    /// <summary>"Rückgängig machen" of the last removal (shown while there is one; tests).</summary>
+    public Button UndoButton => _undo;
+
+    public Button HistoryButton => _history;
 
     public bool IsDetailShown => Content == _detail;
 
@@ -258,6 +277,8 @@ public sealed class ProgramsPage : UserControl, IPage
         _reload.IsEnabled = !_busy;
         _uninstall.IsEnabled = !_busy && allowed && program is { CanUninstall: true };
         _removeEntry.IsEnabled = !_busy && allowed && program is { CanRemoveEntry: true };
+        _undo.IsVisible = _history.IsVisible = _lastRun is not null;
+        _undo.IsEnabled = !_busy;
     }
 
     private async Task UninstallAsync(InstalledProgram? program)
@@ -287,7 +308,7 @@ public sealed class ProgramsPage : UserControl, IPage
             }
         }
 
-        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), $"„{program.Name}“ deinstallieren?", text, "Deinstallieren", isDestructive: true))
+        if (!await Confirm(new Confirmation($"„{program.Name}“ deinstallieren?", text, "Deinstallieren", IsDestructive: true)))
         {
             return;
         }
@@ -295,9 +316,9 @@ public sealed class ProgramsPage : UserControl, IPage
         var withoutBackup = false;
         if (plan.NeedsDecision)
         {
-            withoutBackup = await ConfirmDialog.AskAsync(Ui.WindowOf(this), "Die Sicherung reicht nicht",
+            withoutBackup = await Confirm(new Confirmation("Die Sicherung reicht nicht",
                 $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung (höchstens {Ui.FormatSize(plan.LimitBytes)}). Ohne Sicherung fortfahren? " +
-                "Was nicht passt, ist dann endgültig entfernt.", "Ohne Sicherung fortfahren", isDestructive: true);
+                "Was nicht passt, ist dann endgültig entfernt.", "Ohne Sicherung fortfahren", IsDestructive: true));
             if (!withoutBackup)
             {
                 return;
@@ -306,17 +327,36 @@ public sealed class ProgramsPage : UserControl, IPage
 
         await RunAsync(async () =>
         {
+            _lastRun = null;
             var result = await ProgramService.UninstallAsync(program, plan, withoutBackup);
             if (result.Succeeded)
             {
                 ShowList();
+                // a macOS app went into the backup: the way back right here (a Windows uninstall is final and offers none)
+                _lastRun = RevertService.CanRevert(result.Run) ? result.Run : null;
             }
 
             Report(program, result, "deinstalliert");
         });
     }
 
-    private async Task RemoveEntryAsync(InstalledProgram? program)
+    /// <summary>"Rückgängig machen" of the last removal: its run goes back (what needs administrator rights through the helper), the list is read again.</summary>
+    public async Task UndoAsync()
+    {
+        if (_lastRun is not { } run)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await ProgramService.RevertAsync(run.Id);
+            _lastRun = null;
+            CurrentMessage.Show(Texts.RevertOutcome(result), result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
+        });
+    }
+
+    public async Task RemoveEntryAsync(InstalledProgram? program)
     {
         if (program is null)
         {
@@ -328,17 +368,19 @@ public sealed class ProgramsPage : UserControl, IPage
                        ? "Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung."
                        : "Das Programm ist nicht mehr da, nur sein Eintrag. Er kommt in die Sicherung (und in registry.reg); „Rückgängig machen“ im Verlauf holt ihn zurück.")
                    + (program.Scope == InstallScope.AllUsers ? " Windows fragt nach Administratorrechten." : "");
-        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), $"Eintrag „{program.Name}“ entfernen?", text, "Eintrag entfernen", isDestructive: true))
+        if (!await Confirm(new Confirmation($"Eintrag „{program.Name}“ entfernen?", text, "Eintrag entfernen", IsDestructive: true)))
         {
             return;
         }
 
         await RunAsync(async () =>
         {
+            _lastRun = null;
             var result = await ProgramService.RemoveEntryAsync(program, plan);
             if (result.Succeeded)
             {
                 ShowList();
+                _lastRun = RevertService.CanRevert(result.Run) ? result.Run : null;
             }
 
             Report(program, result, "entfernt");

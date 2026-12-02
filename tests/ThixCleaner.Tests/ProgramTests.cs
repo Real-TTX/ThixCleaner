@@ -274,6 +274,33 @@ public sealed class ProgramTests : IDisposable
         window.Close();
     }
 
+    [AvaloniaFact]
+    public async Task After_removing_an_orphaned_entry_the_page_offers_its_way_back_and_its_run()
+    {
+        Machine.UseDemo(OsPlatform.Windows);
+        var page = new ProgramsPage();
+        var window = new Avalonia.Controls.Window { Content = page, Width = 1400, Height = 800 };
+        window.Show();
+        await page.LoadAsync();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(page.UndoButton.IsVisible);
+
+        var steam = page.Programs.Single(program => program.Name == "Steam");
+        page.Confirm = _ => Task.FromResult(true);
+        await page.RemoveEntryAsync(steam);
+        Dispatcher.UIThread.RunJobs();
+        Assert.DoesNotContain(page.Programs, program => program.Name == "Steam");
+        Assert.True(page.UndoButton.IsVisible);
+        Assert.True(page.HistoryButton.IsVisible);
+
+        await page.UndoAsync();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains(page.Programs, program => program.Name == "Steam");
+        Assert.EndsWith("wiederhergestellt.", page.Message.Text, StringComparison.Ordinal);
+        Assert.False(page.UndoButton.IsVisible);
+        window.Close();
+    }
+
     private static void Entry(string root, string keyName, params (string Name, string Value)[] values)
     {
         foreach (var (name, value) in values)

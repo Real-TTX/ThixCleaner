@@ -227,6 +227,12 @@ public static partial class DemoMachine
             : history.Path(KnownFolder.Trash);
         var deleted = MachinePath.Combine(trash, history.IsWindows ? "$RZ81KQ4.mp4" : "Bildschirmaufnahme 2026-11-12.mov");
         history.Files.AddFile(deleted, 540 * MB, AppClock.UtcNow.AddDays(-10));
+        // where the file was before it went into the recycle bin / Trash (as CleanService records it): the history shows that name
+        var original = history.IsWindows
+            ? history.Path(KnownFolder.Videos, "Bildschirmaufnahme 2026-11-12.mp4")
+            : history.Path(KnownFolder.Desktop, "Bildschirmaufnahme 2026-11-12.mov");
+        string RecycleData(bool companion) =>
+            System.Text.Json.JsonSerializer.Serialize(new RecycleBinItemData { OriginalPath = original, IsCompanion = companion }, CleanerStore.Json);
 
         var session = BackupService.BeginRun(new RunStart(RunKind.Clean, RunTrigger.Schedule) { ProfileName = ProfileService.DefaultName });
         var tempCleaner = history.IsWindows ? "win.system.temp" : "mac.system.caches";
@@ -234,13 +240,12 @@ public static partial class DemoMachine
         session.RemoveFolder(setup, temp, ItemOptions.For(tempCleaner, recreatable: true));
         session.RemoveFile(locked, temp, ItemOptions.For(tempCleaner, recreatable: true));
         session.RemoveFolder(cache, cacheRoot, ItemOptions.For(history.IsWindows ? "browser.edge.cache" : "mac.system.caches", recreatable: true));
-        session.RemoveFile(deleted, trash, ItemOptions.For(history.IsWindows ? "win.system.recyclebin" : "mac.system.trash"));
+        session.RemoveFile(deleted, trash, ItemOptions.For(history.IsWindows ? "win.system.recyclebin" : "mac.system.trash") with { Data = RecycleData(companion: false) });
         if (history.IsWindows)
         {
             var info = MachinePath.Combine(trash, "$IZ81KQ4.mp4");
-            history.Files.AddFile(info, 0, AppClock.UtcNow.AddDays(-10),
-                RecycleBinInfo(history.Path(KnownFolder.Videos, "Bildschirmaufnahme 2026-11-12.mp4"), 540 * MB, AppClock.UtcNow.AddDays(-10)));
-            session.RemoveFile(info, trash, ItemOptions.For("win.system.recyclebin"));
+            history.Files.AddFile(info, 0, AppClock.UtcNow.AddDays(-10), RecycleBinInfo(original, 540 * MB, AppClock.UtcNow.AddDays(-10)));
+            session.RemoveFile(info, trash, ItemOptions.For("win.system.recyclebin") with { Data = RecycleData(companion: true), Kind = RunItemKind.File });
             session.Skip("Microsoft Edge – Cookies", "Microsoft Edge lief – die Cookies wurden übersprungen.", ItemOptions.For("browser.edge.cookies"));
         }
 

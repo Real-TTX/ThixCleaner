@@ -134,6 +134,9 @@ public sealed class RunDetailView : UserControl
 
     public MatFacts Facts => _facts;
 
+    /// <summary>The tile "Bereinigt" (tests: its count is what was removed, not every item).</summary>
+    public StatTile RemovedTile => _removedTile;
+
     public TextBlock Explanation => _explanation;
 
     public StatePill OutcomePill => _outcome;
@@ -227,7 +230,7 @@ public sealed class RunDetailView : UserControl
     /// <summary>Checks or unchecks an item for "Ausgewählte wiederherstellen" (only items that can go back).</summary>
     public void SetChecked(Guid itemId, bool isChecked)
     {
-        if (isChecked && ShownItems.FirstOrDefault(item => item.Id == itemId) is { Revertible: true })
+        if (isChecked && ShownItems.FirstOrDefault(item => item.Id == itemId) is { } shown && IsRevertible(shown))
         {
             _checked.Add(itemId);
         }
@@ -282,7 +285,7 @@ public sealed class RunDetailView : UserControl
 
         var question = new Confirmation("Sicherung löschen?",
             $"Die Sicherung dieses Laufs ({Ui.FormatSize(run.BackedUpBytes)}) wird gelöscht – der Platz ist sofort frei. Danach lässt sich der Lauf nicht mehr " +
-            "rückgängig machen. Das Protokoll bleibt.",
+            "rückgängig machen. Das Protokoll bleibt." + Texts.DisabledStartupLoss(run.Kind == RunKind.Startup ? StartupService.DisabledInBackupCount(run.Id) : 0),
             "Sicherung löschen", IsDestructive: true);
         if (!await Confirm(question))
         {
@@ -350,7 +353,9 @@ public sealed class RunDetailView : UserControl
 
     private static RunItem Item(object row) => (RunItem)row;
 
-    private static bool IsRevertible(RunItem item) => item is { Revertible: true, Outcome: RunItemOutcome.Removed or RunItemOutcome.RestoreFailed };
+    /// <summary>An item the person can choose to put back – never the $I file of a recycle bin entry: it goes back with its entry.</summary>
+    private static bool IsRevertible(RunItem item) =>
+        item is { Revertible: true, Outcome: RunItemOutcome.Removed or RunItemOutcome.RestoreFailed } && !HistoryService.IsCompanion(item);
 
     private bool CanRevert => _run is { } run && RevertService.CanRevert(run) && !_busy;
 
@@ -443,11 +448,11 @@ public sealed class RunDetailView : UserControl
     private void ShowOverview(CleanRun run)
     {
         _removedTile.Value = Ui.FormatSize(run.RemovedBytes);
-        _removedTile.Detail = Texts.Count(run.ItemCount, "Element", "Elemente");
+        _removedTile.Detail = Texts.Count(Texts.RemovedCountOf(run), "Element", "Elemente");
         _backupTile.Value = run.IsRemote ? "–" : Ui.FormatSize(run.BackedUpBytes);
         _backupTile.Detail = run.IsRemote
             ? "auf dem anderen Gerät"
-            : run.HasBackup && run.BackupExpiresAt is { } until ? $"{Texts.Of(run.BackupState)} · bis {until.ToLocalTime():d.M.}" : Texts.Of(run.BackupState);
+            : run.HasBackup && run.BackupExpiresAt is { } until ? $"{Texts.Of(run.BackupState)} · bis {Texts.Until(until)}" : Texts.Of(run.BackupState);
         _problemsTile.Value = Ui.FormatCount(run.SkippedCount);
         _problemsTile.Detail = run.FailedCount == 0 ? "nichts fehlgeschlagen" : $"{Ui.FormatCount(run.FailedCount)} fehlgeschlagen";
 
@@ -463,7 +468,7 @@ public sealed class RunDetailView : UserControl
         facts.Add(new MatFact("Gerät", run.IsRemote ? $"{run.DeviceName} (über die Cloud)" : $"{run.DeviceName} (dieses Gerät)"));
         facts.Add(new MatFact("Ergebnis", run.Summary.Length > 0 ? $"{Texts.Of(run.Outcome)} – {run.Summary}" : Texts.Of(run.Outcome)));
         facts.Add(new MatFact("Sicherung", run.IsRemote ? "Liegt auf dem anderen Gerät" : Texts.Of(run.BackupState) +
-            (run.HasBackup && run.BackupExpiresAt is { } expiry ? $" – {Ui.FormatSize(run.BackedUpBytes)} bis {Ui.FormatDateTime(expiry)}" : "")));
+            (run.HasBackup && run.BackupExpiresAt is { } expiry ? $" – {Ui.FormatSize(run.BackedUpBytes)} bis {Texts.Until(expiry)}" : "")));
         if (!run.IsRemote && run.BackupFolder.Length > 0)
         {
             facts.Add(new MatFact("Sicherungsordner", run.BackupFolder, IsMono: true));

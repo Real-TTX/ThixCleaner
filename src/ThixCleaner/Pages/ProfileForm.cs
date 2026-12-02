@@ -81,7 +81,7 @@ public sealed class ProfileForm : UserControl
             _nameField,
             FormFields.Field("Beschreibung", _description, nameof(ProfileInput.Description), "Wofür das Profil gedacht ist – erscheint in der Liste."),
             FormFields.Field("Auf diesem Gerät", _thisDevice, nameof(AppSettings.DefaultProfileId),
-                "„Jetzt reinigen“ im Infobereich, „Alles bereinigen“ und die intelligente Reinigung nehmen auf diesem Gerät dieses Profil. Die anderen Geräte wählen selbst."));
+                $"„Jetzt reinigen“ {Ui.TrayPlace}, „Alles bereinigen“ und die intelligente Reinigung nehmen auf diesem Gerät dieses Profil. Die anderen Geräte wählen selbst."));
 
         _areasCount.Themed("MatText.Muted");
         _areasCount.VerticalAlignment = VerticalAlignment.Center;
@@ -98,7 +98,7 @@ public sealed class ProfileForm : UserControl
         _folders = new RowsEditor<IncludeFolder>("Ordner hinzufügen", FolderRow);
         _foldersFields = FormFields.Column(
             Hint("Eigene Ordner, die dieses Profil mit bereinigt – zum Beispiel alte Downloads. Nur Dateien, die zum Muster passen und älter als das " +
-                 "Mindestalter sind; alles kommt wie immer zuerst in die Sicherung. Ein Ordner, den es auf einem Gerät nicht gibt, wird dort übersprungen."),
+                 "Mindestalter sind; ob sie zuerst in die Sicherung kommen, legt „Reinigung & Sicherung“ in den Einstellungen fest. Ein Ordner, den es auf einem Gerät nicht gibt, wird dort übersprungen."),
             FormFields.Field("Eigene Ordner", _folders, nameof(ProfileInput.IncludeFolders)));
         _foldersFields.MaxWidth = 820;
         _foldersFields.Spacing = 14;
@@ -126,7 +126,7 @@ public sealed class ProfileForm : UserControl
             _timeField,
             _weekdayField,
             _quiet,
-            Hint("Zeitpläne laufen, solange ThixCleaner im Infobereich läuft (Einstellungen › Allgemein › Bei der Anmeldung starten). Eine verpasste " +
+            Hint($"Zeitpläne laufen, solange ThixCleaner {Ui.TrayPlace} läuft (Einstellungen › Allgemein › Bei der Anmeldung starten). Eine verpasste " +
                  "Reinigung holt ThixCleaner nach dem Start einmal nach."));
 
         _generalTab = PageLayout.Tab("Allgemein", _generalFields);

@@ -21,9 +21,9 @@ public sealed class HistoryPage : UserControl, IPage
 {
     public const string Heading = "Verlauf";
 
-    public const string Intro = "Jede Reinigung mit ihren Elementen und ihrem Protokoll – was in der Sicherung liegt, holst du hier zurück.";
+    public const string Intro = "Jeder Lauf – jede Reinigung und jede Änderung – mit seinen Elementen und seinem Protokoll; was in der Sicherung liegt, holst du hier zurück.";
 
-    public const string EmptyText = "Noch keine Reinigung. Sobald ThixCleaner etwas entfernt, steht es hier – mit allem, was du zurückholen kannst.";
+    public const string EmptyText = "Noch kein Lauf. Sobald ThixCleaner etwas entfernt oder ändert, steht es hier – mit allem, was du zurückholen kannst.";
 
     public const string NothingFoundText = "Kein Lauf passt zur Suche oder zu den Filtern.";
 
@@ -290,14 +290,14 @@ public sealed class HistoryPage : UserControl, IPage
     {
         var totals = HistoryService.Totals();
         _runsTile.Value = Ui.FormatCount(totals.RunCount);
-        _runsTile.Detail = totals.LastRun is { } last ? $"Zuletzt: {Ui.FormatDateTime(last)}" : "Noch keine Reinigung";
+        _runsTile.Detail = totals.LastRun is { } last ? $"Zuletzt: {Ui.FormatDateTime(last)}" : "Noch kein Lauf";
         _removedTile.Value = Ui.FormatSize(totals.RemovedBytes);
         _removedTile.Detail = "von allen Läufen zusammen";
         _backupTile.Value = Ui.FormatSize(totals.BackupBytes);
         _backupTile.Detail = totals.RevertibleRuns == 0
             ? "Nichts zum Zurückholen"
             : Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen") +
-              (totals.NextExpiry is { } expiry ? $" · die erste endet am {expiry.ToLocalTime():d.M.}" : "");
+              (totals.NextExpiry is { } expiry ? $" · die erste endet am {Texts.Until(expiry)}" : "");
     }
 
     private CleanRun? Selected() => _table.SelectedItem as CleanRun;

@@ -293,23 +293,54 @@ public sealed class DataTable : Grid
         return block;
     }
 
-    /// <summary>A name with a line under it (the path of a file, the publisher of a program).</summary>
-    public static StackPanel TwoLines(string first, string second, string? icon = null)
+    /// <summary>
+    /// A name with a line under it (the path of a file, the publisher of a program), an icon before the name when given – the one two-line cell of
+    /// every table. Both lines stay on one line and end in "…" when the column is too narrow: the name lies in a DockPanel, which gives it the
+    /// width of the cell (a horizontal StackPanel would measure it without a limit and let it run into the next column). <paramref name="strong"/>:
+    /// the name semi-bold.
+    /// </summary>
+    public static StackPanel TwoLines(string first, string second, string? icon = null, bool strong = true)
     {
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        // left-aligned: a badge added with AddBadge sits right after the name, not at the far end of the cell
+        var top = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
         if (icon is not null)
         {
-            top.Children.Add(new MatIcon { Icon = icon, Size = 15, VerticalAlignment = VerticalAlignment.Center }.Use(MatIcon.ForegroundProperty, "Mat.AccentText"));
+            var mark = new MatIcon { Icon = icon, Size = 15, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }
+                .Use(MatIcon.ForegroundProperty, "Mat.AccentText");
+            DockPanel.SetDock(mark, Dock.Left);
+            top.Children.Add(mark);
         }
 
-        top.Children.Add(new TextBlock { Text = first, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(new TextBlock
+        {
+            Text = first,
+            FontWeight = strong ? FontWeight.SemiBold : FontWeight.Normal,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
         var panel = new StackPanel { Spacing = 2, Children = { top } };
         if (second.Length > 0)
         {
-            panel.Children.Add(new TextBlock { Text = second, FontSize = MatTokens.Type.FsXs, TextTrimming = TextTrimming.CharacterEllipsis }.Themed("MatText.Muted"));
+            var line = new TextBlock { Text = second, FontSize = MatTokens.Type.FsXs, TextTrimming = TextTrimming.CharacterEllipsis }.Themed("MatText.Muted");
+            line.TextWrapping = TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
+            panel.Children.Add(line);
         }
 
         return panel;
+    }
+
+    /// <summary>The name (first line) of a <see cref="TwoLines"/> cell.</summary>
+    public static TextBlock TitleOf(StackPanel cell) => ((DockPanel)cell.Children[0]).Children.OfType<TextBlock>().Last();
+
+    /// <summary>A badge right after the name of a <see cref="TwoLines"/> cell ("Eingebaut"); a long name still ends in "…" before it.</summary>
+    public static void AddBadge(StackPanel cell, Control badge)
+    {
+        var top = (DockPanel)cell.Children[0];
+        badge.Margin = new Thickness(8, 0, 0, 0);
+        badge.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(badge, Dock.Right);
+        top.Children.Insert(top.Children.Count - 1, badge); // before the name: the name fills what is left
     }
 
     /// <summary>A small badge ("Rückgängig möglich", "Endgültig").</summary>

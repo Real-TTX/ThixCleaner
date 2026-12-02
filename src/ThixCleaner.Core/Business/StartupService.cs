@@ -169,6 +169,12 @@ public static partial class StartupService
         };
     }
 
+    /// <summary>
+    /// "Rückgängig machen" of a change of the page: every item of the run goes back – what needs administrator rights (HKLM, the startup folder of all
+    /// users) through the elevated helper, a login item through System Events.
+    /// </summary>
+    public static Task<RevertResult> RevertAsync(Guid runId, CancellationToken cancellationToken = default) => RunRevert.AllAsync(runId, cancellationToken);
+
     /// <summary>The pre-check of "Löschen" for the confirmation (Endgültig under "Nichts sichern").</summary>
     public static BackupPlan PlanDelete(StartupEntry entry)
     {

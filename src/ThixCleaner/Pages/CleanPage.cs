@@ -22,7 +22,8 @@ public sealed class CleanPage : UserControl, IPage
 {
     public const string Heading = "Reinigung";
 
-    public const string Intro = "Temporäre Dateien, Caches und Browser-Spuren auswählen, analysieren und bereinigen – was entfernt wird, kommt zuerst in die Sicherung.";
+    public const string Intro = "Temporäre Dateien, Caches und Browser-Spuren auswählen, analysieren und bereinigen – was davon zuerst in die Sicherung kommt, " +
+                                "legt „Reinigung & Sicherung“ in den Einstellungen fest.";
 
     public const string EmptyText = "Links auswählen, was bereinigt werden soll, dann „Analysieren“ – dabei wird noch nichts verändert.";
 
@@ -43,8 +44,8 @@ public sealed class CleanPage : UserControl, IPage
     private readonly Button _clean = PageLayout.Primary("broom", "Reinigen");
     private readonly Button _reanalyse = PageLayout.Button("refresh", "Erneut analysieren");
     private readonly Button _again = PageLayout.Primary("search", "Neue Analyse");
-    private readonly Button _history = PageLayout.Button("list", "Im Verlauf ansehen");
-    private readonly Button _undo = PageLayout.Button("restore", "Rückgängig machen");
+    private readonly Button _history = ReviewSteps.HistoryButton();
+    private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly Button _cancel = PageLayout.Button("x", "Abbrechen");
     private List<CleanProfile> _profileList = [];
     private CleanProfile? _profile;

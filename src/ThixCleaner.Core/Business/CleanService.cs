@@ -192,7 +192,9 @@ public static class CleanService
         var item = session.RemoveFile(location.Path, location.Root, options with { Data = data });
         if (location.CompanionPath.Length > 0 && item.Outcome == RunItemOutcome.Removed)
         {
-            session.RemoveFile(location.CompanionPath, location.Root, options with { Data = data, Kind = RunItemKind.File });
+            // the $I file is marked: the history shows it with its $R file's name and restores the two together
+            var companion = JsonSerializer.Serialize(new RecycleBinItemData { OriginalPath = location.OriginalPath, IsCompanion = true }, CleanerStore.Json);
+            session.RemoveFile(location.CompanionPath, location.Root, options with { Data = companion, Kind = RunItemKind.File });
         }
     }
 
