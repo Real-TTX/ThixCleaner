@@ -309,8 +309,8 @@ file, one test file per area.
   names, no "generated with" lines.**
 - `.github/workflows/desktop.yml`: Windows (test, publish win-x64 single file = `ThixCleanerSetup.exe`, self test), macOS (test, publish
   osx-arm64 + osx-x64, `package-macos.sh` → dmg/zip, signed with the secrets `MAC_SIGN_CERTIFICATE` / `MAC_SIGN_PASSWORD` when they
-  exist), publish (manifest `thixcleaner-update.json` with `installer` naming the per-build packages `<name>-<build>.<attempt>`, uploaded
-  after them; a re-run older than the channel's build publishes nothing; `scripts/update-channel.sh` keeps the newest two; rolling releases
+  exist), publish (manifest `thixcleaner-update.json` with `installer` naming the per-build packages `<name>-<build>.<attempt>` (the dmg too:
+  the store on thixapps.de links the manifest's zip as .dmg), uploaded after them; a re-run older than the channel's build publishes nothing; `scripts/update-channel.sh` keeps the newest two; rolling releases
   `release-channel` / `nightly-channel`, versioned release `v<version>` on main, replaced on a re-run). Every branch builds and tests; only
   main and dev publish. GitHub Actions must be enabled for the repository
   (Settings › Actions › General) before the first push builds anything.

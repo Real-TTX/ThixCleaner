@@ -507,7 +507,7 @@ As ThixDock: `Directory.Build.props` (major 0, minor 1), release `0.1.<run>-<yyy
 local `local-<yyyyMMdd>`. `.github/workflows/desktop.yml`: Windows (test, publish win-x64 single file = `ThixCleanerSetup.exe`, self test),
 macOS (test, publish osx-arm64 + osx-x64, `scripts/package-macos.sh` → dmg/zip, signed with the certificate of the secrets
 `MAC_SIGN_CERTIFICATE` / `MAC_SIGN_PASSWORD` so the macOS permissions survive updates, else ad hoc), publish (manifest `thixcleaner-update.json`
-naming per-build packages `<name>-<build>.<attempt>`, uploaded last; an older re-run publishes nothing; `scripts/update-channel.sh`; rolling
+naming per-build packages `<name>-<build>.<attempt>` (the dmg as well: the store on thixapps.de links the zip's name as .dmg), uploaded last; an older re-run publishes nothing; `scripts/update-channel.sh`; rolling
 releases `release-channel` / `nightly-channel`, versioned release `v<version>` on main). Every branch builds; only main and dev publish.
 Commits are authored by Matthias Schmoldt only –
 no co-author trailers, no other names, no "generated with" lines.

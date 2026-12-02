@@ -404,8 +404,12 @@ public sealed class PlatformTests : IDisposable
         Assert.Equal("", RunChannelScript(bash, assets, "cleanup", Path.Combine(_data.Folder, "none.json"), "52.1"));
     }
 
+    /// <summary>The packages of one build in the channel: the ones the manifest names and the disk images the store on thixapps.de links.</summary>
     private static string[] Packages(string id) =>
-        [$"ThixCleanerSetup-{id}.exe", $"ThixCleaner-macOS-arm64-{id}.zip", $"ThixCleaner-macOS-x64-{id}.zip"];
+    [
+        $"ThixCleanerSetup-{id}.exe", $"ThixCleaner-macOS-arm64-{id}.zip", $"ThixCleaner-macOS-x64-{id}.zip",
+        $"ThixCleaner-macOS-arm64-{id}.dmg", $"ThixCleaner-macOS-x64-{id}.dmg",
+    ];
 
     /// <summary>A manifest as the CI writes it (the heredoc of "Write update manifest").</summary>
     private string ChannelManifest(string name, int build, string id)
