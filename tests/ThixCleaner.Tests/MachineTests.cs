@@ -341,6 +341,7 @@ public sealed class MachineTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
         File.SetLastWriteTimeUtc(path, writtenUtc);
+        File.SetCreationTimeUtc(path, writtenUtc);
     }
 }
 

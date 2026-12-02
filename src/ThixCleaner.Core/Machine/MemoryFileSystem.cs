@@ -25,6 +25,15 @@ public sealed class MemoryFileSystem : IFileSystem
     /// <summary>The time of files written through <see cref="IFileSystem"/> (the demo and tests pin it).</summary>
     public Func<DateTimeOffset> Clock { get; set; } = () => AppClock.UtcNow;
 
+    /// <summary>
+    /// Like a real computer: what lies below a folder that needs administrator rights cannot even be looked at – <see cref="Info"/> throws
+    /// <see cref="UnauthorizedAccessException"/> for it (lstat without the right to search the folder). The folder itself can be looked at.
+    /// </summary>
+    public bool DeniesLookupsBelowDenied { get; set; }
+
+    /// <summary>Tests: called before a file or link is moved (source, target) – may throw like a crash, or change the files like another program.</summary>
+    public Action<string, string>? BeforeMove { get; set; }
+
     // ---- Filling (demo, tests) ------------------------------------------------------------------------------------
 
     /// <summary>Adds a file (and the folders above it). Without content it reads as a pattern of its size, seeded by <paramref name="contentSeed"/> (default: its path).</summary>
@@ -123,8 +132,83 @@ public sealed class MemoryFileSystem : IFileSystem
     {
         lock (_gate)
         {
+            if (DeniesLookupsBelowDenied && !IsElevated && DeniedAbove(path))
+            {
+                throw Denied(path);
+            }
+
             return Find(path) is { } node ? ToEntry(node) : null;
         }
+    }
+
+    /// <summary>Where the path really is: links on the way are followed here (only here – nothing else ever follows one); null when it is missing.</summary>
+    public string? FinalPath(string path)
+    {
+        lock (_gate)
+        {
+            var current = path;
+            for (var hops = 0; hops < 32; hops++)
+            {
+                var (rootKey, _, segments) = Parse(current);
+                if (!_roots.TryGetValue(rootKey, out var node))
+                {
+                    return null;
+                }
+
+                string? next = null;
+                for (var index = 0; index < segments.Count; index++)
+                {
+                    if (node.Kind != FileEntryKind.Folder || !node.Children.TryGetValue(segments[index], out var child))
+                    {
+                        return null;
+                    }
+
+                    if (child is { Kind: FileEntryKind.Link, LinkTarget: { Length: > 0 } target } && MachinePath.IsRooted(target))
+                    {
+                        next = MachinePath.Combine(target, string.Join('/', segments.Skip(index + 1)));
+                        break;
+                    }
+
+                    node = child;
+                }
+
+                if (next is null)
+                {
+                    return PathOf(node);
+                }
+
+                current = next;
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>A folder above the path (not the path itself) needs administrator rights.</summary>
+    private bool DeniedAbove(string path)
+    {
+        var (rootKey, _, segments) = Parse(path);
+        if (!_roots.TryGetValue(rootKey, out var node))
+        {
+            return false;
+        }
+
+        foreach (var segment in segments)
+        {
+            if (node.Denied)
+            {
+                return true;
+            }
+
+            if (node.Kind != FileEntryKind.Folder || !node.Children.TryGetValue(segment, out var child))
+            {
+                return false;
+            }
+
+            node = child;
+        }
+
+        return false;
     }
 
     public bool FileExists(string path) => Info(path) is { Kind: FileEntryKind.File };
@@ -219,6 +303,7 @@ public sealed class MemoryFileSystem : IFileSystem
 
     public void MoveFile(string source, string target)
     {
+        BeforeMove?.Invoke(source, target);
         lock (_gate)
         {
             var node = Find(source) ?? throw new FileNotFoundException("Nicht gefunden.", source);

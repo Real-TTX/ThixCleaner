@@ -17,6 +17,13 @@ public sealed class PhysicalFileSystem : IFileSystem
         MatchType = MatchType.Simple,
     };
 
+    /// <summary>
+    /// The elevated helper: every move and delete opens the path without following a link, checks the system's final path of what it opened is the
+    /// path it was given (no junction or symbolic link swapped in on the way since the check) and acts through that handle – on Windows; on macOS
+    /// the folder of each path is resolved (realpath) and must be the folder it names. A path that fails is refused as "not allowed".
+    /// </summary>
+    public static bool VerifyEveryPath { get; set; }
+
     public FileEntry? Info(string path)
     {
         FileAttributes attributes;
@@ -28,6 +35,11 @@ public sealed class PhysicalFileSystem : IFileSystem
         {
             return null;
         }
+        catch (System.Security.SecurityException exception)
+        {
+            // denied is not "nothing": the callers report the place as unreadable
+            throw new UnauthorizedAccessException(exception.Message, exception);
+        }
         catch (IOException)
         {
             return null;
@@ -36,6 +48,8 @@ public sealed class PhysicalFileSystem : IFileSystem
         FileSystemInfo info = attributes.HasFlag(FileAttributes.Directory) ? new DirectoryInfo(path) : new FileInfo(path);
         return ToEntry(info);
     }
+
+    public string? FinalPath(string path) => VerifiedPaths.Resolve(path);
 
     public bool FileExists(string path) => Info(path) is { Kind: FileEntryKind.File };
 
@@ -53,7 +67,19 @@ public sealed class PhysicalFileSystem : IFileSystem
 
     public IEnumerable<FileEntry> Enumerate(string folder, bool recursive = true, Action<string, Exception>? onError = null, CancellationToken cancellationToken = default)
     {
-        if (Info(folder) is not { Kind: FileEntryKind.Folder })
+        FileEntry? start;
+        try
+        {
+            start = Info(folder);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            // a folder that may not even be looked at is unreadable, like one that may not be listed
+            onError?.Invoke(folder, exception);
+            yield break;
+        }
+
+        if (start is not { Kind: FileEntryKind.Folder })
         {
             yield break;
         }
@@ -114,7 +140,7 @@ public sealed class PhysicalFileSystem : IFileSystem
 
     public long SizeOf(string path, CancellationToken cancellationToken = default)
     {
-        var entry = Info(path);
+        var entry = this.TryInfo(path, out _);
         return entry switch
         {
             null => 0,
@@ -139,13 +165,67 @@ public sealed class PhysicalFileSystem : IFileSystem
             throw new IOException($"{source} is a folder: folders are moved file by file.");
         }
 
+        if (VerifyEveryPath)
+        {
+            VerifiedPaths.Move(source, target, entry);
+            return;
+        }
+
         if (entry is { Kind: FileEntryKind.Link, IsFolderLink: true })
         {
             MoveFolderLink(source, target, entry);
             return;
         }
 
-        File.Move(source, target, overwrite: false);
+        if (entry is { Kind: FileEntryKind.Link, LinkTarget: { Length: > 0 } linkTarget } && !OperatingSystem.IsWindows())
+        {
+            // a symbolic link stays a link: made again at the target, then unlinked (a move across volumes would copy what it points to)
+            File.CreateSymbolicLink(target, linkTarget);
+            try
+            {
+                File.Delete(source);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                File.Delete(target);
+                throw;
+            }
+
+            return;
+        }
+
+        try
+        {
+            File.Move(source, target, overwrite: false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // a move across volumes that copied and then failed to delete leaves no copy behind
+            if (File.Exists(source) && File.Exists(target))
+            {
+                TryDelete(target);
+            }
+
+            throw;
+        }
+
+        // across volumes Windows reports success when the copy worked but the original could not be deleted (a running program): not moved
+        if (Info(source) is not null)
+        {
+            TryDelete(target);
+            throw new IOException($"{source} is in use (it was copied, not moved).");
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     public void CopyFile(string source, string target, bool overwrite = false) => File.Copy(source, target, overwrite);
@@ -155,6 +235,12 @@ public sealed class PhysicalFileSystem : IFileSystem
         var entry = Info(path);
         if (entry is null)
         {
+            return;
+        }
+
+        if (VerifyEveryPath && entry.Kind != FileEntryKind.Folder)
+        {
+            VerifiedPaths.Delete(path, entry);
             return;
         }
 
@@ -198,6 +284,11 @@ public sealed class PhysicalFileSystem : IFileSystem
             if (Directory.EnumerateFileSystemEntries(path).Any())
             {
                 return false;
+            }
+
+            if (VerifyEveryPath)
+            {
+                return VerifiedPaths.DeleteEmptyFolder(path);
             }
 
             Directory.Delete(path, recursive: false);
@@ -286,7 +377,9 @@ public sealed class PhysicalFileSystem : IFileSystem
                     continue; // the system's own volumes (/System/Volumes/…, /dev …)
                 }
 
-                drives.Add(new DriveSpace(root, drive.VolumeLabel, drive.TotalSize, drive.AvailableFreeSpace, drive.DriveType == DriveType.Removable));
+                // on Unix the "label" of .NET is the mount point: the name is the one under /Volumes (Finder's name)
+                var label = OperatingSystem.IsWindows() ? drive.VolumeLabel : UnixVolumeName(root);
+                drives.Add(new DriveSpace(root, label, drive.TotalSize, drive.AvailableFreeSpace, drive.DriveType == DriveType.Removable));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -295,6 +388,31 @@ public sealed class PhysicalFileSystem : IFileSystem
         }
 
         return drives;
+    }
+
+    /// <summary>"Backup" for /Volumes/Backup; for "/" the name of the /Volumes entry that leads to it ("Macintosh HD").</summary>
+    private static string UnixVolumeName(string root)
+    {
+        if (root != "/")
+        {
+            return Path.GetFileName(root.TrimEnd('/'));
+        }
+
+        try
+        {
+            foreach (var entry in new DirectoryInfo("/Volumes").EnumerateFileSystemInfos())
+            {
+                if (entry.LinkTarget is "/" or "/.")
+                {
+                    return entry.Name;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return "Macintosh HD";
     }
 
     private static void EnsureFolderOf(string path)

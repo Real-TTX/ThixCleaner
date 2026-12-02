@@ -103,7 +103,9 @@ public static partial class StartupService
         var rooted = program is not null && MachinePath.IsRooted(program) ? MachinePath.Normalize(program) : null;
         var exists = ProgramExists(rooted);
         var disabledInPlist = plist is not null && Plist.Bool(plist, "Disabled") == true;
-        var readOnly = scope == InstallScope.AllUsers;
+        // ThixCleaner's own LaunchAgent: "launchctl bootout" would end the running ThixCleaner itself – it is switched in the settings
+        var own = scope == InstallScope.User && label.Equals(AutostartService.LaunchAgentLabel, StringComparison.OrdinalIgnoreCase);
+        var readOnly = scope == InstallScope.AllUsers || own;
         var name = rooted is not null ? MachinePath.GetNameWithoutExtension(rooted) : label;
         return new StartupEntry
         {
@@ -123,10 +125,11 @@ public static partial class StartupService
             Impact = Estimate(name, rooted, exists),
             IsReadOnly = readOnly,
             ReadOnlyReason = !readOnly ? ""
+                : own ? OwnEntryReason
                 : source == StartupSource.LaunchDaemon
                     ? "LaunchDaemons sind Dienste für den ganzen Mac – ThixCleaner zeigt sie nur an."
                     : "Startobjekte für alle Benutzer (/Library/LaunchAgents) gehören zu Programmen, die mit Administratorrechten installiert wurden – ThixCleaner zeigt sie nur an.",
-            RequiresAdmin = readOnly,
+            RequiresAdmin = scope == InstallScope.AllUsers,
             CanToggle = !readOnly && !disabledInPlist,
             CanDelete = !readOnly,
         };

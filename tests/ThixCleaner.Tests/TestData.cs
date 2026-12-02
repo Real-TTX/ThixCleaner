@@ -53,11 +53,20 @@ internal sealed class TestData : IDisposable
     /// <summary>What the system would have done (open, reveal, trash, delete) with which path.</summary>
     public List<(string Action, string Path)> Actions { get; } = [];
 
+    /// <summary>registry.reg of a backup as regedit reads it: UTF-16 little endian with its byte order mark (else umlauts come back garbled).</summary>
+    public static string ReadRegFile(string path)
+    {
+        var bytes = Machine.Files.ReadAllBytes(path);
+        Assert.True(bytes is [0xFF, 0xFE, ..], "registry.reg must start with the byte order mark of UTF-16");
+        return System.Text.Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+    }
+
     public void Dispose()
     {
         SyncService.Stop();
         ProcessRunner.ForTests = null;
         Machine.Use(MachineContext.InMemory());
+        PhysicalFileSystem.VerifyEveryPath = false;
         ElevationService.ProgramPathForTests = null;
         CleanerStore.Close();
         CloudClient.HandlerForTests = null;

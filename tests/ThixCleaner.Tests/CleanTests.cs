@@ -48,17 +48,23 @@ public sealed class CleanTests : IDisposable
         var chrome = all.Where(entry => MachinePath.IsInside(entry.Path, chromeFolder)).ToList();
         Assert.NotEmpty(chrome);
 
+        // the caches of the cleaners that are not chosen (Chrome, Homebrew, Spotify …) are left alone: unticked before the analysis as after it
+        static bool SparedIn(ScanResult scan, FileEntry entry) => scan.Spared.Any(root => MachinePath.IsInside(entry.Path, root));
         var alone = ScanOf("mac.system.caches");
-        Assert.Equal(all.Count, alone.Find("mac.system.caches")!.Files);
-        Assert.Equal(all.Sum(entry => entry.Length), alone.TotalBytes);
+        Assert.All(chrome, entry => Assert.True(SparedIn(alone, entry), entry.Path));
+        Assert.Contains(alone.Spared, root => MachinePath.AreEqual(root, Machine.Paths.Resolve(KnownFolder.LibraryCaches, "Homebrew")!));
+        Assert.Contains(alone.Spared, root => MachinePath.AreEqual(root, Machine.Paths.Resolve(KnownFolder.LibraryCaches, "com.spotify.client")!));
+        Assert.Equal(all.Count(entry => !SparedIn(alone, entry)), alone.Find("mac.system.caches")!.Files);
+        Assert.Equal(all.Where(entry => !SparedIn(alone, entry)).Sum(entry => entry.Length), alone.TotalBytes);
 
         var both = ScanOf("mac.system.caches", "browser.chrome.cache", "dev.homebrew");
         var chromeFinding = both.Find("browser.chrome.cache")!;
         Assert.True(chromeFinding.Files >= chrome.Count);
-        Assert.Equal(all.Count - chrome.Count - both.Find("dev.homebrew")!.Files, both.Find("mac.system.caches")!.Files);
-        // each file once: the total is the same as the user caches alone plus what the browser has outside of them (Code Cache, GPUCache)
+        Assert.DoesNotContain(both.Spared, root => MachinePath.IsAtOrInside(root, chromeFolder));
+        Assert.Equal(all.Count(entry => !SparedIn(both, entry)) - chrome.Count - both.Find("dev.homebrew")!.Files, both.Find("mac.system.caches")!.Files);
+        // each file once: the total is the same as the user caches (without the spared ones) plus what the browser has outside of them
         var outside = chromeFinding.Locations.Where(location => !MachinePath.IsInside(location.Path, caches)).Sum(location => location.Files);
-        Assert.Equal(all.Count + outside, both.TotalFiles);
+        Assert.Equal(all.Count(entry => !SparedIn(both, entry)) + outside, both.TotalFiles);
         Assert.Equal(FindingState.Ready, chromeFinding.State);
 
         // a cancelled analysis returns what it has
@@ -289,8 +295,10 @@ public sealed class CleanTests : IDisposable
             : Machine.Paths.Resolve(KnownFolder.ApplicationSupport, "Firefox/Profiles/ab12cd34.default-release")!;
         var places = Path.Combine(profile, "places.sqlite");
         Write(places, DemoBrowserData.FirefoxPlaces(DateTimeOffset.UtcNow, 3));
-        var bookmarks = Hosts(places, "SELECT title FROM moz_bookmarks WHERE type = 1");
+        var bookmarks = Hosts(places, "SELECT title FROM moz_bookmarks WHERE type = 1 ORDER BY position");
         Assert.Equal(3, bookmarks.Count);
+        var visits = int.Parse(Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_historyvisits")), System.Globalization.CultureInfo.InvariantCulture);
+        var sites = int.Parse(Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_places")), System.Globalization.CultureInfo.InvariantCulture);
 
         // a database the browser has not closed (its write-ahead log) is left alone
         Write(places + "-wal", [1, 2, 3, 4]);
@@ -308,6 +316,33 @@ public sealed class CleanTests : IDisposable
         Assert.Equal("3", Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_places")));
         Assert.Equal("3", Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_places p JOIN moz_bookmarks b ON b.fk = p.id")));
         Assert.Equal("0", Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_places WHERE visit_count > 0 OR last_visit_date IS NOT NULL")));
+
+        // days later: the person bookmarked a new page and visited it (the new place and visit take ids the cleaned history had)
+        Execute(places, """
+            INSERT INTO moz_places (url, title, rev_host, visit_count, last_visit_date, guid) VALUES ('https://neu.example/', 'Neu', 'elpmaxe.uen.', 1, 1, 'NEWPLACE0001');
+            INSERT INTO moz_historyvisits (from_visit, place_id, visit_date, visit_type, session) VALUES (0, (SELECT id FROM moz_places WHERE guid = 'NEWPLACE0001'), 1, 1, 0);
+            INSERT INTO moz_bookmarks (type, fk, parent, position, title, guid) VALUES (1, (SELECT id FROM moz_places WHERE guid = 'NEWPLACE0001'), 2, 9, 'Neues Lesezeichen', 'NEWBOOKMARK1');
+            """);
+
+        // the browser crashed meanwhile (its write-ahead log is left): the revert does not put anything under it
+        Write(places + "-wal", [1, 2, 3, 4]);
+        var refused = RevertService.RevertRun(result.Run.Id);
+        Assert.Contains("noch geöffnet", Assert.Single(refused.Items).Message, StringComparison.Ordinal);
+        Assert.True(Assert.Single(refused.Items).Revertible);
+        File.Delete(places + "-wal");
+
+        // the revert puts the removed history back into the database as it is now: the new bookmark and its visit stay
+        var reverted = RevertService.RevertRun(result.Run.Id);
+        Assert.Equal(1, reverted.Restored);
+        Assert.Equal([.. bookmarks, "Neues Lesezeichen"], Hosts(places, "SELECT title FROM moz_bookmarks WHERE type = 1 ORDER BY position"));
+        Assert.Equal("https://neu.example/", Assert.Single(Hosts(places, "SELECT p.url FROM moz_places p JOIN moz_bookmarks b ON b.fk = p.id WHERE b.title = 'Neues Lesezeichen'")));
+        Assert.Equal("1", Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_historyvisits v JOIN moz_places p ON p.id = v.place_id WHERE p.url = 'https://neu.example/'")));
+        Assert.Equal(visits + 1, int.Parse(Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_historyvisits")), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(sites + 1, int.Parse(Assert.Single(Hosts(places, "SELECT COUNT(DISTINCT url) FROM moz_places")), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("0", Assert.Single(Hosts(places, "SELECT COUNT(*) FROM moz_historyvisits WHERE place_id NOT IN (SELECT id FROM moz_places)")));
+        // the database as it was before the revert stays in the backup
+        Assert.Contains(Directory.EnumerateFiles(BackupService.FolderOf(reverted.Run)!, "*", SearchOption.AllDirectories),
+            file => Path.GetFileName(file).StartsWith("vor der Wiederherstellung", StringComparison.Ordinal));
     }
 
     // ---- Profiles, health check, schedule, command line ---------------------------------------------------------------
@@ -346,7 +381,15 @@ public sealed class CleanTests : IDisposable
         Assert.Contains(chosen.Spared, path => MachinePath.IsAtOrInside(path, chrome));
         await CleanService.CleanAsync(chosen);
         Assert.Contains(Machine.Files.Enumerate(chrome), entry => entry.IsFile);
-        Assert.DoesNotContain(Machine.Files.Enumerate(Machine.Paths.Resolve(KnownFolder.LibraryCaches, "Homebrew")!), entry => entry.IsFile);
+        // the caches of cleaners that were never chosen stay too (Homebrew, Spotify's offline titles …)
+        Assert.Contains(Machine.Files.Enumerate(Machine.Paths.Resolve(KnownFolder.LibraryCaches, "Homebrew")!), entry => entry.IsFile);
+        Assert.Contains(Machine.Files.Enumerate(Machine.Paths.Resolve(KnownFolder.LibraryCaches, "com.spotify.client")!), entry => entry.IsFile);
+
+        // only the user caches chosen, before the analysis: the same
+        Machine.UseDemo(OsPlatform.MacOS);
+        await CleanService.CleanAsync(ScanOf("mac.system.caches"));
+        Assert.Contains(Machine.Files.Enumerate(chrome), entry => entry.IsFile);
+        Assert.Contains(Machine.Files.Enumerate(Machine.Paths.Resolve(KnownFolder.LibraryCaches, "Homebrew")!), entry => entry.IsFile);
     }
 
     [Theory]
@@ -527,6 +570,15 @@ public sealed class CleanTests : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, bytes);
+    }
+
+    private static void Execute(string database, string sql)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     private static List<string> Hosts(string database, string sql)

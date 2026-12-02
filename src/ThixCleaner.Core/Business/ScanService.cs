@@ -44,7 +44,7 @@ public static class ScanService
         Group = "Eigene Ordner",
         Name = "Eigene Ordner des Profils",
         Description = "Die Ordner, die das Profil zusätzlich bereinigt – mit seinem Muster und Mindestalter.",
-        Rules = [.. folders.Where(folder => MachinePath.IsRooted(folder.Path) && Machine.Files.FolderExists(folder.Path)).Select(FileRules.FromIncludeFolder)],
+        Rules = [.. folders.Where(folder => MachinePath.IsRooted(folder.Path) && Machine.Files.IsFolderOrDenied(folder.Path)).Select(FileRules.FromIncludeFolder)],
     };
 
     /// <summary>The analysis in the background (the UI waits for it).</summary>
@@ -63,7 +63,8 @@ public static class ScanService
         }
 
         var context = new ScanContext(RemovalRules.Current(request.ExcludePatterns), CookieKeepService.List(), progress, cancellationToken);
-        var units = Units(cleaners);
+        var spared = SparedRoots(cleaners);
+        var units = Units(cleaners, spared);
         var locations = cleaners.Select(_ => new List<ScanLocation>()).ToArray();
         var cancelled = false;
         try
@@ -72,6 +73,13 @@ public static class ScanService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var unit = units[index];
+                if (unit.Cleaner < 0)
+                {
+                    // the place of a cleaner that is not chosen, inside a chosen one: its files are nobody's in this analysis
+                    Spare(unit.Root!, context);
+                    continue;
+                }
+
                 var cleaner = cleaners[unit.Cleaner];
                 context.Report(cleaner, unit.Root ?? "", index, units.Count);
                 locations[unit.Cleaner].AddRange(Scan(cleaner, unit, context));
@@ -92,7 +100,48 @@ public static class ScanService
             ExcludePatterns = request.ExcludePatterns,
             ScannedAt = AppClock.Now,
             Cancelled = cancelled,
+            Spared = spared,
         };
+    }
+
+    /// <summary>
+    /// The roots of the catalog's cleaners that are NOT chosen and lie inside the root of a chosen one (Chrome's cache, Homebrew, Spotify in
+    /// ~/Library/Caches of "Benutzer-Caches"): a cleaner unticked before the analysis is left alone like one dropped from the result – the clean
+    /// keeps the wider rule off them (<see cref="ScanResult.Spared"/>). A root at or above a chosen cleaner's own root is no such place.
+    /// </summary>
+    private static List<string> SparedRoots(IReadOnlyList<CleanerDefinition> chosen)
+    {
+        var chosenRoots = chosen.Where(cleaner => cleaner.Action == CleanerAction.Files)
+            .SelectMany(cleaner => cleaner.Rules.SelectMany(FileRules.Roots)).Select(MachinePath.Normalize).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (chosenRoots.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = chosen.Select(cleaner => cleaner.Id).ToHashSet(StringComparer.Ordinal);
+        var spared = new List<string>();
+        foreach (var cleaner in CleanerCatalog.For(Machine.Platform).Where(cleaner => cleaner.Action == CleanerAction.Files && !ids.Contains(cleaner.Id)))
+        {
+            foreach (var root in cleaner.Rules.SelectMany(FileRules.Roots).Select(MachinePath.Normalize))
+            {
+                if (chosenRoots.Any(chosenRoot => MachinePath.IsInside(root, chosenRoot)) && !chosenRoots.Any(chosenRoot => MachinePath.IsAtOrInside(chosenRoot, root))
+                    && !spared.Contains(root, StringComparer.OrdinalIgnoreCase))
+                {
+                    spared.Add(root);
+                }
+            }
+        }
+
+        return spared;
+    }
+
+    /// <summary>Every file below a spared root is seen (by nobody): the wider rule does not count it.</summary>
+    private static void Spare(string root, ScanContext context)
+    {
+        foreach (var entry in Machine.Files.Enumerate(root, recursive: true, cancellationToken: context.CancellationToken).Where(entry => !entry.IsFolder))
+        {
+            context.Seen.Add(entry.Path);
+        }
     }
 
     /// <summary>
@@ -128,9 +177,10 @@ public static class ScanService
     /// The units of all cleaners: the roots of the file rules deepest first (so a file two cleaners find counts for the more specific one), then the
     /// recycle bin, the databases and the commands. A root in a protected tree (ThixCleaner's own data) is left out.
     /// </summary>
-    private static List<Unit> Units(IReadOnlyList<CleanerDefinition> cleaners)
+    private static List<Unit> Units(IReadOnlyList<CleanerDefinition> cleaners, IReadOnlyList<string> spared)
     {
-        var files = new List<Unit>();
+        // a spared root is a unit of nobody (-1) at its depth: deeper chosen roots count first, then it hides the rest from the wider ones
+        var files = spared.Select(root => new Unit(-1, null, root, MachinePath.Segments(root).Count)).ToList();
         var others = new List<Unit>();
         for (var index = 0; index < cleaners.Count; index++)
         {
@@ -255,7 +305,7 @@ public static class ScanService
             .Prepend(Machine.Paths[KnownFolder.RecycleBin])
             .OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(Machine.Files.FolderExists);
+            .Where(Machine.Files.IsFolder);
         var own = OwnSid();
         var locations = new List<ScanLocation>();
         foreach (var bin in bins)
@@ -289,7 +339,7 @@ public static class ScanService
                 : "";
             var info = companion.Length > 0 ? companion : entry.Name.StartsWith("$I", StringComparison.OrdinalIgnoreCase) ? entry.Path : "";
             var original = info.Length > 0 ? OriginalPathOf(info) : "";
-            var extra = companion.Length > 0 ? Machine.Files.Info(companion)?.Length ?? 0 : 0;
+            var extra = companion.Length > 0 ? Machine.Files.TryInfo(companion, out _)?.Length ?? 0 : 0;
             locations.Add(EntryLocation(entry, folder, context, extra) with { OriginalPath = original, CompanionPath = companion });
         }
 
@@ -299,7 +349,7 @@ public static class ScanService
     /// <summary>The Trash of macOS: every entry in ~/.Trash (.DS_Store and .localized stay).</summary>
     private static List<ScanLocation> ScanTrash(ScanContext context)
     {
-        if (Machine.Paths[KnownFolder.Trash] is not { } trash || !Machine.Files.FolderExists(trash))
+        if (Machine.Paths[KnownFolder.Trash] is not { } trash || !Machine.Files.IsFolderOrDenied(trash))
         {
             return [];
         }

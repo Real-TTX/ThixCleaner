@@ -129,6 +129,11 @@ public partial class App : Application
         _mainWindow = new MainWindow();
         _trayIcon = new TrayIcon(this);
 
+        // a run an earlier start ended in the middle of can be reverted at once, expired backups go now (not only after the next run);
+        // macOS: a LaunchAgent of a moved app starts this one again
+        _ = Task.Run(BackupService.Housekeeping);
+        AutostartService.RepairEntry(ExecutablePath);
+
         // the schedule of the profiles and the smart cleaning run in this (tray) process; "Bei der Anmeldung" when it started with the log-in
         _scheduler = new Scheduler(this, atLogin: args.Contains(AutostartService.StartupArgument));
         _scheduler.Start();

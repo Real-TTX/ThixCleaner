@@ -62,7 +62,16 @@ public sealed class ProcessCommandRunner : ICommandRunner
         try
         {
             using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("The program did not start.");
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // the elevated helper cannot be ended from here: it stops between its operations (its cancel file) and its result is merged first
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
             return new ProcessResult(process.ExitCode, "", "");
         }
         catch (Win32Exception exception) when (exception.NativeErrorCode == ICommandRunner.DeclinedExitCode)
@@ -80,7 +89,9 @@ public sealed class ProcessCommandRunner : ICommandRunner
     {
         var shell = string.Join(' ', new[] { program }.Concat(arguments).Select(ShellQuote));
         var script = $"do shell script \"{shell.Replace("\\", "\\\\").Replace("\"", "\\\"")}\" with administrator privileges";
-        var result = await ProcessRunner.RunAsync("/usr/bin/osascript", ["-e", script], cancellationToken: cancellationToken).ConfigureAwait(false);
+        // never killed on a cancel (a root child cannot be signalled from here): the helper stops at its cancel file and its result is merged first
+        _ = cancellationToken;
+        var result = await ProcessRunner.RunAsync("/usr/bin/osascript", ["-e", script], cancellationToken: CancellationToken.None).ConfigureAwait(false);
         return result.ExitCode != 0 && result.Error.Contains("-128", StringComparison.Ordinal)
             ? new ProcessResult(ICommandRunner.DeclinedExitCode, "", "Administratorrechte abgelehnt.")
             : result;

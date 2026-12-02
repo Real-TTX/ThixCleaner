@@ -152,6 +152,9 @@ public static partial class DemoMachine
         // the apps of Apple are never leftovers, even without their app
         demo.Junk(MachinePath.Combine(demo.Path(KnownFolder.ApplicationSupport), "com.apple.TV"), 4, 2 * MB, "store{0}.db", 30, 60);
         demo.Answer("mdfind", "kMDItemCFBundleIdentifier", "");
+        // Spotlight works: it finds the Finder (the control question of the leftovers)
+        demo.Answer("mdfind", Business.CommandLine.Join([Business.LeftoverService.SpotlightQuery(Business.LeftoverService.SpotlightControlId)]),
+            "/System/Library/CoreServices/Finder.app\n");
     }
 
     private static void SeedMacUserFiles(DemoBuilder demo)

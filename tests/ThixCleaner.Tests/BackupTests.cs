@@ -174,10 +174,15 @@ public sealed class BackupTests : IDisposable
         Assert.True(fits.RecreatableWithoutBackup);
         Assert.False(fits.NeedsDecision);
 
+        // a single file goes into the backup whole or not at all: the confirmation names all of it
         var tooBig = BackupService.Plan([new BackupNeed(100 * MB, Recreatable: true), new BackupNeed(300 * MB)]);
         Assert.True(tooBig.NeedsDecision);
-        Assert.Equal(300 * MB - limit, tooBig.OverLimitBytes);
-        Assert.Equal(limit, tooBig.BackupBytes);
+        Assert.Equal(300 * MB, tooBig.OverLimitBytes);
+        Assert.Equal(0, tooBig.BackupBytes);
+
+        // a folder is backed up file by file while the limit lasts: only the rest is over it
+        var folder = BackupService.Plan([new BackupNeed(100 * MB, Recreatable: true), new BackupNeed(300 * MB, Divisible: true)]);
+        Assert.Equal((limit, 300 * MB - limit), (folder.BackupBytes, folder.OverLimitBytes));
 
         // re-creatable first: the cache goes without a backup, the document fits
         var cache = MachinePath.Combine(Temp, "Cache");
@@ -309,7 +314,7 @@ public sealed class BackupTests : IDisposable
         Assert.Equal(3, Registry.GetValue(approved, "Spotify")!.Bytes![0]);
         Assert.Equal(BackupState.Backed, done.BackupState); // skipped items do not count
 
-        var reg = Machine.Files.ReadAllText(MachinePath.Combine(BackupService.FolderOf(done)!, "registry.reg"));
+        var reg = TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(done)!, "registry.reg"));
         Assert.Contains(@"[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]", reg, StringComparison.Ordinal);
         Assert.Contains("\"Steam\"=", reg, StringComparison.Ordinal);
         Assert.Contains(@"[HKEY_CURRENT_USER\Software\Classes\.xyz2\OpenWithProgids]", reg, StringComparison.Ordinal);
@@ -336,10 +341,10 @@ public sealed class BackupTests : IDisposable
         Registry.Seed(appPath, RegistryValue.String("", @"C:\Program Files\OldTool\OldTool.exe"));
         var commands = (ScriptedCommandRunner)Machine.Commands;
         commands.Answer("ipconfig", "/flushdns", "Der DNS-Auflösungscache wurde geleert.");
-        var rule = FileRule.Below(KnownFolder.WindowsTemp, removeEmptyFolders: true);
+        var rule = CleanerCatalog.ById("win.system.windowstemp")!.Rules[0];
         JobOperation[] operations =
         [
-            JobOperation.RemoveRuleMatches(rule, windowsTemp, ItemOptions.For("win.system.temp.admin", recreatable: true)),
+            JobOperation.RemoveRuleMatches(rule, windowsTemp, ItemOptions.For("win.system.windowstemp", recreatable: true)),
             JobOperation.RemoveRegistryKey(appPath, ItemOptions.For("registry.apppaths")),
             JobOperation.RunCommand("DNS-Cache geleert", "ipconfig", ["/flushdns"], ItemOptions.For("win.system.dns")),
             JobOperation.RunCommand("Etwas anderes", "cmd", ["/c", "del", "x"], ItemOptions.For("evil")),
@@ -381,7 +386,8 @@ public sealed class BackupTests : IDisposable
         Assert.Contains(result.Items, item => item is { Kind: RunItemKind.Command, Outcome: RunItemOutcome.Removed, Location: "DNS-Cache geleert" });
         Assert.Contains(result.Items, item => item.Outcome == RunItemOutcome.Skipped && item.Message.Contains("darf nicht", StringComparison.Ordinal));
         Assert.Contains(commands.Calls, call => call.Elevated);
-        Assert.Contains(commands.Calls, call => call is { Program: "ipconfig", Elevated: false });
+        // the helper runs the fixed program with the fixed arguments, never what a job names
+        Assert.Contains(commands.Calls, call => call is { Program: @"C:\Windows\System32\ipconfig.exe", Elevated: false });
         var backup = BackupService.FolderOf(run)!;
         Assert.True(Files.FileExists(MachinePath.Combine(backup, "jobs", $"{job.JobId:N}.json")));
         Assert.True(Files.FileExists(MachinePath.Combine(backup, "jobs", $"{job.JobId:N}.result.json")));

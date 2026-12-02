@@ -58,6 +58,9 @@ public sealed record FileRule
 
     public string FilePattern { get; init; } = "*";
 
+    /// <summary>Names the rule never takes although <see cref="FilePattern"/> matches them (";" for several; e.g. Explorer's Quick Access list).</summary>
+    public string ExcludePattern { get; init; } = "";
+
     public bool Recursive { get; init; } = true;
 
     public TimeSpan? MinAge { get; init; }

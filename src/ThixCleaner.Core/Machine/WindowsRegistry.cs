@@ -97,7 +97,16 @@ public sealed class WindowsRegistry : IRegistry
             return false;
         }
 
-        opened.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+        try
+        {
+            opened.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+        }
+        catch (ArgumentException exception)
+        {
+            // a sub key that cannot be opened for writing (owned by TrustedInstaller …): .NET says "does not exist" – it is "not allowed"
+            throw new UnauthorizedAccessException(exception.Message, exception);
+        }
+
         return true;
     }
 

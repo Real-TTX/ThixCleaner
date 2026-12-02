@@ -28,6 +28,16 @@ public static class MacAppBundle
             : null;
     }
 
+    /// <summary>
+    /// Whether the bundle lies where it was installed – not on a disk image (/Volumes/…, read only: an update could never replace it) and not in
+    /// macOS's App Translocation (an app opened straight from the download). Only such a bundle updates itself or starts at the sign-in.
+    /// </summary>
+    public static bool IsInstalledLocation(string bundle)
+    {
+        var path = bundle.Replace('\\', '/');
+        return !path.StartsWith("/Volumes/", StringComparison.Ordinal) && !path.Contains("/AppTranslocation/", StringComparison.Ordinal);
+    }
+
     [SupportedOSPlatform("macos")]
     internal static void StartReplacement(string zipFile)
     {

@@ -117,7 +117,7 @@ public sealed class StartupTests : IDisposable
         Assert.Equal(2, deleted.Items.Count);
         Assert.Null(Registry.GetValue(RunKey, "Steam"));
         Assert.Null(Registry.GetValue(ApprovedRun, "Steam"));
-        var reg = Files.ReadAllText(MachinePath.Combine(BackupService.FolderOf(deleted.Run)!, "registry.reg"));
+        var reg = TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(deleted.Run)!, "registry.reg"));
         Assert.Contains("\"Steam\"=\"\\\"C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe\\\" -silent\"", reg, StringComparison.Ordinal);
         Assert.Empty((await StartupService.ListAsync()).Entries);
 

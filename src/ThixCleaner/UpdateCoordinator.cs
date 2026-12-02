@@ -50,6 +50,22 @@ internal static class UpdateCoordinator
         App.Instance.ExitApplication(forUpdate: true);
     }
 
+    private static int _notifiedFailedBuild;
+
+    /// <summary>Says once per version and run that the update did not install (the tray; the settings offer "Update installieren").</summary>
+    private static void NotifyFailedOnce(UpdateManifest manifest)
+    {
+        if (_notifiedFailedBuild == manifest.BuildNumber)
+        {
+            return;
+        }
+
+        _notifiedFailedBuild = manifest.BuildNumber;
+        App.Instance.Notify("Update nicht installiert",
+            $"ThixCleaner {manifest.Version} ließ sich nicht installieren (Details in update.log). Einstellungen › Updates › „Update installieren“ versucht es erneut.",
+            isWarning: true);
+    }
+
     private static async Task CheckInBackgroundAsync()
     {
         var settings = SettingsService.Get();
@@ -63,6 +79,14 @@ internal static class UpdateCoordinator
             var result = await CheckAsync();
             if (result is { IsUpdateAvailable: true, Manifest: { } manifest } && settings.InstallUpdatesAutomatically)
             {
+                if (UpdateService.FailedBefore(manifest))
+                {
+                    // installed before and the old version came back: no loop of downloads and restarts; the settings still offer it
+                    Log.Warning($"Full auto update: {manifest.Version} failed to install before; not again for now");
+                    NotifyFailedOnce(manifest);
+                    return;
+                }
+
                 if (App.Instance.IsMainWindowShown && App.Instance.MainWindow is { } window && DateTime.UtcNow - window.LastActivity < QuietTime)
                 {
                     // somebody is writing: the update waits until the window has been quiet for a while (or is hidden)

@@ -46,6 +46,7 @@ public static class RevertService
     {
         var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
         AccessGuard.EnsureBackupAvailable(run);
+        using var gate = BackupService.BeginRevert(runId);
         var folder = BackupService.FolderOf(run)!;
         var items = CleanerStore.LoadItems(runId).Where(item => itemIds.Contains(item.Id) && IsRevertible(item)).ToList();
         if (items.Count == 0)
@@ -81,6 +82,8 @@ public static class RevertService
             throw new BusinessException("Dieser Lauf ist noch nicht fertig.");
         }
 
+        // no pruning releases this backup while it goes back
+        using var gate = BackupService.BeginRevert(runId);
         var folder = BackupService.FolderOf(run)!;
         var chosen = CleanerStore.LoadItems(runId).Where(item => IsRevertible(item) && (itemIds is null || itemIds.Contains(item.Id))).ToList();
         if (itemIds is not null && chosen.Count == 0)
@@ -105,28 +108,32 @@ public static class RevertService
         return new RevertResult(saved, results) { NeedsAdmin = needsAdmin };
     }
 
-    /// <summary>One item back (also in the elevated helper): the item with its new outcome, and whether it failed for missing rights.</summary>
-    internal static (RunItem Item, bool NeedsAdmin) RevertItem(RunItem item, string backupFolder)
+    /// <summary>
+    /// One item back (also in the elevated helper, <paramref name="elevated"/>): the item with its new outcome, and whether (some of) it failed for
+    /// missing rights – then the elevated helper puts back what is still in the backup.
+    /// </summary>
+    internal static (RunItem Item, bool NeedsAdmin) RevertItem(RunItem item, string backupFolder, bool elevated = false)
     {
-        string? failure;
-        string? note = null;
+        Outcome outcome;
         try
         {
             if (item.BackupPath.Length > 0)
             {
-                failure = item.Kind == RunItemKind.DatabaseRows ? RestoreCopy(item, backupFolder) : RestoreFiles(item, backupFolder, out note);
+                outcome = !IsInBackup(item.BackupPath) ? new Outcome("Die Sicherung dieses Elements fehlt.")
+                    : item.Kind == RunItemKind.DatabaseRows ? RestoreCopy(item, backupFolder)
+                    : RestoreFiles(item, backupFolder);
             }
             else if (RunSession.DataOf(item) is { } data)
             {
-                failure = RestoreRegistry(data);
+                outcome = RestoreRegistry(data, elevated);
             }
             else if (HandlerOf(item.Kind) is { } handler)
             {
-                failure = handler(item);
+                outcome = new Outcome(handler(item));
             }
             else
             {
-                failure = "Dafür gibt es keine Sicherung.";
+                outcome = new Outcome("Dafür gibt es keine Sicherung.");
             }
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
@@ -135,17 +142,27 @@ public static class RevertService
         }
         catch (IOException exception)
         {
-            failure = $"In Verwendung oder gesperrt ({exception.Message.Trim()}).";
+            outcome = new Outcome($"In Verwendung oder gesperrt ({exception.Message.Trim()}).");
         }
 
-        if (failure is not null)
+        if (outcome.Failure is { } failure)
         {
-            return (Failed(item, failure), failure == AdminNeeded);
+            // a failure for good (the place changed since): the item stays as it is, nothing offers it again
+            var failed = outcome.Final ? item with { Outcome = RunItemOutcome.RestoreFailed, Revertible = false, Message = failure, UpdateDate = AppClock.Stamp() }
+                : Failed(item, failure);
+            return (failed, outcome.NeedsAdmin || failure == AdminNeeded);
         }
 
-        var message = note ?? "Wiederhergestellt.";
+        var message = outcome.Note ?? "Wiederhergestellt.";
         return (item with { Outcome = RunItemOutcome.Restored, Revertible = false, Message = message, UpdateDate = AppClock.Stamp() }, false);
     }
+
+    /// <summary>What putting one item back did: the reason it failed (null: it worked), a note, missing rights, and whether it failed for good.</summary>
+    private readonly record struct Outcome(string? Failure, string? Note = null, bool NeedsAdmin = false, bool Final = false);
+
+    /// <summary>A backup path of an item lies in its backup folder (items/…, no "." or ".."): nothing outside is ever read or moved.</summary>
+    private static bool IsInBackup(string backupPath) =>
+        backupPath.StartsWith("items/", StringComparison.Ordinal) && !MachinePath.Segments("/" + backupPath).Any(segment => segment is "." or "..");
 
     /// <summary>"name (wiederhergestellt).ext", "name (wiederhergestellt 2).ext" … – the first free name next to a taken place.</summary>
     public static string FreeName(string path)
@@ -183,20 +200,26 @@ public static class RevertService
         item with { Outcome = RunItemOutcome.RestoreFailed, Revertible = true, Message = reason, UpdateDate = AppClock.Stamp() };
 
     /// <summary>A file, link or folder back from items/&lt;id&gt;/&lt;name&gt;; a folder is merged file by file into its place.</summary>
-    private static string? RestoreFiles(RunItem item, string backupFolder, out string? note)
+    private static Outcome RestoreFiles(RunItem item, string backupFolder)
     {
-        note = null;
         if (SafetyGuard.CheckChosenFolder(item.Location) is { } protection)
         {
             // nothing is ever written into a protected tree (System32, Program Files, ThixCleaner's data …), whatever a journal or a job says
-            return protection;
+            return new Outcome(protection);
         }
 
         var source = MachinePath.Combine(backupFolder, item.BackupPath);
         var entry = Machine.Files.Info(source);
         if (entry is null)
         {
-            return "Die Sicherung dieses Elements fehlt.";
+            // an empty folder of an older run never had a folder in the backup: it is simply made again
+            if (item is { Kind: RunItemKind.Folder, FileCount: 0 } && Machine.Files.Info(item.Location) is null)
+            {
+                Machine.Files.CreateFolder(item.Location);
+                return new Outcome(null);
+            }
+
+            return new Outcome("Die Sicherung dieses Elements fehlt.");
         }
 
         if (!entry.IsFolder)
@@ -204,8 +227,7 @@ public static class RevertService
             var target = FreeName(item.Location);
             Machine.Files.CreateFolder(MachinePath.GetParent(target)!);
             Machine.Files.MoveFile(source, target);
-            note = MachinePath.AreEqual(target, item.Location) ? null : $"Wiederhergestellt als „{MachinePath.GetFileName(target)}“ (der Platz war belegt).";
-            return null;
+            return new Outcome(null, MachinePath.AreEqual(target, item.Location) ? null : $"Wiederhergestellt als „{MachinePath.GetFileName(target)}“ (der Platz war belegt).");
         }
 
         var entries = Machine.Files.Enumerate(source, recursive: true).ToList();
@@ -250,80 +272,147 @@ public static class RevertService
         Machine.Files.DeleteEmptyFolder(source);
         if (denied > 0 && moved == 0 && failed == 0)
         {
-            return AdminNeeded;
+            return new Outcome(AdminNeeded, NeedsAdmin: true);
         }
 
         if (denied + failed > 0)
         {
-            return $"{GermanText.Count(denied + failed)} von {GermanText.Count(denied + failed + moved, "Datei", "Dateien")} konnten nicht zurückgelegt werden" +
-                   (denied > 0 ? " (Administratorrechte nötig)." : " (in Verwendung).");
+            // what was denied is still in the backup: the elevated helper puts it back (NeedsAdmin), whatever went back now stays
+            return new Outcome($"{GermanText.Count(denied + failed)} von {GermanText.Count(denied + failed + moved, "Datei", "Dateien")} konnten nicht zurückgelegt werden" +
+                               (denied > 0 ? " (Administratorrechte nötig)." : " (in Verwendung)."), NeedsAdmin: denied > 0);
         }
 
-        note = renamed > 0 ? $"Wiederhergestellt – {GermanText.Count(renamed, "Datei", "Dateien")} daneben als „… (wiederhergestellt)“, der Platz war belegt." : null;
-        return null;
+        return new Outcome(null, renamed > 0 ? $"Wiederhergestellt – {GermanText.Count(renamed, "Datei", "Dateien")} daneben als „… (wiederhergestellt)“, der Platz war belegt." : null);
     }
 
-    /// <summary>The copy of a database replaces the changed file again (only while its program is closed).</summary>
-    private static string? RestoreCopy(RunItem item, string backupFolder)
+    /// <summary>
+    /// A browser database (cookies, history) back: the rows the clean removed go into the database as it is NOW – what the browser wrote since
+    /// (bookmarks, logins, newer history) stays, the file is never swapped back. Only while the browser is closed and closed cleanly (no
+    /// write-ahead log or journal next to it), never into a protected place.
+    /// </summary>
+    private static Outcome RestoreCopy(RunItem item, string backupFolder)
     {
-        var cleaner = CleanerCatalog.ById(item.CleanerId);
-        if (cleaner?.BlockingProcesses.FirstOrDefault(Machine.Processes.IsRunning) is { } running)
+        if (SafetyGuard.CheckChosenFolder(item.Location) is { } protection)
         {
-            return $"Bitte zuerst „{running}“ schließen und dann noch einmal.";
+            return new Outcome(protection);
+        }
+
+        var cleaner = CleanerCatalog.ById(item.CleanerId);
+        if (cleaner is null || cleaner.Action is not (CleanerAction.BrowserCookies or CleanerAction.BrowserHistory))
+        {
+            return new Outcome("Diese Datenbank kennt ThixCleaner nicht – sie wird nicht verändert.");
+        }
+
+        if (cleaner.BlockingProcesses.FirstOrDefault(Machine.Processes.IsRunning) is { } running)
+        {
+            return new Outcome($"Bitte zuerst „{running}“ schließen und dann noch einmal.");
+        }
+
+        if (BrowserData.OpenJournalOf(item.Location) is { } journal)
+        {
+            return new Outcome($"Die Datenbank ist noch geöffnet ({MachinePath.GetFileName(journal)}) – bitte {cleaner.Group} einmal starten und wieder beenden, dann noch einmal.");
         }
 
         var source = MachinePath.Combine(backupFolder, item.BackupPath);
         if (!Machine.Files.FileExists(source))
         {
-            return "Die Sicherung dieses Elements fehlt.";
+            return new Outcome("Die Sicherung dieses Elements fehlt.");
         }
 
-        Machine.Files.CreateFolder(MachinePath.GetParent(item.Location)!);
-        Machine.Files.CopyFile(source, item.Location, overwrite: true);
-        Machine.Files.DeleteFile(source);
-        return null;
+        var keepAs = MachinePath.Combine(MachinePath.GetParent(source)!, $"vor der Wiederherstellung – {MachinePath.GetFileName(source)}");
+        var failure = BrowserData.RestoreRows(cleaner.Action, item.Location, source, keepAs, out var note);
+        if (failure is not null)
+        {
+            return new Outcome(failure);
+        }
+
+        return new Outcome(null, note ?? (cleaner.Action == CleanerAction.BrowserCookies
+            ? "Wiederhergestellt – die entfernten Cookies sind zurück, neuere bleiben."
+            : "Wiederhergestellt – der entfernte Verlauf ist zurück, Neueres (auch Lesezeichen) bleibt."));
     }
 
-    /// <summary>A registry value or key as it was before (a value that did not exist before a change is deleted again).</summary>
-    private static string? RestoreRegistry(RegistryItemData data)
+    /// <summary>
+    /// A registry value or key as it was before (a value that did not exist before a change is deleted again) – but only while the place is as the
+    /// change left it: a value that was written again since (a program installed anew) is never overwritten, a key that exists again never merged.
+    /// </summary>
+    private static Outcome RestoreRegistry(RegistryItemData data, bool elevated)
     {
         if (!Machine.IsWindows)
         {
-            return "Die Registry gibt es nur unter Windows.";
+            return new Outcome("Die Registry gibt es nur unter Windows.");
         }
 
         if (SafetyGuard.CheckRegistryValue(data.Key, data.ValueName) is { } refusal)
         {
-            return refusal;
+            return new Outcome(refusal);
         }
 
         if (data.KeyBefore is { } key)
         {
+            // every key of the snapshot must lie in the item's key and pass the rules of a key (a forged journal writes nowhere else)
+            if (KeysOf(key).FirstOrDefault(sub => !RegistryPath.IsAtOrInside(sub, data.Key) || SafetyGuard.CheckRegistryKey(sub) is not null
+                                                  || elevated && !ElevationService.IsJobRegistryKey(sub)) is { } outside)
+            {
+                return new Outcome($"„{outside}“ wird nicht zurückgeschrieben.");
+            }
+
+            if (!data.Partial && Machine.Registry.KeyExists(key.Key))
+            {
+                return new Outcome(Changed, Final: true);
+            }
+
             RegistrySnapshots.Restore(Machine.Registry, key);
+            return new Outcome(null);
         }
-        else if (data.Before is { } before)
+
+        if (elevated && !ElevationService.IsJobRegistryKey(data.Key))
         {
-            Machine.Registry.SetValue(data.Key, before);
+            return new Outcome($"„{data.Key}“ wird nicht zurückgeschrieben.");
+        }
+
+        if (data.Before is { } before && !before.Name.Equals(data.ValueName, StringComparison.OrdinalIgnoreCase))
+        {
+            return new Outcome("Die Daten dieses Elements passen nicht zusammen.");
+        }
+
+        // the value must still be what the change left: the new value (After), or none when it was removed
+        if (!RegistrySnapshots.SameData(Machine.Registry.GetValue(data.Key, data.ValueName), data.After))
+        {
+            return new Outcome(Changed, Final: true);
+        }
+
+        if (data.Before is { } value)
+        {
+            Machine.Registry.SetValue(data.Key, value);
         }
         else
         {
             Machine.Registry.DeleteValue(data.Key, data.ValueName);
         }
 
-        return null;
+        return new Outcome(null);
     }
 
-    /// <summary>The run after a revert: its state and the bytes still in the backup; the protocol and the journal say what went back.</summary>
+    private const string Changed = "Seit der Änderung verändert – nicht zurückgeschrieben (der Wert von heute bleibt).";
+
+    private static IEnumerable<string> KeysOf(RegistryKeySnapshot snapshot) => [snapshot.Key, .. snapshot.SubKeys.SelectMany(KeysOf)];
+
+    /// <summary>
+    /// The run after a revert: its state and the bytes still in the backup; the protocol and the journal say what went back. The run is read again
+    /// (a backup released meanwhile stays released).
+    /// </summary>
     private static CleanRun Finish(CleanRun run, string folder, IReadOnlyList<RunItem> changed)
     {
+        run = CleanerStore.Find<CleanRun>(run.Id) ?? run;
         var all = CleanerStore.LoadItems(run.Id);
         var remaining = all.Where(item => item is { Revertible: true, Outcome: RunItemOutcome.Removed or RunItemOutcome.RestoreFailed }).ToList();
         var restored = all.Count(item => item.Outcome == RunItemOutcome.Restored);
-        var state = restored == 0 ? run.BackupState : remaining.Count == 0 ? BackupState.Restored : BackupState.PartlyRestored;
+        var released = run.BackupState is BackupState.Expired or BackupState.Deleted;
+        var state = released ? run.BackupState : restored == 0 ? run.BackupState : remaining.Count == 0 ? BackupState.Restored : BackupState.PartlyRestored;
         var updated = run with
         {
             BackupState = state,
-            BackedUpBytes = remaining.Where(item => item.BackedUp).Sum(item => item.Bytes),
+            BackedUpBytes = released ? 0 : remaining.Where(item => item.BackedUp).Sum(item => item.Bytes),
             UpdateDate = AppClock.Stamp(),
         };
         CleanerStore.Save(updated);

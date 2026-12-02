@@ -54,11 +54,13 @@ internal static class BrowserData
             return item;
         }
 
+        var writing = false;
         try
         {
             var (removed, kept, changed) = Work(cleaner.Action, path, keeps, change: true);
             if (changed is not null)
             {
+                writing = true;
                 Machine.Files.WriteAllBytes(path, changed);
             }
 
@@ -70,13 +72,379 @@ internal static class BrowserData
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidDataException)
         {
-            return session.Update(item with
+            var reason = $"Die Datenbank konnte nicht bereinigt werden ({exception.Message.Trim()}).";
+            if (writing && item.BackedUp)
             {
-                Outcome = RunItemOutcome.Failed,
-                Revertible = false,
-                Message = $"Die Datenbank konnte nicht bereinigt werden ({exception.Message.Trim()}).",
-            });
+                // a write that failed half way may have left a truncated database: the copy of the backup goes back at once
+                try
+                {
+                    Machine.Files.CopyFile(MachinePath.Combine(session.BackupFolder, item.BackupPath), path, overwrite: true);
+                    reason += " Die Datenbank ist unverändert (aus der Sicherung zurückgelegt).";
+                }
+                catch (Exception restore) when (restore is IOException or UnauthorizedAccessException)
+                {
+                    // the copy stays in the backup: "Rückgängig machen" puts it back once the file is free
+                    return session.Update(item with
+                    {
+                        Outcome = RunItemOutcome.RestoreFailed,
+                        Revertible = true,
+                        Message = $"{reason} Die Kopie liegt in der Sicherung – „Rückgängig machen“ legt sie zurück.",
+                    });
+                }
+            }
+
+            return session.Update(item with { Outcome = RunItemOutcome.Failed, Revertible = false, Message = reason });
         }
+    }
+
+    /// <summary>
+    /// The revert of a clean: the rows the clean removed go back into the database as it is NOW (<paramref name="copy"/> is the copy taken before the
+    /// clean) – what the browser wrote since (bookmarks, logins, newer history) stays. A database that is missing gets the copy; one that cannot be
+    /// read as a database any more is kept next to the copy in the backup and the copy goes in its place. The file as it was before the revert
+    /// always stays in the backup folder (<paramref name="keepAs"/>). Returns null when it worked, else the German reason; <paramref name="note"/>
+    /// tells what happened when it is not the usual.
+    /// </summary>
+    public static string? RestoreRows(CleanerAction action, string location, string copy, string keepAs, out string? note)
+    {
+        note = null;
+        if (Machine.Files.Info(location) is null)
+        {
+            Machine.Files.CreateFolder(MachinePath.GetParent(location)!);
+            Machine.Files.CopyFile(copy, location);
+            return null;
+        }
+
+        // nothing of the database as it is now is lost, whatever happens below
+        if (Machine.Files.Info(keepAs) is null)
+        {
+            Machine.Files.CopyFile(location, keepAs);
+        }
+
+        byte[] merged;
+        try
+        {
+            merged = Merge(action, Machine.Files.ReadAllBytes(location), Machine.Files.ReadAllBytes(copy));
+        }
+        catch (InvalidDataException)
+        {
+            // the database is broken (not a database any more): the copy takes its place, the broken file stays in the backup
+            Machine.Files.CopyFile(copy, location, overwrite: true);
+            note = "Wiederhergestellt – die Datenbank war beschädigt; sie liegt in der Sicherung, die Kopie von vor der Reinigung ist wieder an ihrem Platz.";
+            return null;
+        }
+        catch (SqliteException exception)
+        {
+            return $"Die Einträge ließen sich nicht zurücklegen ({exception.Message.Trim()}); die Datenbank ist unverändert.";
+        }
+
+        Machine.Files.WriteAllBytes(location, merged);
+        return null;
+    }
+
+    /// <summary>The current database with the rows of the copy that it lacks (on temporary copies; the new bytes come back).</summary>
+    private static byte[] Merge(CleanerAction action, byte[] current, byte[] copy)
+    {
+        if (!IsSqlite(current))
+        {
+            throw new InvalidDataException("keine SQLite-Datenbank");
+        }
+
+        if (!IsSqlite(copy))
+        {
+            throw new SqliteException("Die Kopie in der Sicherung ist keine Datenbank.", 26);
+        }
+
+        var folder = Path.Combine(Path.GetTempPath(), "thixcleaner-sqlite", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, "data.sqlite");
+        var old = Path.Combine(folder, "old.sqlite");
+        try
+        {
+            File.WriteAllBytes(file, current);
+            File.WriteAllBytes(old, copy);
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ToString()))
+            {
+                connection.Open();
+                try
+                {
+                    Execute(connection, "PRAGMA quick_check");
+                }
+                catch (SqliteException exception) when (exception.SqliteErrorCode is 11 or 26)
+                {
+                    throw new InvalidDataException(exception.Message, exception);
+                }
+
+                using (var attach = connection.CreateCommand())
+                {
+                    attach.CommandText = "ATTACH DATABASE $old AS old";
+                    attach.Parameters.AddWithValue("$old", old);
+                    attach.ExecuteNonQuery();
+                }
+
+                using var transaction = connection.BeginTransaction();
+                var merge = new RowMerge(connection, transaction);
+                if (action == CleanerAction.BrowserCookies)
+                {
+                    foreach (var table in new[] { "cookies", "moz_cookies" }.Where(merge.InBoth))
+                    {
+                        merge.Rows(table, merge.IntegerKeyOf(table), [], []);
+                    }
+                }
+                else
+                {
+                    MergeHistory(merge);
+                }
+
+                transaction.Commit();
+                Execute(connection, "DETACH DATABASE old");
+            }
+
+            return File.ReadAllBytes(file);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Log.Warning($"A temporary copy of a database could not be deleted: {exception.Message}");
+            }
+        }
+    }
+
+    /// <summary>The history tables of Firefox, Chromium and Safari, parents first, the ids of the copy mapped to the ids of the database now.</summary>
+    private static void MergeHistory(RowMerge merge)
+    {
+        if (merge.InBoth("moz_places"))
+        {
+            var origins = merge.Rows("moz_origins", "id", ["prefix", "host"], []);
+            var places = merge.Rows("moz_places", "id", merge.HasColumn("moz_places", "url_hash") ? ["url_hash", "url"] : ["url"],
+                [new("origin_id", origins, Required: false, None: DBNull.Value)], ["visit_count", "last_visit_date"]);
+            merge.Rows("moz_historyvisits", "id", [], [new("place_id", places, Required: true), new("from_visit", null, Required: false, None: 0L)]);
+            merge.Rows("moz_inputhistory", null, [], [new("place_id", places, Required: true)]);
+            merge.Rows("moz_annos", "id", [], [new("place_id", places, Required: true)]);
+            return;
+        }
+
+        if (merge.InBoth("urls"))
+        {
+            var urls = merge.Rows("urls", "id", ["url"], [], ["visit_count", "typed_count", "last_visit_time"]);
+            var visits = merge.Rows("visits", "id", [],
+                [new("url", urls, Required: true), new("from_visit", null, Required: false, None: 0L), new("opener_visit", null, Required: false, None: 0L)]);
+            merge.Rows("visit_source", null, [], [new("id", visits, Required: true)]);
+            merge.Rows("content_annotations", null, [], [new("visit_id", visits, Required: true)]);
+            merge.Rows("context_annotations", null, [], [new("visit_id", visits, Required: true)]);
+            merge.Rows("keyword_search_terms", null, [], [new("url_id", urls, Required: true)]);
+            var segments = merge.Rows("segments", "id", ["name"], [new("url_id", urls, Required: false, None: 0L)]);
+            merge.Rows("segment_usage", "id", [], [new("segment_id", segments, Required: true)]);
+            merge.Rows("visited_links", "id", [], [new("link_url_id", urls, Required: true)]);
+            var downloads = merge.Rows("downloads", "id", ["guid"], []);
+            merge.Rows("downloads_url_chains", null, [], [new("id", downloads, Required: true)]);
+            merge.Rows("downloads_slices", null, [], [new("download_id", downloads, Required: true)]);
+            return;
+        }
+
+        if (merge.InBoth("history_items"))
+        {
+            var items = merge.Rows("history_items", "id", ["url"], [], ["visit_count"]);
+            merge.Rows("history_visits", "id", [],
+            [
+                new("history_item", items, Required: true), new("redirect_source", null, Required: false, None: DBNull.Value),
+                new("redirect_destination", null, Required: false, None: DBNull.Value),
+            ]);
+            return;
+        }
+
+        throw new SqliteException("unbekanntes Format des Verlaufs", 1);
+    }
+
+    private static bool IsSqlite(byte[] bytes) =>
+        bytes.Length >= 16 && System.Text.Encoding.ASCII.GetString(bytes, 0, 15).Equals("SQLite format 3", StringComparison.Ordinal);
+
+    /// <summary>A column of the copy that points to a row (of another table, or with <see cref="Map"/> null of its own): its id is mapped.</summary>
+    private sealed record Reference(string Column, Dictionary<long, long>? Map, bool Required, object? None = null);
+
+    /// <summary>Puts rows of the attached copy ("old") into the database ("main") that it lacks, parents first, with their ids mapped.</summary>
+    private sealed class RowMerge(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        public bool InBoth(string table) => HasTable("main", table) && HasTable("old", table);
+
+        public bool HasColumn(string table, string column) => ColumnsOf("main", table).Contains(column, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The column that is the rowid of the table (INTEGER PRIMARY KEY), or null.</summary>
+        public string? IntegerKeyOf(string table)
+        {
+            using var command = Command($"SELECT name, type, pk FROM pragma_table_info('{table}', 'main')");
+            using var reader = command.ExecuteReader();
+            var keys = new List<(string Name, string Type)>();
+            while (reader.Read())
+            {
+                if (reader.GetInt32(2) > 0)
+                {
+                    keys.Add((reader.GetString(0), reader.IsDBNull(1) ? "" : reader.GetString(1)));
+                }
+            }
+
+            return keys.Count == 1 && keys[0].Type.Equals("INTEGER", StringComparison.OrdinalIgnoreCase) ? keys[0].Name : null;
+        }
+
+        /// <summary>
+        /// The rows of the copy's table that the database lacks go in (a row whose <paramref name="naturalKey"/> is there already is that row: the
+        /// database now wins, only the <paramref name="maxColumns"/> take the larger value); the id of a new row is the database's; the old ids
+        /// map to the new ones.
+        /// </summary>
+        public Dictionary<long, long> Rows(string table, string? idColumn, string[] naturalKey, Reference[] references, string[]? maxColumns = null)
+        {
+            var map = new Dictionary<long, long>();
+            if (!InBoth(table))
+            {
+                return map;
+            }
+
+            var mainColumns = ColumnsOf("main", table);
+            var columns = ColumnsOf("old", table).Where(column => mainColumns.Contains(column, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (idColumn is not null && !columns.Contains(idColumn, StringComparer.OrdinalIgnoreCase)
+                || naturalKey.Any(key => !columns.Contains(key, StringComparer.OrdinalIgnoreCase)))
+            {
+                return map;
+            }
+
+            var inserted = columns.Where(column => idColumn is null || !column.Equals(idColumn, StringComparison.OrdinalIgnoreCase)).ToList();
+            var refs = references.Where(reference => columns.Contains(reference.Column, StringComparer.OrdinalIgnoreCase)).ToList();
+            var maxima = (maxColumns ?? []).Where(column => columns.Contains(column, StringComparer.OrdinalIgnoreCase)).ToList();
+            using var insert = Command($"INSERT OR IGNORE INTO main.\"{table}\" ({string.Join(", ", inserted.Select(Quote))}) " +
+                                      $"VALUES ({string.Join(", ", inserted.Select((_, index) => "$p" + index))})");
+            using var find = naturalKey.Length > 0 && idColumn is not null
+                ? Command($"SELECT {Quote(idColumn)} FROM main.\"{table}\" WHERE {string.Join(" AND ", naturalKey.Select((key, index) => $"{Quote(key)} IS $k{index}"))} LIMIT 1")
+                : null;
+            using var read = Command($"SELECT {string.Join(", ", columns.Select(Quote))} FROM old.\"{table}\"" + (idColumn is null ? "" : $" ORDER BY {Quote(idColumn)}"));
+            var rows = new List<Dictionary<string, object>>();
+            using (var reader = read.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    var row = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                    for (var index = 0; index < columns.Count; index++)
+                    {
+                        row[columns[index]] = reader.GetValue(index);
+                    }
+
+                    rows.Add(row);
+                }
+            }
+
+            foreach (var row in rows)
+            {
+                var oldId = idColumn is not null && row[idColumn] is long id ? id : (long?)null;
+                if (!MapReferences(row, refs, map))
+                {
+                    continue;
+                }
+
+                if (find is not null && oldId is { } known && Existing(find, naturalKey, row) is { } existing)
+                {
+                    map[known] = existing;
+                    foreach (var column in maxima.Where(column => row[column] is not DBNull))
+                    {
+                        using var update = Command($"UPDATE main.\"{table}\" SET {Quote(column)} = MAX(IFNULL({Quote(column)}, 0), $value) WHERE {Quote(idColumn!)} = $id");
+                        update.Parameters.AddWithValue("$value", row[column]);
+                        update.Parameters.AddWithValue("$id", existing);
+                        update.ExecuteNonQuery();
+                    }
+
+                    continue;
+                }
+
+                insert.Parameters.Clear();
+                for (var index = 0; index < inserted.Count; index++)
+                {
+                    insert.Parameters.AddWithValue("$p" + index, row[inserted[index]]);
+                }
+
+                if (insert.ExecuteNonQuery() == 1 && oldId is { } previous)
+                {
+                    using var last = Command("SELECT last_insert_rowid()");
+                    map[previous] = Convert.ToInt64(last.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+                }
+            }
+
+            return map;
+        }
+
+        /// <summary>The references of a row mapped to the ids of the database now; false when a required one has no row there (the row stays out).</summary>
+        private static bool MapReferences(Dictionary<string, object> row, IReadOnlyList<Reference> references, Dictionary<long, long> own)
+        {
+            foreach (var reference in references)
+            {
+                if (row[reference.Column] is not long value || value == 0)
+                {
+                    if (reference.Required)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                if ((reference.Map ?? own).TryGetValue(value, out var mapped))
+                {
+                    row[reference.Column] = mapped;
+                }
+                else if (reference.Required)
+                {
+                    return false;
+                }
+                else
+                {
+                    row[reference.Column] = reference.None ?? DBNull.Value;
+                }
+            }
+
+            return true;
+        }
+
+        private static long? Existing(SqliteCommand find, string[] naturalKey, Dictionary<string, object> row)
+        {
+            find.Parameters.Clear();
+            for (var index = 0; index < naturalKey.Length; index++)
+            {
+                find.Parameters.AddWithValue("$k" + index, row[naturalKey[index]]);
+            }
+
+            return find.ExecuteScalar() is long id ? id : null;
+        }
+
+        private bool HasTable(string schema, string table)
+        {
+            using var command = Command($"SELECT COUNT(*) FROM {schema}.sqlite_master WHERE type = 'table' AND name = $name");
+            command.Parameters.AddWithValue("$name", table);
+            return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0;
+        }
+
+        private List<string> ColumnsOf(string schema, string table)
+        {
+            using var command = Command($"SELECT name FROM pragma_table_info('{table}', '{schema}')");
+            using var reader = command.ExecuteReader();
+            var columns = new List<string>();
+            while (reader.Read())
+            {
+                columns.Add(reader.GetString(0));
+            }
+
+            return columns;
+        }
+
+        private SqliteCommand Command(string sql)
+        {
+            var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            return command;
+        }
+
+        private static string Quote(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
     }
 
     /// <summary>The write-ahead log or rollback journal that says the database is still open (or was not closed cleanly), or null.</summary>

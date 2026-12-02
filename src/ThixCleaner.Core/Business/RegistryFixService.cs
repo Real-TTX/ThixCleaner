@@ -48,6 +48,11 @@ public static class RegistryFixService
         {
             return session.Complete(RunOutcome.Cancelled);
         }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
+        }
 
         return session.Complete();
     }

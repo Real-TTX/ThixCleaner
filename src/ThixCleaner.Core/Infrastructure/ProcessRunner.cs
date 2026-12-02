@@ -196,15 +196,16 @@ internal static class ProcessRunner
 
     /// <summary>
     /// The text of a program's output: UTF-16 (little endian) when it starts with its byte order mark or its first character has a zero high
-    /// byte, else UTF-8.
+    /// byte; UTF-8 when it is valid UTF-8; else (Windows) the code page of the console – schtasks, ipconfig and other tools of Windows write
+    /// that (850 on a German Windows: "Nächste Laufzeit", "C:\Users\Jürgen").
     /// </summary>
-    internal static string Decode(ReadOnlySpan<byte> bytes)
+    internal static string Decode(ReadOnlySpan<byte> bytes, int? oemCodePage = null)
     {
-        var encoding = Sniff(bytes, out var offset);
+        var encoding = Sniff(bytes, out var offset, oemCodePage);
         return encoding.GetString(bytes[offset..]);
     }
 
-    private static Encoding Sniff(ReadOnlySpan<byte> start, out int byteOrderMark)
+    private static Encoding Sniff(ReadOnlySpan<byte> start, out int byteOrderMark, int? oemCodePage = null)
     {
         if (start.Length >= 2 && start[0] == 0xFF && start[1] == 0xFE)
         {
@@ -219,8 +220,44 @@ internal static class ProcessRunner
         }
 
         byteOrderMark = 0;
-        return start.Length >= 2 && start[0] != 0 && start[1] == 0 ? Encoding.Unicode : Encoding.UTF8;
+        if (start.Length >= 2 && start[0] != 0 && start[1] == 0)
+        {
+            return Encoding.Unicode;
+        }
+
+        // the chunk may end in the middle of a character: only what lies before its last ASCII byte decides
+        var lastAscii = start.LastIndexOfAnyInRange((byte)0, (byte)0x7F);
+        var decided = lastAscii < 0 ? start : start[..(lastAscii + 1)];
+        if (System.Text.Unicode.Utf8.IsValid(decided))
+        {
+            return Encoding.UTF8;
+        }
+
+        return OemEncoding(oemCodePage) ?? Encoding.UTF8;
     }
+
+    /// <summary>The OEM code page of the console (Windows), null when it is UTF-8 or unknown.</summary>
+    private static Encoding? OemEncoding(int? codePage)
+    {
+        var page = codePage ?? (OperatingSystem.IsWindows() ? (int)GetOEMCP() : 0);
+        if (page is 0 or 65001)
+        {
+            return null;
+        }
+
+        try
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(page);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
 
     /// <summary>The full path of a program: the first of <paramref name="candidates"/> that exists, else the first one found in PATH, else null.</summary>
     public static string? Find(string name, params string[] candidates)

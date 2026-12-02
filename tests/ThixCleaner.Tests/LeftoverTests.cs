@@ -50,8 +50,9 @@ public sealed class LeftoverTests : IDisposable
         Assert.Equal([LeftoverArea.Preferences, LeftoverArea.Containers, LeftoverArea.SavedApplicationState], groups[0].Areas);
 
         // the scan asked Spotlight for each one not found in the Applications folders
-        Assert.Contains(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0] == "kMDItemCFBundleIdentifier == 'com.readdle.PDFExpert-Mac'");
-        Assert.DoesNotContain(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0].Contains("com.apple", StringComparison.Ordinal));
+        Assert.Contains(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0] == "kMDItemCFBundleIdentifier == 'com.readdle.PDFExpert-Mac'c");
+        Assert.DoesNotContain(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0].Contains("com.apple", StringComparison.Ordinal)
+                                                      && !call.Arguments[0].Contains(LeftoverService.SpotlightControlId, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -129,7 +130,7 @@ public sealed class LeftoverTests : IDisposable
     public async Task Spotlight_decides_for_apps_outside_the_Applications_folders_and_without_an_answer_nothing_is_a_leftover()
     {
         // a Mac with the leftovers of "com.vendor.Tool" and Spotlight answering as given (null: no Spotlight at all)
-        static void Mac(ProcessResult? spotlight)
+        static void Mac(ProcessResult? spotlight, bool indexed = true)
         {
             Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
             var support = Machine.Paths[KnownFolder.ApplicationSupport]!;
@@ -139,12 +140,17 @@ public sealed class LeftoverTests : IDisposable
             if (spotlight is not null)
             {
                 Commands.Answer("mdfind", CommandLine.Join([LeftoverService.SpotlightQuery("com.vendor.Tool")]), spotlight);
+                Commands.Answer("mdfind", CommandLine.Join([LeftoverService.SpotlightQuery(LeftoverService.SpotlightControlId)]),
+                    indexed ? new ProcessResult(0, "/System/Library/CoreServices/Finder.app\n", "") : new ProcessResult(0, "", ""));
             }
         }
 
         Mac(spotlight: null);
         Assert.Empty(await LeftoverService.ScanAsync());
         Mac(new ProcessResult(1, "", "Spotlight ist ausgeschaltet."));
+        Assert.Empty(await LeftoverService.ScanAsync());
+        // indexing switched off (mdutil -i off) or still running: mdfind "succeeds" with nothing – it finds not even the Finder, nothing is reported
+        Mac(new ProcessResult(0, "", ""), indexed: false);
         Assert.Empty(await LeftoverService.ScanAsync());
         Mac(new ProcessResult(0, "/Volumes/Apps/Tool.app\n", ""));
         Assert.Empty(await LeftoverService.ScanAsync());

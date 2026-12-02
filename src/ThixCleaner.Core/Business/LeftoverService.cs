@@ -68,6 +68,13 @@ public static partial class LeftoverService
     public static async Task<IReadOnlyList<LeftoverGroup>> ScanAsync(CancellationToken cancellationToken = default)
     {
         EnsureMacOS();
+        if (!await SpotlightAnswersAsync(cancellationToken).ConfigureAwait(false))
+        {
+            // Spotlight is off, still indexing or blind for this volume: "nothing found" would mean nothing – nothing is reported
+            Log.Warning("Spotlight does not answer (it finds not even the Finder): app leftovers are not reported");
+            return [];
+        }
+
         var installed = FindInstalledApps(cancellationToken);
         var groups = new List<LeftoverGroup>();
         foreach (var (bundleId, found) in Candidates(cancellationToken))
@@ -102,9 +109,75 @@ public static partial class LeftoverService
         return new LeftoverGroup { BundleId = id, Name = NameOf(id), Items = items };
     }
 
+    /// <summary>
+    /// The leftovers the uninstall of the app at <paramref name="bundlePath"/> takes: <see cref="ForBundle"/> without what belongs to another
+    /// installed app – an edition whose id begins with this one ("com.google.Chrome.canary" of "com.google.Chrome") with its helpers – and nothing
+    /// at all while another copy with the same id is installed (the data is shared).
+    /// </summary>
+    public static LeftoverGroup ForUninstall(string bundleId, string bundlePath)
+    {
+        var group = ForBundle(bundleId);
+        if (group.Items.Count == 0)
+        {
+            return group;
+        }
+
+        var others = InstalledBundles(CancellationToken.None).Where(bundle => !MachinePath.AreEqual(bundle.Path, bundlePath)).Select(bundle => bundle.Id).ToList();
+        if (others.Contains(group.BundleId, StringComparer.OrdinalIgnoreCase))
+        {
+            return group with { Items = [] };
+        }
+
+        var editions = others.Where(other => other.StartsWith(group.BundleId + ".", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (editions.Count == 0)
+        {
+            return group;
+        }
+
+        var ids = Entries(CancellationToken.None).GroupBy(entry => entry.Entry.Path, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(found => found.Key, found => found.First().Id, StringComparer.OrdinalIgnoreCase);
+        return group with
+        {
+            Items = [.. group.Items.Where(item => !ids.TryGetValue(item.Path, out var id)
+                                                  || id.Equals(group.BundleId, StringComparison.OrdinalIgnoreCase)
+                                                  || !editions.Any(edition => BelongsTo(id, edition)))],
+        };
+    }
+
+    /// <summary>The app bundles in /Applications and ~/Applications (one level of sub folders too) with their bundle ids.</summary>
+    private static List<(string Id, string Path)> InstalledBundles(CancellationToken cancellationToken)
+    {
+        var bundles = new List<(string Id, string Path)>();
+        void Collect(string folder, int depth)
+        {
+            foreach (var entry in ListOrNothing(folder).Where(entry => entry.IsFolder))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entry.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (BundleIdOf(entry.Path) is { } id)
+                    {
+                        bundles.Add((id, entry.Path));
+                    }
+                }
+                else if (depth > 1)
+                {
+                    Collect(entry.Path, depth - 1);
+                }
+            }
+        }
+
+        foreach (var folder in new[] { Machine.Paths[KnownFolder.Applications], Machine.Paths[KnownFolder.UserApplications] }.OfType<string>())
+        {
+            Collect(folder, 2);
+        }
+
+        return bundles;
+    }
+
     /// <summary>The pre-check of the confirmation.</summary>
     public static BackupPlan Plan(IEnumerable<LeftoverGroup> groups) =>
-        BackupService.Plan(groups.SelectMany(group => group.Items).Select(item => new BackupNeed(item.Bytes)));
+        BackupService.Plan(groups.SelectMany(group => group.Items).Select(item => new BackupNeed(item.Bytes, Divisible: item.IsFolder)));
 
     /// <summary>
     /// Removes the chosen groups (or the chosen items of them) in one run into the backup and returns it (completed). Each item is checked again
@@ -140,7 +213,7 @@ public static partial class LeftoverService
                     {
                         session.Skip(item.Path, reason, options with { Kind = item.IsFolder ? RunItemKind.Folder : RunItemKind.File });
                     }
-                    else if (Machine.Files.Info(item.Path) is { IsFolder: true })
+                    else if (Machine.Files.TryInfo(item.Path, out _) is { IsFolder: true })
                     {
                         session.RemoveFolder(item.Path, item.Root, options, cancellationToken);
                     }
@@ -155,6 +228,11 @@ public static partial class LeftoverService
         {
             return session.Complete(RunOutcome.Cancelled);
         }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
+        }
 
         return session.Complete();
     }
@@ -163,7 +241,7 @@ public static partial class LeftoverService
     public static Task<RevertResult> RevertAsync(Guid runId, CancellationToken cancellationToken = default) => RunRevert.AllAsync(runId, cancellationToken);
 
     /// <summary>The Spotlight query for a bundle id (the id is checked: letters, digits, ".", "-", "_" only).</summary>
-    internal static string SpotlightQuery(string bundleId) => $"kMDItemCFBundleIdentifier == '{bundleId}'";
+    internal static string SpotlightQuery(string bundleId) => $"kMDItemCFBundleIdentifier == '{bundleId}'c";
 
     /// <summary>A readable name of a bundle id: its last part, or the vendor when the last part is generic ("us.zoom.xos" → "Zoom").</summary>
     public static string NameOf(string bundleId)
@@ -398,6 +476,20 @@ public static partial class LeftoverService
         {
             return null;
         }
+    }
+
+    /// <summary>The control question: Spotlight finds the Finder (mdfind answers "nothing" also when indexing is off or still running).</summary>
+    internal const string SpotlightControlId = "com.apple.finder";
+
+    private static async Task<bool> SpotlightAnswersAsync(CancellationToken cancellationToken)
+    {
+        if (Machine.Commands.Find("mdfind") is null)
+        {
+            return false;
+        }
+
+        var result = await Machine.Commands.RunAsync("mdfind", [SpotlightQuery(SpotlightControlId)], cancellationToken: cancellationToken).ConfigureAwait(false);
+        return result.Succeeded && result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length > 0;
     }
 
     /// <summary>
