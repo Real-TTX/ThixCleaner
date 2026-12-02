@@ -415,8 +415,7 @@ public sealed class OverviewPage : UserControl, IPage
         _backupValue.Text = Ui.FormatSize(totals.BackupBytes);
         _backupDetail.Text = totals.RevertibleRuns == 0
             ? "Keine Sicherung belegt Platz."
-            : $"{Texts.Count(totals.RevertibleRuns, "Lauf lässt", "Läufe lassen")} sich rückgängig machen" +
-              (totals.NextExpiry is { } expiry ? $" · die nächste Sicherung läuft am {Texts.Until(expiry)} ab." : ".");
+            : $"{Texts.Count(totals.RevertibleRuns, "Lauf lässt", "Läufe lassen")} sich rückgängig machen{Texts.NextExpiry(totals)}.";
         _release.IsEnabled = totals.BackupBytes > 0;
     }
 

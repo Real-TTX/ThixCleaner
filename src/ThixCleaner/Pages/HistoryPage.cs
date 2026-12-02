@@ -296,8 +296,7 @@ public sealed class HistoryPage : UserControl, IPage
         _backupTile.Value = Ui.FormatSize(totals.BackupBytes);
         _backupTile.Detail = totals.RevertibleRuns == 0
             ? "Nichts zum Zurückholen"
-            : Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen") +
-              (totals.NextExpiry is { } expiry ? $" · die erste endet am {Texts.Until(expiry)}" : "");
+            : Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen") + Texts.NextExpiry(totals);
     }
 
     private CleanRun? Selected() => _table.SelectedItem as CleanRun;

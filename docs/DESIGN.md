@@ -53,9 +53,13 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or "Teilweise
   wiederhergestellt". While a run is reverted no pruning or deleting touches its backup. A recycle bin entry goes back only with its `$I`
   file (`HistoryService.WithCompanions`): chosen alone the `$I` file is refused, chosen with its `$R` file it comes along; the history names
-  such items by their original path ("Papierkorb · …").
+  such items by their original path ("Papierkorb · …"). The overview of a run and every question before a revert say these rules – only the
+  ones that apply to its items (`Texts.RevertRules`) – and until when the backup lasts; after it expired nothing comes back. "Rückgängig
+  machen" of Verlauf and "Letzten Lauf rückgängig machen" of the tray ask the same question (`Texts.RevertQuestion`: which run, what comes
+  back, what went without a backup).
 - **Retention**: backups expire after `BackupRetentionDays` (default 7) or when all backups together exceed `BackupMaxBytes` (default
-  10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept, and at the start of the app). A backup stops counting
+  10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept, at the start of the app and every hour in the tray
+  process's schedule, never while a run – also of another process – or a revert is in progress: `BackupService.PruneWhenIdle`). A backup stops counting
   before it is deleted: one that cannot be deleted completely (a file open) is no backup any more, never makes a newer one go in its place, and
   its rest goes at the next pruning. The space of a backed-up item is only free once its
   backup is gone: the UI says so ("1,8 GB bereinigt · 1,8 GB in der Sicherung bis 9.12.", `Texts.BackupLine`) and offers "Sicherung jetzt
@@ -67,7 +71,13 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   backed up and the user decides ("Ohne Sicherung fortfahren" / "Abbrechen"). Then a folder or a rule's root goes into the backup file by file
   while the limit lasts and only the rest goes without (an item of its own says so); a single file or an app bundle goes whole or not at all
   (`BackupNeed.Divisible`, `ItemOptions.KeepWhole`) – the plan counts it the same way. The limit is for the run itself: older backups are released
-  oldest first to make room (`BackupPlan.ReleasedBytes` tells how much). `BackupService.Plan(needs)` is this pre-check; the confirmed plan
+  oldest first to make room (`BackupPlan.ReleasedBytes` tells how much). **A backup never fills its drive**: the limit of a run is the smaller of
+  `BackupMaxBytes` and what the drive of the backup folder can take – its free space (`IFileSystem.DriveOf`) less 1 GB, 5 % of a small drive
+  (`BackupService.SpaceForBackup`; older backups released after the run do not count, they are still there during it). A shortfall of the drive
+  is answered like the limit (`BackupPlan.SpaceBytes`, `IsShortOfSpace`; the words name the drive – `Texts.DoesNotFit`, "… – auf „Windows (C:)“
+  sind nur noch 1,50 GB frei"), and the session's budget is the same, so also a run without a plan stops backing up there. The measure is
+  deliberately simple: what goes into the backup counts against the free space, also a move on the same drive (which takes no new space).
+  `BackupService.Plan(needs)` is this pre-check; the confirmed plan
   and the decision go into `BeginRun` (`RunStart.Plan`, `AllowWithoutBackup`). Without a plan (a scheduled run) re-creatable items go
   without a backup once the limit is reached and the others are skipped. Under the policy RequireBackup nothing is ever removed without a
   backup. A registry item keeps its data in the journal in every mode; whether it is "backed up" (revertible) follows the mode.
@@ -138,7 +148,8 @@ hide the class from all code in `ThixCleaner.Core.*`):
 - `IFileSystem` – `Info`, `List`, `Enumerate` (lazily, cancellable, pre-order, a link is an entry of kind `Link` and never entered, an
   unreadable folder goes to `onError`), `SizeOf`, `CreateFolder`, `MoveFile` (a file or a link; folders are moved file by file by
   `RunSession`), `CopyFile`, `DeleteFile` (a link as a link), `DeleteEmptyFolder`, `DeleteFolder` (links as links), read/write/append small
-  files, `Drives`, `FinalPath` (where a path really is). `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
+  files, `Drives`, `DriveOf` (the drive or volume of a path with its free space: Windows GetVolumePathName + GetDiskFreeSpaceEx, elsewhere
+  statvfs; in memory the deepest drive added; null when unknown), `FinalPath` (where a path really is). `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
   that may not even be looked at (`TryInfo` answers without throwing). `PhysicalFileSystem` (real: every reparse point of a folder is a link) and `MemoryFileSystem` (in memory:
   separator-agnostic, case-insensitive, files with size and optional content – without content a pattern of their size, the same
   `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`; used
@@ -253,7 +264,8 @@ its run). The app is not live yet: no migrations, schema version 1.
   admin rights, BackupMode: `EffectiveBackupMode`, `Ensure…`, `Can…`), `BackupService` (`Plan(needs)`, `BeginRun(RunStart)` →
   `RunSession`: `RemoveFile`, `RemoveFolder`, `RemoveRuleMatches`, `RemoveRule(cleaner, rule)`, `BackUpBeforeChange` (a database before
   SQL changes it), `RemoveRegistryValue`, `RemoveRegistryKey`, `SetRegistryValue`, `RecordCommand`, `RunCommandAsync`, `Record`, `Skip`,
-  `Update`, `Log`, `Complete`; `Prune`, `DeleteBackup`, `TotalBytes`, `FolderOf`, `ReadJournal`, `CloseInterruptedRuns`), `RevertService`
+  `Update`, `Log`, `Complete`; `SpaceForBackup`, `Prune`, `PruneWhenIdle`, `IsAnyRunActive`, `DeleteBackup`, `TotalBytes`, `FolderOf`,
+  `ReadJournal`, `CloseInterruptedRuns`), `RevertService`
   (`RevertRun`, `RevertItems`, `RevertElevatedAsync`, `CanRevert`, `FreeName`, `RegisterHandler(kind, …)` for a feature's own way back),
   `ElevationService` (`CreateJob(session, operations)`, `RunElevatedAsync(session, job)`, `ExecuteJobFile` = `--elevated-job`),
   `FileRules` (`Roots(rule)`, `Matches(rule, root)`), `HistoryService` (`Runs(query)`, `Get`, `Items(run[, query])`, `Devices`, `Totals`,
@@ -437,7 +449,9 @@ Details as built:
 - Global exclusions and the cookie keep list.
 - Schedule: the tray process runs a due profile (also missed ones after start-up, at most once), "Quiet" shows only a notification. A run
   that fails before it starts (a broken data folder) is told once ("Geplante Reinigung nicht gelaufen") and tried again at the next due
-  moment, not every minute; the other due profiles still run.
+  moment, not every minute; the other due profiles still run. While another run is in progress – in the window or in another ThixCleaner
+  process, "--clean" of a task (`BackupService.IsAnyRunActive`, the run's `running.lock`) – a due profile waits for the next minute (one quiet
+  line in the log); nothing is lost: it stays due, and "Bei der Anmeldung" stays pending for the profiles that have not run.
   Schedules belong to the profiles: Einstellungen › Zeitplan has none of its own – it holds this device's profile (`DefaultProfileId`), the
   smart cleaning with its threshold and the list of the profiles that run by themselves with a button to "Profile".
 - Smart cleaning: at most daily, a quick scan of the default profile; above the threshold a notification "1,2 GB können bereinigt werden".
@@ -498,7 +512,8 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
    goes back with its entry). The tile "Bereinigt" counts what was removed, as the summary does (not the skipped and failed items).
    The words: a **Lauf** is a run of any kind (Verlauf, Übersicht "Letzter Lauf", tray "Letzten Lauf rückgängig machen", "N Läufe lassen sich
    rückgängig machen"); **Reinigung** is a run of kind Clean and the page; a **Sicherung** is the backup of a run. Every backup deadline is
-   written one way, "bis 7.12." (`Texts.Until`), table dates as "12.11.2026" (`Ui.FormatDate`).
+   written one way, "bis 7.12." (`Texts.Until`), table dates as "12.11.2026" (`Ui.FormatDate`); the next expiry of all backups one way on the
+   overview, in Verlauf and in the settings: "· die nächste Sicherung läuft am 7.12. ab" (`Texts.NextExpiry`).
 10. **Profile** – list page + create/update page (tabs Allgemein | Bereiche | Eigene Ordner | Ausnahmen | Zeitplan) with delete.
 11. **Einstellungen** – tabs Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. Ausnahmen and
     Cookies are list + create/update with delete (CRUD rule).
@@ -509,8 +524,13 @@ actions below, left-aligned, one line, positive to negative, delete with a gap; 
 does not apply (Windows-only things on macOS and vice versa, the time of a schedule "Bei der Anmeldung"); cards keep their distance; colours
 only from MatDesktop's theme; several instances of a control on one page must work.
 
-Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzten Lauf rückgängig machen, ThixCleaner öffnen, Beenden.
-Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig"; a click opens the run in Verlauf).
+Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzten Lauf rückgängig machen (after the question of Verlauf's "Rückgängig
+machen", `ConfirmDialog`), ThixCleaner öffnen, Beenden. While a run is in progress – also in another ThixCleaner process – the state line says
+"Ein Lauf ist im Gange" and "Jetzt reinigen" / "Letzten Lauf rückgängig machen" are disabled (chosen from a menu opened before, they say why in a
+notification). Windows shows the menu of the last refresh, so the tray refreshes itself when a run of its process begins or ends (`DataEvents`)
+and looks every 30 seconds for a run of another process (`TrayIcon.WatchAsync`): the state never lags behind and never stays "im Gange".
+Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig" – the undo of the run just told, like the
+"Rückgängig machen" of a page's result, without a question; a click opens the run in Verlauf).
 
 ## Build structure and ownership
 

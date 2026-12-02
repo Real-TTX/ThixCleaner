@@ -78,6 +78,15 @@ public sealed class RunSession
     /// <summary>The helper's items as they happen (&lt;job&gt;.partial.json): a helper that dies half way still tells what it did.</summary>
     internal string? PartialFile { get; init; }
 
+    /// <summary>
+    /// The drive of the backups when its free space – not the limit of the settings – is what the budget is (the words of what did not fit name it);
+    /// null: the limit.
+    /// </summary>
+    internal string? FullDriveName { get; init; }
+
+    /// <summary>Why something did not fit into the backup any more: "die Grenze der Sicherung war erreicht" / "auf „C:“ war kein Platz mehr".</summary>
+    private string FullReason => FullDriveName is null ? "die Grenze der Sicherung war erreicht" : $"auf „{FullDriveName}“ war kein Platz mehr für die Sicherung";
+
     /// <summary>The exclusions this session honours.</summary>
     public RemovalRules Rules => _rules;
 
@@ -665,10 +674,12 @@ public sealed class RunSession
 
         if (!required && (recreatable || _start.AllowWithoutBackup))
         {
-            return new Decision(false, "Ohne Sicherung entfernt – die Grenze der Sicherung war erreicht.", null, OverLimit: true);
+            return new Decision(false, $"Ohne Sicherung entfernt – {FullReason}.", null, OverLimit: true);
         }
 
-        return new Decision(false, null, $"Nicht entfernt: die Sicherung hätte die Grenze von {GermanText.Size(_limit)} überschritten.");
+        return new Decision(false, null, FullDriveName is null
+            ? $"Nicht entfernt: die Sicherung hätte die Grenze von {GermanText.Size(_limit)} überschritten."
+            : $"Nicht entfernt: {FullReason}.");
     }
 
     /// <summary>The backup decision: back it up, the note when not, the reason to skip it, and whether it was the limit (not the mode).</summary>
@@ -957,7 +968,7 @@ public sealed class RunSession
                 Bytes = directBytes,
                 FileCount = directFiles,
                 Message = directFiles > 0
-                    ? "Ohne Sicherung entfernt – die Grenze der Sicherung war erreicht (der Rest dieses Ordners ist in der Sicherung)."
+                    ? $"Ohne Sicherung entfernt – {FullReason} (der Rest dieses Ordners ist in der Sicherung)."
                     : "In Verwendung übersprungen.",
             });
         }

@@ -85,7 +85,10 @@ internal static partial class Texts
         return run.BackedUpBytes > 0 ? $"{Ui.FormatSize(run.BackedUpBytes)} bis {Until(expiry)}" : $"bis {Until(expiry)}";
     }
 
-    /// <summary>What a run's backup means now (the overview of a run): what "Rückgängig machen" does, or why it is not possible.</summary>
+    /// <summary>
+    /// What a run's backup means now (the overview of a run): what "Rückgängig machen" does – until when, and the rules of the way back that apply to
+    /// its items (<see cref="RevertRules"/>) – or why it is not possible.
+    /// </summary>
     public static string RevertExplanation(CleanRun run)
     {
         if (run.IsRemote)
@@ -93,17 +96,90 @@ internal static partial class Texts
             return $"Dieser Lauf stammt von „{run.DeviceName}“. Über die Cloud kommt nur seine Zusammenfassung – ohne Dateipfade, ohne Elemente. Rückgängig machen geht nur dort.";
         }
 
+        var until = run.BackupExpiresAt is { } expiry
+            ? $" – bis {Until(expiry)}, dann läuft die Sicherung ab, und was noch darin liegt, kommt nicht mehr zurück"
+            : "";
         return run.BackupState switch
         {
             BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored =>
-                "„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück. Ist ein Platz inzwischen belegt, kommt die Datei " +
-                "daneben als „… (wiederhergestellt)“. Einzelne Elemente holst du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
+                $"„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{until}. Ist ein Platz inzwischen belegt, kommt die " +
+                $"Datei daneben als „… (wiederhergestellt)“.{RevertRules(HistoryService.Items(run.Id).Where(IsChoosable).ToList())} Einzelne Elemente holst " +
+                "du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
             BackupState.Restored => "Alles, was sich zurückholen ließ, ist wieder an seinem Platz. Das Protokoll sagt, was wohin kam.",
             BackupState.Expired => "Die Sicherung ist abgelaufen, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
             BackupState.Deleted => "Die Sicherung wurde gelöscht, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
             _ => "Dieser Lauf hatte keine Sicherung (Einstellung „Nichts sichern“, nur Caches oder Endgültiges wie ein geleerter DNS-Cache) – er lässt sich nicht rückgängig machen.",
         };
     }
+
+    /// <summary>
+    /// The question before a whole run goes back – "Rückgängig machen" of "Verlauf" and "Letzten Lauf rückgängig machen" of the tray ask the same: which
+    /// run, what comes back from the backup (and where, when its place is taken), the rules of the way back for the kinds of items in it, and what
+    /// does not come back (what went without a backup).
+    /// </summary>
+    public static string RevertQuestion(CleanRun run)
+    {
+        var items = HistoryService.Items(run.Id);
+        var back = items.Where(IsChoosable).ToList();
+        var gone = items.Count(item => item is { Outcome: RunItemOutcome.Removed, Revertible: false } && !HistoryService.IsCompanion(item));
+        return $"„{TitleOf(run)}“: {ComesBack(back)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." +
+               RevertRules(back) + (gone > 0 ? $" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {Count(gone, "Element", "Elemente")}." : "");
+    }
+
+    /// <summary>
+    /// What goes back, with the verb of its number: "1 Element (2 MB) kommt aus der Sicherung an seinen Platz zurück." / "4 Elemente (1,20 GB) kommen
+    /// aus der Sicherung an ihren Platz zurück."
+    /// </summary>
+    public static string ComesBack(IReadOnlyCollection<RunItem> items)
+    {
+        var size = Ui.FormatSize(items.Sum(item => item.Bytes));
+        return items.Count == 1
+            ? $"1 Element ({size}) kommt aus der Sicherung an seinen Platz zurück."
+            : $"{Count(items.Count, "Element", "Elemente")} ({size}) kommen aus der Sicherung an ihren Platz zurück.";
+    }
+
+    /// <summary>The notification after a revert: "1 Element von „…“ ist wieder da." / "4 Elemente von „…“ sind wieder da."</summary>
+    public static string AreBack(int count, CleanRun run) =>
+        $"{Count(count, "Element", "Elemente")} von „{TitleOf(run)}“ {(count == 1 ? "ist" : "sind")} wieder da.";
+
+    /// <summary>
+    /// The rules of the way back that apply to these items (docs/DESIGN.md › Revert), each only when such an item is there: a browser database gets the
+    /// removed rows back into the database as it is now (newer bookmarks and history stay; the browser closed), a registry value or key written again
+    /// since is never overwritten (that item fails), a recycle bin entry comes back only whole. Empty when none applies.
+    /// </summary>
+    public static string RevertRules(IReadOnlyCollection<RunItem> items)
+    {
+        var rules = new List<string>();
+        if (items.Any(item => item.Kind == RunItemKind.DatabaseRows))
+        {
+            rules.Add("Cookies und Browserverlauf kommen als Einträge in die Datenbank, wie sie jetzt ist – was der Browser seitdem gespeichert hat " +
+                      "(Lesezeichen, neuerer Verlauf), bleibt; der Browser muss dafür geschlossen sein.");
+        }
+
+        if (items.Any(item => RunSession.DataOf(item) is not null))
+        {
+            rules.Add("Ein Registry-Wert oder -Schlüssel, der seitdem neu geschrieben wurde, wird nie überschrieben – er bleibt, wie er jetzt ist, und " +
+                      $"das Element heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+        }
+
+        if (items.Any(item => HistoryService.OriginalPathOf(item) is not null))
+        {
+            rules.Add("Ein Eintrag des Papierkorbs kommt nur ganz zurück, mit seinen Angaben.");
+        }
+
+        return rules.Count == 0 ? "" : " " + string.Join(" ", rules);
+    }
+
+    /// <summary>An item that can still go back and that a person chooses (never the $I file of a recycle bin entry: it goes back with its entry).</summary>
+    public static bool IsChoosable(RunItem item) =>
+        item is { Revertible: true, Outcome: RunItemOutcome.Removed or RunItemOutcome.RestoreFailed } && !HistoryService.IsCompanion(item);
+
+    /// <summary>
+    /// When the next backup expires, written one way on every page (the overview, "Verlauf", the settings) after what the backups hold:
+    /// " · die nächste Sicherung läuft am 7.12. ab" (empty when no backup has a deadline).
+    /// </summary>
+    public static string NextExpiry(HistoryTotals totals) =>
+        totals.NextExpiry is { } expiry ? $" · die nächste Sicherung läuft am {Until(expiry)} ab" : "";
 
     /// <summary>
     /// How many elements a run removed – what "Bereinigt" counts, the same number as its summary: skipped and failed items are not, items put back
@@ -175,6 +251,24 @@ internal static partial class Texts
         var first = result.Items.First(item => item.Outcome == RunItemOutcome.RestoreFailed);
         return $"{Ui.FormatCount(restored)} wiederhergestellt, {Ui.FormatCount(result.Failed)} nicht – zum Beispiel „{NameOf(first).Name}“: {first.Message} " +
                "Die Elemente zeigen, was mit jedem geschah.";
+    }
+
+    /// <summary>
+    /// What of a plan does not fit into the backup and why – the limit of the settings or the free space of the drive of the backups (a backup never
+    /// fills it): "1,20 GB passen nicht mehr in die Sicherung (höchstens 10,0 GB)." / "… – auf „Windows (C:)“ sind nur noch 3,10 GB frei, und das
+    /// Laufwerk darf nicht volllaufen."
+    /// Every confirmation that offers "Ohne Sicherung fortfahren" says it with these words.
+    /// </summary>
+    public static string DoesNotFit(BackupPlan plan)
+    {
+        var over = $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung";
+        if (!plan.IsShortOfSpace)
+        {
+            return $"{over} (höchstens {Ui.FormatSize(plan.LimitBytes)}).";
+        }
+
+        var drive = plan.BackupDrive.Length > 0 ? $"„{plan.BackupDrive}“" : "dem Laufwerk der Sicherung";
+        return $"{over} – auf {drive} sind nur noch {Ui.FormatSize(plan.FreeBytes ?? 0)} frei, und das Laufwerk darf nicht volllaufen.";
     }
 
     /// <summary>The hint under a backup mode in the settings (what it means for the next clean).</summary>

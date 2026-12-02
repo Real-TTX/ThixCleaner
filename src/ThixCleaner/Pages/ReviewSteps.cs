@@ -49,12 +49,12 @@ internal static class ReviewSteps
         new Button { Content = new IconLabel { Icon = "alert", Text = "Ohne Sicherung fortfahren" } }.Themed("MatButton.Danger");
 
     /// <summary>
-    /// The note of a confirmation whose backup would exceed its limit: the choice "Ohne Sicherung fortfahren" only where the policy RequireBackup
-    /// allows it (the button is hidden otherwise).
+    /// The note of a confirmation whose backup would exceed its limit or the free space of its drive (<see cref="Texts.DoesNotFit"/>): the choice
+    /// "Ohne Sicherung fortfahren" only where the policy RequireBackup allows it (the button is hidden otherwise).
     /// </summary>
     public static string OverLimitNote(BackupPlan plan) => AccessGuard.CanRemoveWithoutBackup
-        ? $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung (höchstens {Ui.FormatSize(plan.LimitBytes)}). Ohne Sicherung fortfahren oder die Auswahl verkleinern?"
-        : $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung, und ein Administrator hat die Sicherung vorgeschrieben. Bitte die Auswahl verkleinern.";
+        ? $"{Texts.DoesNotFit(plan)} Ohne Sicherung fortfahren oder die Auswahl verkleinern?"
+        : $"{Texts.DoesNotFit(plan)} Ein Administrator hat die Sicherung vorgeschrieben – bitte die Auswahl verkleinern.";
 
     /// <summary>"Im Verlauf ansehen": the run of the page in its detail (without one the list of "Verlauf").</summary>
     public static void ShowInHistory(Control page, CleanRun? run)

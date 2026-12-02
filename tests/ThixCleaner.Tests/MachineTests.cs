@@ -378,6 +378,22 @@ public sealed class MachineTests : IDisposable
         }
     }
 
+    [Fact]
+    public void The_real_file_system_tells_the_drive_and_free_space_of_a_backup_folder_that_does_not_exist_yet()
+    {
+        // only read: the volume of the sandbox and its free space (GetVolumePathName + GetDiskFreeSpaceEx, elsewhere statvfs)
+        var files = new PhysicalFileSystem();
+        var drive = files.DriveOf(Path.Combine(_data.Sandbox, "ThixCleaner", "backups"));
+        Assert.NotNull(drive);
+        Assert.True(MachinePath.IsAtOrInside(_data.Sandbox, drive.Root), drive.Root);
+        Assert.InRange(drive.FreeBytes, 1, drive.TotalBytes);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(Path.GetPathRoot(_data.Sandbox), drive.Root, ignoreCase: true);
+            Assert.Contains(files.Drives(), candidate => MachinePath.AreEqual(candidate.Root, drive.Root));
+        }
+    }
+
     /// <summary>Real files: the machine is this system's with its folders below the sandbox (never this computer's own folders).</summary>
     private string UseSandbox()
     {

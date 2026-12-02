@@ -250,13 +250,14 @@ public sealed class RunDetailView : UserControl
             return;
         }
 
-        var revertible = HistoryService.Items(run.Id).Where(IsRevertible).ToList();
-        var question = new Confirmation("Lauf rückgängig machen?",
-            $"{Texts.Count(revertible.Count, "Element", "Elemente")} ({Ui.FormatSize(revertible.Sum(item => item.Bytes))}) kommen aus der Sicherung an ihren Platz " +
-            "zurück. Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt. Was ohne Sicherung entfernt wurde, bleibt weg.",
-            "Rückgängig machen");
-        await RevertAsync(question, () => RevertService.RevertRun(run.Id));
+        await RevertAsync(RevertQuestion(run), () => RevertService.RevertRun(run.Id));
     }
+
+    /// <summary>
+    /// The question before a whole run goes back (<see cref="Texts.RevertQuestion"/>): what comes back, what cannot. The tray's "Letzten Lauf rückgängig
+    /// machen" asks the same.
+    /// </summary>
+    public static Confirmation RevertQuestion(CleanRun run) => new("Lauf rückgängig machen?", Texts.RevertQuestion(run), "Rückgängig machen");
 
     /// <summary>"Ausgewählte wiederherstellen": the checked items go back (after the question); each shows its outcome.</summary>
     public async Task RestoreCheckedAsync()
@@ -268,8 +269,7 @@ public sealed class RunDetailView : UserControl
 
         var chosen = HistoryService.Items(run.Id).Where(item => _checked.Contains(item.Id)).ToList();
         var question = new Confirmation("Ausgewählte wiederherstellen?",
-            $"{Texts.Count(chosen.Count, "Element", "Elemente")} ({Ui.FormatSize(chosen.Sum(item => item.Bytes))}) kommen aus der Sicherung an ihren Platz zurück. " +
-            "Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt.",
+            $"{Texts.ComesBack(chosen)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." + Texts.RevertRules(chosen),
             "Wiederherstellen");
         var ids = _checked.ToList();
         await RevertAsync(question, () => RevertService.RevertItems(run.Id, ids));
@@ -354,8 +354,7 @@ public sealed class RunDetailView : UserControl
     private static RunItem Item(object row) => (RunItem)row;
 
     /// <summary>An item the person can choose to put back – never the $I file of a recycle bin entry: it goes back with its entry.</summary>
-    private static bool IsRevertible(RunItem item) =>
-        item is { Revertible: true, Outcome: RunItemOutcome.Removed or RunItemOutcome.RestoreFailed } && !HistoryService.IsCompanion(item);
+    private static bool IsRevertible(RunItem item) => Texts.IsChoosable(item);
 
     private bool CanRevert => _run is { } run && RevertService.CanRevert(run) && !_busy;
 

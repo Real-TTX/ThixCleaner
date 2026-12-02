@@ -114,6 +114,12 @@ public interface IFileSystem
     IReadOnlyList<DriveSpace> Drives();
 
     /// <summary>
+    /// The drive or volume that holds the path (it need not exist yet: its nearest folder counts), with its size and the space free for new files –
+    /// the backup's pre-check never fills the drive of the backups. Null when it cannot be told (the default: an implementation without drives).
+    /// </summary>
+    DriveSpace? DriveOf(string path) => null;
+
+    /// <summary>
     /// Where the path really is, with every link, subst drive, short name and alias on the way resolved (null when it cannot be resolved). The
     /// default (an implementation without links) is the path itself.
     /// </summary>

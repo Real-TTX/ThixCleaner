@@ -1,5 +1,6 @@
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using MatDesktop;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
@@ -11,19 +12,34 @@ namespace ThixCleaner.Tray;
 /// The icon in the notification area (Windows) or the menu bar (macOS), with MatDesktop's tray (TRAY-01 … TRAY-04): the menu in the order of
 /// every Mat tray – "ThixCleaner 1.0.0", the state in words, "ThixCleaner öffnen", ThixCleaner's own items, "Update installieren …" while one
 /// waits, "Beenden". The own items of docs/DESIGN.md: "Zustand prüfen" (the overview checks), "Jetzt reinigen" (the profile of this device, with the
-/// notification and its "Rückgängig"), "Letzten Lauf rückgängig machen" (<see cref="Update"/>). Windows: a left click opens the window, the right
-/// button the menu; macOS: every click opens the menu.
+/// notification and its "Rückgängig"), "Letzten Lauf rückgängig machen" (after the question of "Verlauf": what comes back, what cannot). While a run
+/// is in progress – in this process or in another ThixCleaner process ("--clean" of a task) – the state says so and both wait (<see cref="Update"/>).
+/// Windows builds the menu only at a refresh (MatTray), so the tray refreshes itself when a run of this process begins or ends (DataEvents) and
+/// looks for a run of another process every <see cref="WatchInterval"/> (<see cref="WatchAsync"/>).
+/// Windows: a left click opens the window, the right button the menu; macOS: every click opens the menu.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
+    /// <summary>The words of a clean or revert that waits for the run in progress.</summary>
+    public const string RunInProgress = "ThixCleaner reinigt oder ändert gerade etwas (im Fenster, nach Zeitplan oder über die Befehlszeile). Bitte warte, bis das fertig ist.";
+
+    /// <summary>How often the tray looks whether a run of another ThixCleaner process began or ended (its state and items follow it).</summary>
+    public static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(30);
+
     private readonly App _app;
     private readonly MatTrayMenu _menu;
     private readonly MatTray _tray;
+    private readonly DispatcherTimer _watch = new() { Interval = WatchInterval };
     private bool _updateAvailable;
+    private bool _shownBusy;
+    private bool _disposed;
+    private int _refreshPosted;
 
     public TrayIcon(App app)
     {
         _app = app;
+        Confirm = question => Dialogs.ConfirmDialog.AskAsync(_app.IsMainWindowShown ? _app.MainWindow : null, question.Title, question.Message, question.ConfirmText,
+            question.IsDestructive);
         _menu = new MatTrayMenu(AppInfo.ProductName, AppInfo.Version, () => _app.ExitApplication())
         {
             Open = () => _app.ShowMainWindow(),
@@ -31,13 +47,25 @@ internal sealed class TrayIcon : IDisposable
         Update();
         _tray = new MatTray(app, _menu, Mark());
         _tray.MenuOpening += (_, _) => Update();
+        DataEvents.Changed += OnDataChanged;
+        _watch.Tick += (_, _) => _ = WatchAsync();
+        _watch.Start();
     }
 
     /// <summary>The model of the menu (MatTray builds the menu from it).</summary>
     public MatTrayMenu Menu => _menu;
 
+    /// <summary>The menu as the system shows it now – on Windows the one of the last refresh (tests).</summary>
+    internal Avalonia.Controls.NativeMenu ShownMenu => _tray.NativeMenu;
+
+    /// <summary>Asks before a clean or a revert of the tray (the general dialog; tests answer themselves and read the question).</summary>
+    public Func<Pages.Confirmation, Task<bool>> Confirm { get; set; }
+
     /// <summary>The state of the tray: ready (the green dot). The features say more (junk found, a run going on).</summary>
     public static MatState State => MatState.Custom("Bereit", "--mat-success", MatStateMark.None);
+
+    /// <summary>The state while a run is in progress (here or in another ThixCleaner process): "Jetzt reinigen" and the revert wait for it.</summary>
+    public static MatState Busy => MatState.Custom("Ein Lauf ist im Gange", "--mat-info", MatStateMark.Dot);
 
     /// <summary>The mark the tray icons are drawn from: the logo on Windows, the template image (black on transparent) on macOS.</summary>
     public static Bitmap Mark(bool? template = null) =>
@@ -53,18 +81,87 @@ internal sealed class TrayIcon : IDisposable
     public void ShowNotification(string title, string text, bool isWarning = false, Action<MainWindow>? navigate = null) =>
         MatNotification.Show(title, text, isWarning, () => _app.ShowMainWindow(navigate));
 
-    public void Dispose() => _tray.Dispose();
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _watch.Stop();
+        DataEvents.Changed -= OnDataChanged;
+        _tray.Dispose();
+    }
+
+    /// <summary>
+    /// A run of another ThixCleaner process ("--clean" of a task) began or ended since the menu was built: the menu is built again (Windows shows
+    /// what the last refresh built). Nothing happens while the state shown is still right.
+    /// </summary>
+    internal async Task WatchAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool busy;
+        try
+        {
+            busy = _cleaning || _reverting || await Task.Run(BackupService.IsAnyRunActive);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Log.Warning($"The tray could not look for runs in progress: {exception.Message}");
+            return;
+        }
+
+        if (busy != _shownBusy)
+        {
+            Refresh();
+        }
+    }
+
+    /// <summary>
+    /// A run of this process began or ended, or its backup changed: the state and the items follow (on the UI thread; many changes at once – all
+    /// backups deleted – refresh once).
+    /// </summary>
+    private void OnDataChanged(object? sender, DataChange change)
+    {
+        if (change.Kind != EntityKind.Run || change.IsRemote || Interlocked.Exchange(ref _refreshPosted, 1) == 1)
+        {
+            return;
+        }
+
+        Ui.Post(() =>
+        {
+            Interlocked.Exchange(ref _refreshPosted, 0);
+            Refresh();
+        });
+    }
 
     private void Refresh()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         Update();
         _tray.Refresh();
     }
 
-    /// <summary>The model: the state, ThixCleaner's own items and whether an update waits.</summary>
-    private void Update()
+    /// <summary>
+    /// The model: the state, ThixCleaner's own items and whether an update waits. While a run is in progress (<see cref="BackupService.IsAnyRunActive"/>:
+    /// also "--clean" in another process) the state says "Ein Lauf ist im Gange" and "Jetzt reinigen" / "Letzten Lauf rückgängig machen" wait (disabled);
+    /// the menu is built again each time it opens (macOS), when a run of this process begins or ends and when <see cref="WatchAsync"/> sees a run of
+    /// another process begin or end.
+    /// </summary>
+    internal void Update()
     {
-        _menu.State = State;
+        var busy = _cleaning || _reverting || BackupService.IsAnyRunActive();
+        _shownBusy = busy;
+        _menu.State = busy ? Busy : State;
         _menu.InstallUpdate = _updateAvailable ? () => _app.ShowMainWindow(window => window.ShowSettings(Pages.SettingsPage.UpdatesTab)) : null;
         _menu.ClearOwn();
         _menu.AddOwn("Zustand prüfen", () => _app.ShowMainWindow(window =>
@@ -72,20 +169,30 @@ internal sealed class TrayIcon : IDisposable
             window.ShowOverview();
             window.OverviewPage.StartCheck();
         }));
-        _menu.AddOwn(_cleaning ? "Reinigt …" : "Jetzt reinigen", () => _ = CleanNowAsync(), enabled: !_cleaning);
-        _menu.AddOwn("Letzten Lauf rückgängig machen", RevertLast, enabled: !_cleaning && HistoryService.LastRevertibleRun() is not null);
+        _menu.AddOwn(_cleaning ? "Reinigt …" : "Jetzt reinigen", () => _ = CleanNowAsync(), enabled: !busy);
+        _menu.AddOwn("Letzten Lauf rückgängig machen", () => _ = RevertLastAsync(), enabled: !busy && HistoryService.LastRevertibleRun() is not null);
     }
 
     private bool _cleaning;
+    private bool _reverting;
 
     /// <summary>
-    /// "Jetzt reinigen": the profile of this device (default "Standard") – analysed, confirmed when the setting asks for it, cleaned through one run
-    /// (trigger "Infobereich" / "Menüleiste"); then the notification with "Rückgängig".
+    /// "Jetzt reinigen": the profile of this device (default "Standard") – analysed, confirmed when the setting asks for it or the backup does not fit
+    /// (its limit or the free space of its drive: "Ohne Sicherung fortfahren" only without the policy RequireBackup), cleaned through one run
+    /// (trigger "Infobereich" / "Menüleiste"); then the notification with "Rückgängig". While another run is in progress it waits (a notification
+    /// says so) – also when one started during the analysis.
     /// </summary>
-    private async Task CleanNowAsync()
+    internal async Task CleanNowAsync()
     {
-        if (_cleaning)
+        if (_cleaning || _reverting)
         {
+            return;
+        }
+
+        if (BackupService.IsAnyRunActive())
+        {
+            ShowNotification("Nicht bereinigt", RunInProgress, isWarning: true);
+            Refresh();
             return;
         }
 
@@ -102,21 +209,29 @@ internal sealed class TrayIcon : IDisposable
                 return;
             }
 
-            var allowWithoutBackup = false;
-            if (SettingsService.Get().ConfirmBeforeCleaning || preview.Plan.NeedsDecision)
+            var decision = preview.Plan.NeedsDecision;
+            if (decision && !AccessGuard.CanRemoveWithoutBackup)
             {
-                var question = CleanNowQuestion(profile.Name, preview);
-                var confirmed = await Dialogs.ConfirmDialog.AskAsync(_app.IsMainWindowShown ? _app.MainWindow : null, "Jetzt reinigen?", question,
-                    preview.Plan.NeedsDecision ? "Ohne Sicherung fortfahren" : "Reinigen", isDestructive: preview.Plan.NeedsDecision);
-                if (!confirmed || preview.Plan.NeedsDecision && !AccessGuard.CanRemoveWithoutBackup)
-                {
-                    return;
-                }
-
-                allowWithoutBackup = preview.Plan.NeedsDecision;
+                // RequireBackup: there is no "Ohne Sicherung fortfahren" – only a smaller choice in the window
+                ShowNotification("Nicht bereinigt", $"{Texts.DoesNotFit(preview.Plan)} Ein Administrator hat die Sicherung vorgeschrieben – bitte im Fenster weniger auswählen.",
+                    isWarning: true, navigate: window => window.Show(Section.Clean));
+                return;
             }
 
-            var result = await CleanService.CleanAsync(scan, new CleanOptions { Trigger = RunTrigger.Tray, Plan = preview.Plan, AllowWithoutBackup = allowWithoutBackup });
+            if ((SettingsService.Get().ConfirmBeforeCleaning || decision)
+                && !await Confirm(new Pages.Confirmation("Jetzt reinigen?", CleanNowQuestion(profile.Name, preview),
+                    decision ? "Ohne Sicherung fortfahren" : "Reinigen", IsDestructive: decision)))
+            {
+                return;
+            }
+
+            if (BackupService.IsAnyRunActive())
+            {
+                ShowNotification("Nicht bereinigt", RunInProgress, isWarning: true);
+                return;
+            }
+
+            var result = await CleanService.CleanAsync(scan, new CleanOptions { Trigger = RunTrigger.Tray, Plan = preview.Plan, AllowWithoutBackup = decision });
             Scheduler.NotifyCleaned(_app, result.Run);
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException or OperationCanceledException)
@@ -131,22 +246,56 @@ internal sealed class TrayIcon : IDisposable
     }
 
     /// <summary>
-    /// The question of "Jetzt reinigen": what goes, the backup line of the confirmation and – as on the sheet of "Reinigung" – what is "Endgültig"
-    /// and what is skipped.
+    /// The question of "Jetzt reinigen": what goes, the backup line of the confirmation and – as on the sheet of "Reinigung" – what is "Endgültig",
+    /// what does not fit into the backup (its limit or the free space of its drive) and what is skipped.
     /// </summary>
     internal static string CleanNowQuestion(string profileName, CleanPreview preview) =>
         $"Das Profil „{profileName}“ entfernt {Ui.FormatSize(preview.Bytes)}. {Texts.BackupOf(preview)}" +
         (preview.Final.Count > 0 && Texts.BacksUp(preview) ? $" Endgültig – lässt sich nicht zurückholen: {Texts.NamesOf(preview.Final)}." : "") +
+        (preview.Plan.NeedsDecision ? $" {Texts.DoesNotFit(preview.Plan)} Ohne Sicherung fortfahren?" : "") +
         (preview.Skipped.Count > 0 ? $" Übersprungen wird: {Texts.NamesOf(preview.Skipped)}." : "");
 
-    /// <summary>"Letzten Lauf rückgängig machen": the newest run of this device whose backup is still there.</summary>
-    private void RevertLast()
+    /// <summary>
+    /// "Letzten Lauf rückgängig machen": the newest run of this device whose backup is still there – after the same question as "Rückgängig machen" in
+    /// "Verlauf" (which run, what comes back, what cannot: <see cref="Pages.RunDetailView.RevertQuestion"/>). Not while another run is in progress.
+    /// </summary>
+    internal async Task RevertLastAsync()
     {
-        if (HistoryService.LastRevertibleRun() is { } run)
+        if (_reverting || HistoryService.LastRevertibleRun() is not { } run)
         {
-            Scheduler.Revert(_app, run);
+            Refresh();
+            return;
         }
 
+        if (BackupService.IsAnyRunActive())
+        {
+            ShowNotification("Nicht rückgängig gemacht", RunInProgress, isWarning: true);
+            Refresh();
+            return;
+        }
+
+        _reverting = true;
         Refresh();
+        try
+        {
+            if (!await Confirm(Pages.RunDetailView.RevertQuestion(run)))
+            {
+                return;
+            }
+
+            // the run may have changed while the question was open (its backup released, another run started)
+            if (BackupService.IsAnyRunActive())
+            {
+                ShowNotification("Nicht rückgängig gemacht", RunInProgress, isWarning: true);
+                return;
+            }
+
+            Scheduler.Revert(_app, HistoryService.Get(run.Id) ?? run);
+        }
+        finally
+        {
+            _reverting = false;
+            Refresh();
+        }
     }
 }
