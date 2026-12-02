@@ -7,8 +7,9 @@ namespace ThixCleaner.Core.Business;
 
 /// <summary>
 /// "Rückgängig machen": a whole run or chosen items go back (docs/DESIGN.md › Revert). Files and folders move back from the backup to their
-/// place – when the place is taken now, next to it as "name (wiederhergestellt).ext"; a copy of a database replaces the changed file (the program
-/// must be closed); registry values and keys are written back as they were. Each item reports Restored or RestoreFailed with the reason; the run
+/// place – when the place is taken now, next to it as "name (wiederhergestellt).ext"; the rows a clean removed from a browser database go back
+/// into the database as it is now (never swapped back; the browser must be closed and closed cleanly); registry values and keys are written back
+/// only while the place is as the change left it. Each item reports Restored or RestoreFailed with the reason; the run
 /// becomes "Wiederhergestellt" or "Teilweise wiederhergestellt". Items that need administrator rights are named in
 /// <see cref="RevertResult.NeedsAdmin"/> and go back through <see cref="RevertElevatedAsync"/>.
 ///

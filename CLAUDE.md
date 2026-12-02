@@ -20,7 +20,7 @@ RunSession, RevertService, ElevationService, HistoryService, the profile / exclu
 and the **features** on top of it: the complete cleaner catalog with analysis and clean, the health check, the schedule and the command
 line (area "clean"), Verlauf, Profile and the settings of the cleaning (area "history"), Registry and App-Reste ("registry"), Autostart,
 Programme and Software-Updates ("startup"), Speicher and Duplikate ("disk"). macOS code is built and tested on the macOS demo computer
-and in CI; it has not been tried on a real Mac yet.
+and in CI; it has not been tried on a real Mac yet. What really remains is listed under **Open points** at the end.
 
 Stack: **.NET 10**, C#. Desktop: **Avalonia 11.3** with **MatDesktop** (the desktop toolkit of MatDesign: Fluent in the colours of the tokens,
 title bar, menu, tray, setup window), **AvaloniaEdit 11.4** (LogView: protocols and program output), SQLite (Microsoft.Data.Sqlite). The app
@@ -55,7 +55,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles on real files – a folder
   swapped for a link leads nowhere; the drive and free space of a folder not made yet), `BackupTests` (every SafetyGuard rule – also device
   paths, local admin shares and links above a chosen folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
-  backup's drive (a shortfall answered like the limit, also by a run without a plan; 1 GB or 5 % stays free), pruning (a failed
+  backup's drive (a shortfall answered like the limit, also by a run without a plan and by the elevated helper's part, the drive named;
+  1 GB or 5 % stays free), pruning (a failed
   release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed; the kinds .NET cannot read raw
   into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed, such a value never removed,
@@ -132,7 +133,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   version 1.0.0, computer ANNA-PC (on a Mac: "Annas MacBook Pro"): `setup-*`, the scenes of the pages (`main-overview` (after a check),
   `main-clean` (tree + results), `main-clean-confirm`, `main-clean-done`, `main-registry`, `main-registry-confirm`, `main-leftovers`,
   `main-leftovers-confirm` (both on every host: a page of the other system is drawn on that system's demo computer, `ReviewSteps.OnDemoOf`),
-  `main-startup`, `main-startup-entry`, `main-programs`, `main-program`, `main-software-updates`, `main-disk` (drives), `main-disk-scanning`,
+  `main-startup`, `main-startup-entry`, `main-startup-package` (the startup task of the new Teams, a packaged app; on a Mac the login item
+  of Spotify), `main-programs`, `main-program`, `main-software-updates`, `main-disk` (drives), `main-disk-scanning`,
   `main-disk-result`, `main-disk-files`, `main-duplicates-search`, `main-duplicates`, `main-history`, `main-run`, `main-run-items`,
   `main-run-protocol`, `main-profiles`, `main-profile`, `main-settings`, `main-settings-backup`, `main-settings-exclusions`,
   `main-settings-cookies`, `main-settings-schedule`, `main-cloud`, `main-cloud-code`, `main-updates`, `main-about`, `main-folded`), `toast`,
@@ -363,3 +365,22 @@ file, one test file per area.
   way of a later call – but each call still takes a path. A process of the user that swaps a folder above the item it may write (its home, /Applications for an
   administrator, the backup's own items/) at exactly that moment could still redirect one call. Closing it needs fchownat / fchmodat / renameat
   relative to a folder opened with O_NOFOLLOW whose path was checked (F_GETPATH).
+- **Smaller macOS points:** Speicher and Duplikate revert only as the user – an item that needs the helper (of root) shows "nicht – siehe
+  Verlauf", and Verlauf asks for the rights. A rule's item in a folder of root goes to the helper even when every file in it is the user's (one
+  password prompt more). `MacOwnership.Load` opens the record by path after checking it (a FIFO swapped in at that moment could block the
+  helper). An entry whose owner cannot be read when the record is taken (uid nobody, or lstat and .NET disagree) counts as having the top's owner.
+- **Windows registry, raw kinds:** the raw write-back (RegSetValueEx of `RegistryKind.Raw`) is tested only with `MemoryRegistry` – nothing may
+  be written to this computer; the raw read side was checked read-only. A DWORD or QWORD shorter than its size is written back at full size
+  (kept as its number on purpose: the registry cleaner checks numbers such as SystemComponent=1). A key that is itself a registry link is not
+  detected (no place the features delete holds one).
+- **Packaged startup tasks:** only `State` is written, not `UserEnabledStartupOnce` (Windows Settings also sets it when the person enables a
+  task). A Get-AppxPackage output that is no JSON (PowerShell in Constrained Language Mode) gives an empty list without a note. A revert
+  compares the value as it is now: a value changed and set back to the same since (State 1 → 2 → 1) is not seen as changed.
+- **Runs side by side:** the schedule checks for another run before its analysis, not atomically in `BeginRun` (`--clean` checks the same
+  way): a clean started in the window during a scheduled analysis can run at the same time – both journaled and backed up, but their budgets
+  could together exceed the room of the drive when the backup lies on another volume. Reverts belong to their process: the schedule does not
+  see a revert of Verlauf or the toast (one waiting at the UAC prompt), Verlauf's revert and the toast's "Rückgängig" do not check for an
+  active run, `RevertElevatedAsync` relies on its callers' check, and `--clean` prunes before its own check and cannot see a revert in the
+  tray process (`Prune` also re-reads nothing between choosing and releasing). Closing this needs an exclusive `BeginRun` / `BeginRevert`
+  across processes.
+- **Taste:** with BackupMode None the protocol line can still name the drive's room.

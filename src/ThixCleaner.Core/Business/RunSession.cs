@@ -616,6 +616,7 @@ public sealed class RunSession
             new RemovalRules(job.Exclusions, job.ExcludePatterns), persist: false, job.RecreatableWithoutBackup)
         {
             PartialFile = ElevationService.PartialFileOf(job),
+            FullDriveName = job.BackupDriveName,
         };
     }
 
@@ -626,6 +627,7 @@ public sealed class RunSession
         BackupFolder = BackupFolder,
         Mode = Mode,
         BackupBudget = BackupBudgetLeft,
+        BackupDriveName = FullDriveName,
         AllowWithoutBackup = _start.AllowWithoutBackup,
         RecreatableWithoutBackup = _recreatableWithoutBackup,
         Exclusions = [.. _rules.Exclusions],

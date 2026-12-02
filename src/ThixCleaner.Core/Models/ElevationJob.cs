@@ -95,6 +95,12 @@ public sealed record ElevationJob
     /// <summary>What may still go into the backup (bytes).</summary>
     public long BackupBudget { get; init; }
 
+    /// <summary>
+    /// The drive of the backups when its free space, not the limit of the settings, is the budget: the helper's words of what did not fit name
+    /// it as the run's own do. Null: the limit.
+    /// </summary>
+    public string? BackupDriveName { get; init; }
+
     public bool AllowWithoutBackup { get; init; }
 
     public bool RecreatableWithoutBackup { get; init; }

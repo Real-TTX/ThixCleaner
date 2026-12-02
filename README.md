@@ -25,6 +25,10 @@ Sicherung, damit du es zurückholen kannst.**
 |---|---|
 | ![Verwaiste Einträge nach Art gruppiert, mit Risiko und Rechten](docs/images/main-registry-light.png) | ![Was beim Anmelden mitstartet, mit Quelle, Auswirkung und Status](docs/images/main-startup-dark.png) |
 
+| Autostart einer App aus einem Paket | Programme |
+|---|---|
+| ![Die Startaufgabe des neuen Teams: Paket, Startaufgabe, Status – nur „Deaktivieren“, nie „Löschen“](docs/images/main-startup-package-light.png) | ![Die installierten Programme mit Version, Herausgeber, Größe und Datum](docs/images/main-programs-light.png) |
+
 | Speicher | Einstellungen › Reinigung & Sicherung |
 |---|---|
 | ![Was den Platz belegt, nach Art](docs/images/main-disk-result-dark.png) | ![Was in die Sicherung kommt, wie lange und wie groß](docs/images/main-settings-backup-light.png) |
@@ -107,8 +111,8 @@ Reinigungen deiner anderen Geräte.
 
 - **Verlauf, Sicherung, Rückgängig:** jede Reinigung ist ein Lauf mit seinen Elementen und einem Protokoll. Dateien werden in die Sicherung
   verschoben, Registry-Werte vorher exportiert. Sicherungen laufen nach 7 Tagen oder ab 10 GB ab (einstellbar) und füllen nie ihr
-  Laufwerk: was dort keinen Platz mehr hat (1 GB, auf einem kleinen Laufwerk 5 %, bleibt frei), behandelt die Frage wie die Grenze und nennt das Laufwerk. Vor jeder
-  Aktion steht, ob sie sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“).
+  Laufwerk: was dort keinen Platz mehr hat (1 GB, auf einem kleinen Laufwerk 5 %, bleibt frei), behandelt die Frage wie die Grenze und
+  nennt das Laufwerk. Vor jeder Aktion steht, ob sie sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“).
 - **Kein Lauf wird mittendrin abgeschnitten:** ein Update wartet, bis er fertig ist; „Beenden“ wartet, bis der Lauf sauber zu Ende ist (ein
   Lauf des Zeitplans endet dann als „Abgebrochen“). Stürzt ThixCleaner doch ab, schließt der nächste Start den Lauf als „Abgebrochen“ – mit
   allem, was schon in der Sicherung liegt, auch dem Teil des Hilfsprozesses mit Administratorrechten.
@@ -238,3 +242,16 @@ dotnet run --project src/ThixCleaner
   und wieder einschalten – der Schalter steht sonst auf „an“, wirkt aber nicht mehr. Beim Wechsel von ad hoc auf das Zertifikat fragt
   macOS die Erlaubnisse einmal neu ab.
 - Windows: Setup und Exe sind nicht signiert. SmartScreen kann beim ersten Start nachfragen.
+
+## Offene Punkte
+
+Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
+
+- **Ein echter Mac fehlt noch:** Besitzer und Rechte, die eine App von root beim Rückgängigmachen zurückbekommt, sind nur auf dem Demo-Mac
+  und in der CI geprüft. Der Hilfsprozess arbeitet auf dem Mac mit Pfaden (jeder direkt vorher geprüft), noch nicht mit geöffneten Ordnern.
+  Speicher und Duplikate holen eine App von root nicht selbst zurück – das macht der Verlauf mit Administratorrechten.
+- **Registry:** Werte, die .NET nicht lesen kann, werden roh zurückgeschrieben – das ist nur im Speicher getestet, denn auf diesem Computer
+  wird nichts geschrieben.
+- **Apps aus Paketen:** ThixCleaner schreibt nur ihren Zustand „State“, nicht `UserEnabledStartupOnce` wie die Windows-Einstellungen.
+- **Läufe nebeneinander:** der Zeitplan prüft vor seiner Analyse, ob gerade ein anderer Lauf läuft, nicht erst beim Start; ein Rückgängigmachen
+  im Fenster sieht er nicht. Beides ist im Verlauf und in der Sicherung, nichts geht verloren.

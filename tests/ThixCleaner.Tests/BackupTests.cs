@@ -248,6 +248,8 @@ public sealed class BackupTests : IDisposable
         Assert.EndsWith("passen nicht mehr in die Sicherung – auf „Windows (C:)“ sind nur noch 1,50 GB frei, und das Laufwerk darf nicht volllaufen.",
             Texts.DoesNotFit(plan), StringComparison.Ordinal);
         Assert.Contains("Ohne Sicherung fortfahren", Pages.ReviewSteps.OverLimitNote(plan), StringComparison.Ordinal);
+        Assert.Equal("Laufwerk der Sicherung voll", Pages.ReviewSteps.OverLimitTitle(plan));
+        Assert.Equal("Sicherung voll", Pages.ReviewSteps.OverLimitTitle(plan with { SpaceBytes = null }));
 
         // the run keeps to it: without the decision the document stays, the cache goes without a backup
         var cache = MachinePath.Combine(Temp, "Cache");
@@ -263,6 +265,17 @@ public sealed class BackupTests : IDisposable
         Assert.Contains("auf „Windows (C:)“ war kein Platz mehr", refused.Message, StringComparison.Ordinal);
         Assert.True(Files.FileExists(document));
         Assert.Contains("auf „Windows (C:)“ ist nur Platz für 512 MB", HistoryService.Protocol(first.Id), StringComparison.Ordinal);
+
+        // the elevated helper's part of such a run names the drive the same way, never "die Grenze"
+        session = BackupService.BeginRun(new RunStart(RunKind.Clean) { Plan = plan });
+        var job = session.NewJob([]);
+        Assert.Equal("Windows (C:)", job.BackupDriveName);
+        var helper = RunSession.ForJob(job with { BackupBudget = 0 });
+        var helperRefused = helper.RemoveFile(document, Temp);
+        session.Complete();
+        Assert.Equal(RunItemOutcome.Skipped, helperRefused.Outcome);
+        Assert.Contains("auf „Windows (C:)“ war kein Platz mehr", helperRefused.Message, StringComparison.Ordinal);
+        Assert.True(Files.FileExists(document));
 
         // a scheduled run has no plan: its budget is the room of the drive too – what does not fit stays, nothing fills the drive
         var small = MachinePath.Combine(Temp, "small.pdf");

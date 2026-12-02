@@ -242,7 +242,7 @@ public sealed class RegistryPage : UserControl, IPage
 
         if (plan.NeedsDecision)
         {
-            return ReviewSteps.Note("alert", "Mat.WarningText", "Sicherung voll",
+            return ReviewSteps.Note("alert", "Mat.WarningText", ReviewSteps.OverLimitTitle(plan),
                 ReviewSteps.OverLimitNote(plan));
         }
 

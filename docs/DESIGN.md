@@ -75,7 +75,9 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   `BackupMaxBytes` and what the drive of the backup folder can take – its free space (`IFileSystem.DriveOf`) less 1 GB, 5 % of a small drive
   (`BackupService.SpaceForBackup`; older backups released after the run do not count, they are still there during it). A shortfall of the drive
   is answered like the limit (`BackupPlan.SpaceBytes`, `IsShortOfSpace`; the words name the drive – `Texts.DoesNotFit`, "… – auf „Windows (C:)“
-  sind nur noch 1,50 GB frei"), and the session's budget is the same, so also a run without a plan stops backing up there. The measure is
+  sind nur noch 1,50 GB frei"; the note of the review pages is titled "Laufwerk der Sicherung voll" instead of "Sicherung voll"), and the
+  session's budget is the same, so also a run without a plan stops backing up there – the elevated helper's part too, whose job carries the
+  drive's name (`ElevationJob.BackupDriveName`) so its words name the drive as well. The measure is
   deliberately simple: what goes into the backup counts against the free space, also a move on the same drive (which takes no new space).
   `BackupService.Plan(needs)` is this pre-check; the confirmed plan
   and the decision go into `BeginRun` (`RunStart.Plan`, `AllowWithoutBackup`). Without a plan (a scheduled run) re-creatable items go
@@ -92,13 +94,14 @@ No. Every cleaner and action carries a `Revertibility` (`Full`, `Partial`, `None
 | Files and folders (temp, caches, logs, crash dumps, thumbnails, duplicates, app leftovers, old installers) | Full | moved back from the backup |
 | Recycle bin / Trash emptied | Full (with backup) | contents moved into the backup with the original path (Windows `$I` metadata); macOS restores into the Trash |
 | Browser cookies (all except the kept domains), browser history | Full | the browser's database file is backed up before the change; the revert puts the removed rows back into the database as it is now (only while the browser is closed and closed cleanly) |
-| Registry values and keys (Windows) | Full | snapshot + `.reg` before deletion, written back |
+| Registry values and keys (Windows) | Full | snapshot + `.reg` before deletion (every kind of value, the ones .NET cannot read raw), written back – never over a value or key written again since; a key with a value that cannot be read is never removed |
 | Autostart entry disabled / deleted | Full | Windows: `StartupApproved` value / registry value backed up (a packaged app: its value `State`, never deleted); macOS: LaunchAgent plist moved into the backup, login items re-added |
-| macOS app uninstalled (app bundle + leftovers) | Full | bundle and leftovers moved into the backup |
+| macOS app uninstalled (app bundle + leftovers) | Full | bundle and leftovers moved into the backup; an app of root comes back through the helper with the owner, group and mode it had (`MacOwnership`) |
 | Windows program uninstalled with its own uninstaller | None | the vendor's uninstaller cannot be undone |
 | Software update installed (winget / Homebrew / mas) | None | no downgrade (recorded as a run of kind `Programs`: there is no run kind of its own) |
 | DNS cache flushed, clipboard cleared | None | nothing to keep |
-| Anything removed with `BackupMode = None` or over the backup limit | None | recorded in the journal as "ohne Sicherung" |
+| Anything removed with `BackupMode = None` or over the backup limit (or without room on the backup's drive) | None | recorded in the journal as "ohne Sicherung" |
+| Anything whose backup expired or was deleted | None | only the journal and the protocol stay |
 
 On macOS "disabled" lives in the backup: a disabled LaunchAgent or login item is shown as "Deaktiviert" only while its backup exists – once
 the backup expires (or is pruned or deleted) it is gone for good, and the detail says so ("liegt in der Sicherung bis …"). Disabling is

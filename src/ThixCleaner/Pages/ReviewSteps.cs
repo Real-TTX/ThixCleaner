@@ -56,6 +56,9 @@ internal static class ReviewSteps
         ? $"{Texts.DoesNotFit(plan)} Ohne Sicherung fortfahren oder die Auswahl verkleinern?"
         : $"{Texts.DoesNotFit(plan)} Ein Administrator hat die Sicherung vorgeschrieben – bitte die Auswahl verkleinern.";
 
+    /// <summary>The title of <see cref="OverLimitNote"/>: the backup's limit is reached, or its drive has no room left.</summary>
+    public static string OverLimitTitle(BackupPlan plan) => plan.IsShortOfSpace ? "Laufwerk der Sicherung voll" : "Sicherung voll";
+
     /// <summary>"Im Verlauf ansehen": the run of the page in its detail (without one the list of "Verlauf").</summary>
     public static void ShowInHistory(Control page, CleanRun? run)
     {
