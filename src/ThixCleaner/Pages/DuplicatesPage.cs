@@ -704,14 +704,12 @@ public sealed class DuplicatesPage : UserControl, IPage
         {
             if (!AccessGuard.CanRemoveWithoutBackup)
             {
-                _message.Show($"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung, und ohne Sicherung darf nichts entfernt werden (Richtlinie). " +
-                              "Bitte weniger auswählen oder die Grenze der Sicherung erhöhen.", InfoSeverity.Warning);
+                _message.Show($"{Texts.DoesNotFit(plan)} Ohne Sicherung darf nichts entfernt werden (Richtlinie) – bitte weniger auswählen.", InfoSeverity.Warning);
                 return;
             }
 
             allowWithoutBackup = await ConfirmDialog.AskAsync(owner, "Nicht alles passt in die Sicherung",
-                $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung (Grenze {Ui.FormatSize(plan.LimitBytes)}). Dieser Teil wäre endgültig weg.",
-                "Ohne Sicherung fortfahren", isDestructive: true);
+                $"{Texts.DoesNotFit(plan)} Dieser Teil wäre endgültig weg.", "Ohne Sicherung fortfahren", isDestructive: true);
             if (!allowWithoutBackup)
             {
                 return;

@@ -33,13 +33,27 @@ public sealed record BackupNeed(long Bytes, bool Recreatable = false, bool CanBa
 /// <summary>
 /// The pre-check of a run (<see cref="Business.BackupService.Plan"/>), shown before the person confirms: how much goes into the backup, how much is
 /// removed without one (by the mode, re-creatable items over the limit), how much cannot be backed up because of the limit (<see cref="OverLimitBytes"/>:
-/// the person decides "Ohne Sicherung fortfahren" / "Abbrechen"), and how much of older backups is released to make room.
+/// the person decides "Ohne Sicherung fortfahren" / "Abbrechen"), and how much of older backups is released to make room. The limit is the smaller
+/// of the setting and what the drive of the backups can still take (<see cref="SpaceBytes"/>): a backup never fills that drive.
 /// </summary>
 public sealed record BackupPlan
 {
     public BackupMode Mode { get; init; }
 
+    /// <summary>The limit of the settings (BackupMaxBytes).</summary>
     public long LimitBytes { get; init; }
+
+    /// <summary>What the drive of the backups can still take: its free space less what always stays free (null: unknown – only the limit counts).</summary>
+    public long? SpaceBytes { get; init; }
+
+    /// <summary>The free space of the drive of the backups (null: unknown).</summary>
+    public long? FreeBytes { get; init; }
+
+    /// <summary>The name of the drive of the backups ("Windows (C:)", "Macintosh HD"; empty: unknown).</summary>
+    public string BackupDrive { get; init; } = "";
+
+    /// <summary>The drive of the backups has less room than the limit: what does not fit, does not fit there (the words name the drive, not the limit).</summary>
+    public bool IsShortOfSpace => SpaceBytes is { } space && space < LimitBytes;
 
     public long TotalBytes { get; init; }
 

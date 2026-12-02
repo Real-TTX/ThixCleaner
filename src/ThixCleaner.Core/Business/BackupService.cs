@@ -21,15 +21,22 @@ public static class BackupService
     private static readonly HashSet<Guid> ActiveRuns = [];
     private static readonly HashSet<Guid> RevertingRuns = [];
 
+    /// <summary>What always stays free on the drive of the backups: 1 GB – on a small drive 5 % of it.</summary>
+    public const long SpaceMarginBytes = 1L << 30;
+
     /// <summary>
     /// The pre-check of a run: with the backup mode and the limit, what goes into the backup, what goes without (by the mode; re-creatable things
-    /// over the limit), what cannot be backed up (the person decides), and how much of older backups will be released.
+    /// over the limit), what cannot be backed up (the person decides), and how much of older backups will be released. The limit is the smaller
+    /// of the setting and what the drive of the backups can still take (<see cref="SpaceForBackup"/>): a shortfall of the drive is answered like the
+    /// limit, so a run never fills that drive.
     /// </summary>
     public static BackupPlan Plan(IEnumerable<BackupNeed> needs)
     {
         var list = needs.ToList();
         var mode = AccessGuard.EffectiveBackupMode;
         var limit = SettingsService.Get().BackupMaxBytes;
+        var space = SpaceForBackup();
+        var room = space is { } drive ? Math.Min(limit, drive.Usable) : limit;
         var total = list.Sum(need => need.Bytes);
         var wanted = list.Where(need => need.CanBackUp && mode switch
         {
@@ -41,14 +48,14 @@ public static class BackupService
         long recreatableOver = 0;
         long over = 0;
         var backup = wantedBytes;
-        if (wantedBytes > limit)
+        if (wantedBytes > room)
         {
             // re-creatable things go without a backup first; the rest fills the limit in the order of the run, as RunSession decides it: a need that
             // no longer fits goes whole without a backup – only many files (a folder, a rule) are backed up one by one while the limit lasts
             var required = AccessPolicy.IsBackupRequired;
             recreatableOver = required ? 0 : wanted.Where(need => need.Recreatable).Sum(need => need.Bytes);
             backup = 0;
-            var left = limit;
+            var left = room;
             foreach (var need in wanted.Where(need => required || !need.Recreatable))
             {
                 if (need.Bytes <= left)
@@ -74,6 +81,9 @@ public static class BackupService
         {
             Mode = mode,
             LimitBytes = limit,
+            SpaceBytes = space?.Usable,
+            FreeBytes = space?.Drive.FreeBytes,
+            BackupDrive = space is { } named ? DiskAnalyzerService.LabelOf(named.Drive) : "",
             TotalBytes = total,
             BackupBytes = backup,
             DirectBytes = total - wantedBytes,
@@ -81,6 +91,32 @@ public static class BackupService
             OverLimitBytes = over,
             ReleasedBytes = released,
         };
+    }
+
+    /// <summary>
+    /// The drive of the backup folder and what it can still take for a backup: its free space less <see cref="SpaceMarginBytes"/> (5 % of a small
+    /// drive). Null when the machine cannot tell (then only the limit counts). Older backups released after a run do not count: during the run they
+    /// are still there.
+    /// </summary>
+    public static (DriveSpace Drive, long Usable)? SpaceForBackup()
+    {
+        DriveSpace? drive;
+        try
+        {
+            drive = Machine.Files.DriveOf(Machine.BackupFolder);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        if (drive is null)
+        {
+            return null;
+        }
+
+        var margin = Math.Min(SpaceMarginBytes, drive.TotalBytes / 20);
+        return (drive, Math.Max(0, drive.FreeBytes - margin));
     }
 
     /// <summary>
@@ -148,8 +184,20 @@ public static class BackupService
             throw;
         }
 
-        var session = new RunSession(run, folder, start, AccessGuard.EffectiveBackupMode, settings.BackupMaxBytes, settings.BackupRetentionDays,
-            RemovalRules.Current(start.ExcludePatterns), persist: true);
+        // the budget of the backup: the limit – or less when the drive of the backups has less room (a run never fills that drive)
+        var budget = settings.BackupMaxBytes;
+        string? driveName = null;
+        if (SpaceForBackup() is { } space && space.Usable < budget)
+        {
+            budget = space.Usable;
+            driveName = DiskAnalyzerService.LabelOf(space.Drive);
+        }
+
+        var session = new RunSession(run, folder, start, AccessGuard.EffectiveBackupMode, budget, settings.BackupRetentionDays,
+            RemovalRules.Current(start.ExcludePatterns), persist: true)
+        {
+            FullDriveName = driveName,
+        };
         var profile = start.ProfileName.Length > 0 ? $", Profil „{start.ProfileName}“" : "";
         var mode = session.Mode switch
         {
@@ -157,8 +205,9 @@ public static class BackupService
             BackupMode.Important => "nur Wichtiges sichern",
             _ => "alles sichern",
         };
+        var room = driveName is null ? "" : $"; auf „{driveName}“ ist nur Platz für {GermanText.Size(budget)}";
         session.Log($"ThixCleaner {AppInfo.Version} auf {Machine.ComputerName}: {KindText(start.Kind)}{profile} – {mode} " +
-                    $"(höchstens {GermanText.Size(settings.BackupMaxBytes)}, {settings.BackupRetentionDays} Tage).");
+                    $"(höchstens {GermanText.Size(settings.BackupMaxBytes)}, {settings.BackupRetentionDays} Tage{room}).");
         DataEvents.Raise(EntityKind.Run, run.Id);
         return session;
     }
@@ -194,6 +243,41 @@ public static class BackupService
         }
 
         return LocalRuns().Any(run => run.Outcome == RunOutcome.Running && IsActive(run));
+    }
+
+    /// <summary>Whether a revert of any run is in progress in this process (the tray process is the only one that reverts).</summary>
+    public static bool IsAnyRevertActive
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return RevertingRuns.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The housekeeping of the schedule (the tray process, every hour): expired backups are released (<see cref="Prune"/>) – but never while a run
+    /// (here or in another ThixCleaner process, "--clean" of a task) or a revert is in progress: then null, and the next look tries again. A failure
+    /// is logged, never thrown (an empty result: it was tried).
+    /// </summary>
+    public static PruneResult? PruneWhenIdle()
+    {
+        if (IsAnyRevertActive || IsAnyRunActive())
+        {
+            return null;
+        }
+
+        try
+        {
+            return Prune();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Infrastructure.Log.Warning($"The backups could not be pruned: {exception.Message}");
+            return new PruneResult(0, 0, 0);
+        }
     }
 
     /// <summary>A revert of the run is in progress (pruning and deleting leave its backup alone); dispose when it is done.</summary>

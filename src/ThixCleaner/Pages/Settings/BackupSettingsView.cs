@@ -245,8 +245,7 @@ public sealed class BackupSettingsView : UserControl
         _backupsValue.Text = Ui.FormatSize(totals.BackupBytes);
         _backupsDetail.Text = totals.RevertibleRuns == 0
             ? "Gerade liegt nichts in der Sicherung."
-            : $"in {Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")}" +
-              (totals.NextExpiry is { } expiry ? $" – die erste läuft am {Texts.Until(expiry)} ab." : ".") +
+            : $"in {Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")}{Texts.NextExpiry(totals)}." +
               " Löschen gibt den Platz sofort frei; die Läufe lassen sich dann nicht mehr rückgängig machen.";
         _deleteAllButton.IsVisible = totals.RevertibleRuns > 0;
     }

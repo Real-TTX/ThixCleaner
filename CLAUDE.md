@@ -54,7 +54,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   in memory, real files in a sandbox into the backup and back, a junction / symbolic link never entered, the registry snapshot and .reg,
   the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles on real files – a folder
   swapped for a link leads nowhere), `BackupTests` (every SafetyGuard rule – also device paths, local admin shares and links above a chosen
-  folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), pruning (a failed
+  folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
+  backup's drive (a shortfall answered like the limit, also by a run without a plan; 1 GB or 5 % stays free), pruning (a failed
   release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed), the elevated job file (only
   the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
@@ -74,13 +75,17 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   Firefox history without its bookmarks on real SQLite files in a sandbox (the revert merges the rows into the database as it is now: a
   new bookmark stays, a left -wal refuses), profile runs with own folders, only the chosen findings, the
   health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
-  start is tried once per due moment), the command line, releasing
+  start is tried once per due moment; a due one waits while another run – also one of another process, its running.lock held – is in
+  progress, "Bei der Anmeldung" too; expired backups released every hour, never under a run or a revert), the tray waits and says so, the
+  confirmation naming a full drive of the backup, the command line, releasing
   the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark, the overview's
   promise by backup mode without the question, the confirmation's "Alles" only when nothing is final),
   `HistoryTests` (the history of both demos: filters Art / Gerät / Sicherung, search, order, pages; a whole run and checked items put back
   with the outcome of every item and a taken place; a recycle bin entry by its original name, back only with its $I file; "Bereinigt"
   counts what went; a missing backup and the marked protocol line; a run of another device; deleting a
-  backup; an expired backup and the export of the protocol; opening a backup; deleting all backups), `ProfileSettingsTests` (a profile
+  backup; an expired backup and the export of the protocol; opening a backup; deleting all backups; the rules of the way back that apply to
+  a run in its explanation and its question; the tray's revert only after the question of Verlauf; the next expiry written one way on every
+  page), `ProfileSettingsTests` (a profile
   created / changed / deleted with the errors at their field and tab, "Standard" protected and following the defaults, the cleaners of the
   other system kept, the schedule fields; exclusions and cookies CRUD in the settings; backup mode and limits, all backups deleted; this
   device's profile and the smart cleaning; LockConfiguration and RequireBackup in every view and in the business layer; the Mac demo),
@@ -150,7 +155,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
   Machine/               namespace ThixCleaner.Core.Machines (plural: a namespace "Machine" would hide the class Machine in ThixCleaner.Core.*):
                          Machine (static: Files, Registry, Processes, Commands, Paths, Platform, IsElevated, ComputerName, IsDemo, BackupFolder;
                          UseThisComputer / UseDemo / Use) + MachineContext (ThisComputer, InMemory), OsPlatform, MachinePath + Wildcard (paths of
-                         both systems), IFileSystem + FileEntry + DriveSpace (PhysicalFileSystem + VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
+                         both systems), IFileSystem + FileEntry + DriveSpace (DriveOf: the drive of a path with its free space; PhysicalFileSystem +
+                         VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
                          RegistryPath + RegistrySnapshots (WindowsRegistry, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
                          .History; DemoBuilder, DemoHistory, DemoBrowserData: real SQLite cookie/history databases; one seed file per area:
@@ -227,8 +233,10 @@ src/ThixCleaner          (Avalonia app)
                          notification), ShowSettings(tab), ShowAbout(), ShowMachine() (title and menu of the machine now – the pictures of a page
                          of the other system)
   Scheduler              the schedule in the tray process (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning; a run that
-                         cannot start is told once and tried again at the next due moment; IsBusy holds an automatic update) and the
-                         notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a click opens the run in Verlauf)
+                         cannot start is told once and tried again at the next due moment; a due run waits while another run is in progress,
+                         also in another process – BackupService.IsAnyRunActive; every hour BackupService.PruneWhenIdle; IsBusy holds an
+                         automatic update) and the notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a click opens the run in
+                         Verlauf)
   Pages/                 OverviewPage (Zustandsprüfung: hero "Zustand prüfen" → four tiles with links, "Alles bereinigen", last run, backups +
                          "Sicherungen freigeben"), CleanPage (CleanerTree + profile, "Analysieren", result table with toolbar and pagination,
                          "Reinigen" with the confirmation sheet, progress, the result with "Rückgängig machen" / "Im Verlauf ansehen") +
@@ -251,13 +259,15 @@ src/ThixCleaner          (Avalonia app)
                          DataColors, SegmentedBar, StatTile, TilePanel, IconLabel, InfoBar, FormErrors, CleanerTree (shared by Reinigung and the
                          profile: category › group › cleaner with check boxes, "Vorsicht", "Teilweise" / "Endgültig", the quiet revert mark with its
                          legend, admin hint, ShowFindings; AllIds, SelectedIds; scroll: false inside a page that scrolls)
-  Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzten Lauf rückgängig machen, quit), ThixCleanerSetup, ConfirmDialog,
+  Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzten Lauf rückgängig machen – after RunDetailView.RevertQuestion –,
+                         quit; "Ein Lauf ist im Gange" and both disabled while a run is in progress; Confirm answers in tests), ThixCleanerSetup, ConfirmDialog,
                          CleanConfirmSheet (the confirmation of a clean over a page), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)
   Texts                  static partial class: the German words of the model values (Texts.Of(value) for every enum, BackupLine), one file per area:
                          Texts.Clean (findings, states, the confirmation, the health check, the notification), Texts.History (icons and colours of
-                         run kinds / item kinds / states, the run title, the revert explanation, the name of an item, the backup mode hints, the
-                         weekdays, the lock text), Texts.Registry (kinds, areas of ~/Library, icons), Texts.Startup, Texts.Disk (Of(FileCategory),
+                         run kinds / item kinds / states, the run title, the revert explanation, question and rules, the name of an item,
+                         DoesNotFit (the limit or the full drive of the backup), NextExpiry, the backup mode hints, the weekdays, the lock
+                         text), Texts.Registry (kinds, areas of ~/Library, icons), Texts.Startup, Texts.Disk (Of(FileCategory),
                          IconOf, ColorOf, Share, Of(DuplicateCriteria), Describe, Of(DuplicateKeep), DiskRemovalLine, DiskPlanLine)
 tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, FoundationTests,
                          CatalogTests, CleanTests (+ CleanUiTests), HistoryTests (+ PageDriver), ProfileSettingsTests, RegistryTests (+ PageWindow),

@@ -221,6 +221,77 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void A_backup_never_fills_its_drive_and_a_shortfall_is_answered_like_the_limit()
+    {
+        const long GB = 1024 * MB;
+
+        // a machine that cannot tell its drive: only the limit counts
+        Assert.Null(BackupService.SpaceForBackup());
+        Assert.Null(BackupService.Plan([new BackupNeed(300 * MB)]).SpaceBytes);
+
+        // a roomy drive: the limit of the settings is the smaller one, 1 GB always stays free
+        Files.AddDrive(new DriveSpace(@"C:\", "Windows", 476 * GB, 61 * GB));
+        Files.AddDrive(new DriveSpace(@"D:\", "Daten", 931 * GB, 0));
+        var roomy = BackupService.Plan([new BackupNeed(300 * MB)]);
+        Assert.Equal((60 * GB, 61 * GB, "Windows (C:)"), (roomy.SpaceBytes, roomy.FreeBytes, roomy.BackupDrive));
+        Assert.False(roomy.IsShortOfSpace);
+        Assert.Equal(300 * MB, roomy.BackupBytes);
+        Assert.Contains("(höchstens", Texts.DoesNotFit(roomy), StringComparison.Ordinal);
+
+        // 1,5 GB free: 512 MB may go into the backup – re-creatable things go without one first, the rest needs the person's decision
+        Files.AddDrive(new DriveSpace(@"C:\", "Windows", 476 * GB, 1536 * MB));
+        var plan = BackupService.Plan([new BackupNeed(100 * MB, Recreatable: true), new BackupNeed(600 * MB)]);
+        Assert.True(plan.IsShortOfSpace);
+        Assert.Equal(512 * MB, plan.SpaceBytes);
+        Assert.Equal((100 * MB, 600 * MB, 0L), (plan.RecreatableOverLimitBytes, plan.OverLimitBytes, plan.BackupBytes));
+        Assert.True(plan.NeedsDecision);
+        Assert.EndsWith("passen nicht mehr in die Sicherung – auf „Windows (C:)“ sind nur noch 1,50 GB frei, und das Laufwerk darf nicht volllaufen.",
+            Texts.DoesNotFit(plan), StringComparison.Ordinal);
+        Assert.Contains("Ohne Sicherung fortfahren", Pages.ReviewSteps.OverLimitNote(plan), StringComparison.Ordinal);
+
+        // the run keeps to it: without the decision the document stays, the cache goes without a backup
+        var cache = MachinePath.Combine(Temp, "Cache");
+        Files.AddFile(MachinePath.Combine(cache, "a.bin"), 100 * MB);
+        var document = MachinePath.Combine(Temp, "doc.pdf");
+        Files.AddFile(document, 600 * MB);
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean) { Plan = plan });
+        var cacheItem = session.RemoveFolder(cache, Temp, ItemOptions.For("cache", recreatable: true));
+        var refused = session.RemoveFile(document, Temp);
+        var first = session.Complete();
+        Assert.Equal((RunItemOutcome.Removed, false), (cacheItem.Outcome, cacheItem.BackedUp));
+        Assert.Equal(RunItemOutcome.Skipped, refused.Outcome);
+        Assert.Contains("auf „Windows (C:)“ war kein Platz mehr", refused.Message, StringComparison.Ordinal);
+        Assert.True(Files.FileExists(document));
+        Assert.Contains("auf „Windows (C:)“ ist nur Platz für 512 MB", HistoryService.Protocol(first.Id), StringComparison.Ordinal);
+
+        // a scheduled run has no plan: its budget is the room of the drive too – what does not fit stays, nothing fills the drive
+        var small = MachinePath.Combine(Temp, "small.pdf");
+        Files.AddFile(small, 200 * MB);
+        session = BackupService.BeginRun(new RunStart(RunKind.Clean, RunTrigger.Schedule));
+        var smallItem = session.RemoveFile(small, Temp);
+        var stays = session.RemoveFile(document, Temp);
+        session.Complete();
+        Assert.True(smallItem.BackedUp);
+        Assert.Equal(RunItemOutcome.Skipped, stays.Outcome);
+
+        // "Ohne Sicherung fortfahren": it goes, without a backup
+        session = BackupService.BeginRun(new RunStart(RunKind.Clean) { Plan = plan, AllowWithoutBackup = true });
+        var allowed = session.RemoveFile(document, Temp);
+        session.Complete();
+        Assert.Equal((RunItemOutcome.Removed, false), (allowed.Outcome, allowed.BackedUp));
+
+        // under RequireBackup the choice is not offered and not taken
+        AccessPolicy.UsePolicyReaderForTests(name => name == "RequireBackup");
+        Assert.DoesNotContain("Ohne Sicherung fortfahren", Pages.ReviewSteps.OverLimitNote(plan), StringComparison.Ordinal);
+        Assert.Throws<BusinessException>(() => BackupService.BeginRun(new RunStart(RunKind.Clean) { Plan = plan, AllowWithoutBackup = true }));
+        AccessPolicy.UsePolicyReaderForTests(_ => false);
+
+        // a small drive keeps 5 % of it free instead of 1 GB
+        Files.AddDrive(new DriveSpace(@"C:\", "Stick", 8 * GB, 1 * GB));
+        Assert.Equal(1 * GB - 8 * GB / 20, BackupService.SpaceForBackup()!.Value.Usable);
+    }
+
+    [Fact]
     public void Backups_expire_after_their_days_and_the_oldest_go_when_all_together_are_over_the_limit()
     {
         var now = new DateTimeOffset(2026, 11, 30, 13, 32, 0, TimeSpan.Zero);

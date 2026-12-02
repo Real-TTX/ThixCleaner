@@ -88,7 +88,9 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   globale Ausnahmen und die Cookies, die bleiben sollen (eine eingetippte Adresse wird zur Domain); die intelligente Reinigung.
 - **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start), die smarte
   Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
-  Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“.
+  Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“ (fragt vorher wie der Verlauf, was
+  zurückkommt und was nicht). Läuft gerade ein anderer Lauf – im Fenster oder `--clean` einer Aufgabe –, wartet ein fälliges Profil bis zur
+  nächsten Minute, und der Infobereich sagt „Ein Lauf ist im Gange“.
 - **Kommandozeile:** `ThixCleaner --clean [Profil]` reinigt ohne Fenster (Exit-Code 0; 1 bei Fehlern oder wenn ThixCleaner gerade
   anderswo reinigt; 2 Profil unbekannt; 3 abgebrochen, auch mit Strg+C), `ThixCleaner --health-check` gibt die Zustandsprüfung aus.
 
@@ -98,8 +100,9 @@ Reinigungen deiner anderen Geräte.
 ## Sicherheit zuerst
 
 - **Verlauf, Sicherung, Rückgängig:** jede Reinigung ist ein Lauf mit seinen Elementen und einem Protokoll. Dateien werden in die Sicherung
-  verschoben, Registry-Werte vorher exportiert. Sicherungen laufen nach 7 Tagen oder ab 10 GB ab (einstellbar). Vor jeder Aktion steht, ob sie
-  sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“).
+  verschoben, Registry-Werte vorher exportiert. Sicherungen laufen nach 7 Tagen oder ab 10 GB ab (einstellbar) und füllen nie ihr
+  Laufwerk: was dort keinen Platz mehr hat (1 GB, auf einem kleinen Laufwerk 5 %, bleibt frei), behandelt die Frage wie die Grenze und nennt das Laufwerk. Vor jeder
+  Aktion steht, ob sie sich rückgängig machen lässt („Rückgängig möglich“, „Teilweise“, „Endgültig“).
 - **Kein Lauf wird mittendrin abgeschnitten:** ein Update wartet, bis er fertig ist; „Beenden“ wartet, bis der Lauf sauber zu Ende ist (ein
   Lauf des Zeitplans endet dann als „Abgebrochen“). Stürzt ThixCleaner doch ab, schließt der nächste Start den Lauf als „Abgebrochen“ – mit
   allem, was schon in der Sicherung liegt, auch dem Teil des Hilfsprozesses mit Administratorrechten.
@@ -124,7 +127,8 @@ Nicht alles – deshalb steht es vor jeder Aktion dabei:
 | Windows-Programm mit seinem eigenen Deinstallationsprogramm entfernt | nein | das Deinstallationsprogramm des Herstellers lässt sich nicht umkehren |
 | Software-Update installiert (winget, Homebrew, App Store) | nein | kein Downgrade |
 | DNS-Cache geleert, Zwischenablage geleert | nein | da gibt es nichts aufzuheben |
-| Alles, was mit „Nichts sichern“ oder über der Grenze der Sicherung entfernt wurde | nein | steht im Verlauf als „ohne Sicherung“ |
+| Alles, was mit „Nichts sichern“ oder über der Grenze der Sicherung (oder ohne Platz auf ihrem Laufwerk) entfernt wurde | nein | steht im Verlauf als „ohne Sicherung“ |
+| Alles, dessen Sicherung abgelaufen oder gelöscht ist | nein | danach bleibt nur das Protokoll |
 
 ## Installation
 

@@ -177,8 +177,9 @@ public sealed class HistoryTests
         PageDriver.Complete(detail.RevertRunAsync());
         PageDriver.Settle(window);
         Assert.Equal("Lauf rückgängig machen?", questions[0].Title);
-        Assert.StartsWith("4 Elemente (", questions[0].Message, StringComparison.Ordinal); // the $I file of the recycle bin goes with its entry
+        Assert.StartsWith($"„{Texts.TitleOf(morning)}“: 4 Elemente (", questions[0].Message, StringComparison.Ordinal); // the $I file goes with its entry
         Assert.Contains("(wiederhergestellt)", questions[0].Message, StringComparison.Ordinal);
+        Assert.Contains("Papierkorbs kommt nur ganz zurück", questions[0].Message, StringComparison.Ordinal);
         Assert.False(questions[0].IsDestructive);
 
         var run = HistoryService.Get(morning.Id)!;
@@ -528,6 +529,89 @@ public sealed class HistoryTests
         Assert.True(Machine.Files.FileExists(MachinePath.Combine(Machine.Paths[KnownFolder.Preferences]!, "com.oldgame.Game.plist")));
         Assert.Equal(BackupState.Restored, HistoryService.Get(leftovers.Id)!.BackupState);
         PageDriver.Save(window, "history-mac");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_explanation_and_the_question_of_a_revert_name_the_rules_that_apply_to_its_items()
+    {
+        using var data = Demo(OsPlatform.Windows);
+        var runs = HistoryService.Runs(new RunQuery()).Runs.Where(run => !run.IsRemote).ToList();
+        var morning = HistoryService.LastRun(RunKind.Clean)!;
+        var browser = runs.Single(run => run.ProfileName == "Nur Browser");
+        var registry = runs.Single(run => run.Kind == RunKind.Registry);
+
+        // until when it goes, and that nothing comes back after the backup expired; only the rules of its own items: a recycle bin entry comes back whole
+        var explanation = Texts.RevertExplanation(morning);
+        Assert.Contains($"bis {Texts.Until(morning.BackupExpiresAt!.Value)}, dann läuft die Sicherung ab", explanation, StringComparison.Ordinal);
+        Assert.Contains("kommt nicht mehr zurück", explanation, StringComparison.Ordinal);
+        Assert.Contains("Papierkorbs kommt nur ganz zurück", explanation, StringComparison.Ordinal);
+        Assert.DoesNotContain("Registry", explanation, StringComparison.Ordinal);
+        Assert.DoesNotContain("Datenbank", explanation, StringComparison.Ordinal);
+
+        // a browser database gets the removed rows back into the database as it is now; what went without a backup does not come back
+        Assert.Contains("Datenbank, wie sie jetzt ist", Texts.RevertExplanation(browser), StringComparison.Ordinal);
+        var question = RunDetailView.RevertQuestion(browser);
+        Assert.Contains("(Lesezeichen, neuerer Verlauf), bleibt", question.Message, StringComparison.Ordinal);
+        Assert.Contains("Nicht zurück kommt, was ohne Sicherung entfernt wurde: 3 Elemente.", question.Message, StringComparison.Ordinal);
+
+        // a registry value or key written again since is never overwritten
+        Assert.Contains("nie überschrieben", Texts.RevertExplanation(registry), StringComparison.Ordinal);
+        Assert.Contains("nie überschrieben", RunDetailView.RevertQuestion(registry).Message, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public async Task The_tray_reverts_the_last_run_only_after_the_question_of_Verlauf()
+    {
+        using var data = Demo(OsPlatform.Windows);
+        var last = HistoryService.LastRevertibleRun()!;
+        using var tray = new Tray.TrayIcon(App.Instance);
+        var questions = new List<Confirmation>();
+        tray.Confirm = question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(false);
+        };
+
+        // "Abbrechen": nothing goes back; the question is the one of "Rückgängig machen" in Verlauf – which run, what comes back, what cannot
+        await tray.RevertLastAsync();
+        var asked = Assert.Single(questions);
+        Assert.Equal(RunDetailView.RevertQuestion(last), asked);
+        Assert.Equal("Lauf rückgängig machen?", asked.Title);
+        Assert.Contains($"„{Texts.TitleOf(last)}“", asked.Message, StringComparison.Ordinal);
+        Assert.Contains("(wiederhergestellt)", asked.Message, StringComparison.Ordinal);
+        Assert.Equal(last.BackupState, HistoryService.Get(last.Id)!.BackupState);
+
+        // "Rückgängig machen": the run goes back
+        tray.Confirm = question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(true);
+        };
+        await tray.RevertLastAsync();
+        Assert.Equal(2, questions.Count);
+        Assert.Contains(HistoryService.Get(last.Id)!.BackupState, new[] { BackupState.Restored, BackupState.PartlyRestored });
+    }
+
+    [AvaloniaFact]
+    public void The_next_expiry_of_the_backups_is_written_one_way_on_every_page()
+    {
+        using var data = Demo(OsPlatform.Windows);
+        var totals = HistoryService.Totals();
+        var expected = $"die nächste Sicherung läuft am {Texts.Until(totals.NextExpiry!.Value)} ab";
+        Assert.Equal($" · {expected}", Texts.NextExpiry(totals));
+        Assert.Equal("", Texts.NextExpiry(totals with { NextExpiry = null }));
+
+        var window = PageDriver.Open();
+        foreach (var show in new Action[] { window.ShowOverview, () => window.Show(Section.History), () => window.ShowSettings(SettingsPage.BackupTab) })
+        {
+            show();
+            PageDriver.Settle(window);
+            var texts = PageWindow.Texts(window);
+            Assert.Contains(texts, text => text.Contains(expected, StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, text => text.Contains("die erste", StringComparison.Ordinal));
+        }
+
         window.Close();
     }
 

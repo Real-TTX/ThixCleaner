@@ -291,7 +291,7 @@ public sealed class LeftoverTests : IDisposable
         PageWindow.Click(page.RemoveButton);
         PageWindow.Settle(window);
         var texts = PageWindow.Texts(window);
-        Assert.Contains(texts, text => text.Contains("ein Administrator hat die Sicherung vorgeschrieben. Bitte die Auswahl verkleinern.", StringComparison.Ordinal));
+        Assert.Contains(texts, text => text.Contains("Ein Administrator hat die Sicherung vorgeschrieben – bitte die Auswahl verkleinern.", StringComparison.Ordinal));
         Assert.DoesNotContain(texts, text => text.Contains("Ohne Sicherung fortfahren oder", StringComparison.Ordinal));
         Assert.False(page.WithoutBackupButton.IsVisible);
 

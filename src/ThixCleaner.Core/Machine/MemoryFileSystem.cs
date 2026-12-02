@@ -481,6 +481,17 @@ public sealed class MemoryFileSystem : IFileSystem
         }
     }
 
+    /// <summary>The drive whose root holds the path (the deepest one: "/Volumes/Backup" before "/"); null when no drive was added.</summary>
+    public DriveSpace? DriveOf(string path)
+    {
+        lock (_gate)
+        {
+            return _drives.Where(drive => MachinePath.IsAtOrInside(path, drive.Root))
+                .OrderByDescending(drive => MachinePath.Normalize(drive.Root).Length)
+                .FirstOrDefault();
+        }
+    }
+
     // ---- Plumbing -------------------------------------------------------------------------------------------------
 
     private void Write(string path, byte[] bytes, bool append)

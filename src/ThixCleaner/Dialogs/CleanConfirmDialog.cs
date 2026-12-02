@@ -143,9 +143,7 @@ public sealed class CleanConfirmSheet : Grid
         var decision = preview.Plan.NeedsDecision;
         if (decision)
         {
-            lines.Children.Add(Line("alert", "Mat.WarningText", AccessGuard.CanRemoveWithoutBackup
-                ? $"{Ui.FormatSize(preview.Plan.OverLimitBytes)} passen nicht mehr in die Sicherung (höchstens {Ui.FormatSize(preview.Plan.LimitBytes)}). Ohne Sicherung fortfahren oder die Auswahl verkleinern?"
-                : $"{Ui.FormatSize(preview.Plan.OverLimitBytes)} passen nicht mehr in die Sicherung, und ein Administrator hat die Sicherung vorgeschrieben. Bitte die Auswahl verkleinern."));
+            lines.Children.Add(Line("alert", "Mat.WarningText", Pages.ReviewSteps.OverLimitNote(preview.Plan)));
         }
 
         var actions = new ActionBar();

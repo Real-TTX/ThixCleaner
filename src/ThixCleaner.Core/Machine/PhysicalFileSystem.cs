@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ThixCleaner.Core.Machines;
@@ -389,6 +390,77 @@ public sealed class PhysicalFileSystem : IFileSystem
 
         return drives;
     }
+
+    /// <summary>
+    /// The volume of the path's nearest existing folder: on Windows its mount point (GetVolumePathName – also a drive mounted in a folder or a share)
+    /// and the space free for this user (GetDiskFreeSpaceEx: a quota counts); elsewhere the free space of the file system that holds the folder
+    /// (statvfs) with the name of the deepest volume of <see cref="Drives"/>.
+    /// </summary>
+    public DriveSpace? DriveOf(string path)
+    {
+        try
+        {
+            var folder = Path.GetFullPath(path);
+            while (!Directory.Exists(folder))
+            {
+                folder = Path.GetDirectoryName(folder);
+                if (string.IsNullOrEmpty(folder))
+                {
+                    return null;
+                }
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                return WindowsDriveOf(folder);
+            }
+
+            var space = new DriveInfo(folder);
+            var volume = Drives().Where(drive => MachinePath.IsAtOrInside(folder, drive.Root)).OrderByDescending(drive => drive.Root.Length).FirstOrDefault();
+            return new DriveSpace(volume?.Root ?? folder, volume?.Label ?? "", space.TotalSize, space.AvailableFreeSpace, volume?.IsRemovable ?? false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+                                              or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private static DriveSpace? WindowsDriveOf(string folder)
+    {
+        if (!GetDiskFreeSpaceExW(folder, out var available, out var total, out _))
+        {
+            return null;
+        }
+
+        var buffer = new StringBuilder(1024);
+        var root = GetVolumePathNameW(folder, buffer, (uint)buffer.Capacity) ? buffer.ToString() : Path.GetPathRoot(folder) ?? folder;
+        var label = "";
+        var removable = false;
+        if (root.Length == 3 && root[1] == ':')
+        {
+            try
+            {
+                var drive = new DriveInfo(root);
+                label = drive.VolumeLabel;
+                removable = drive.DriveType == DriveType.Removable;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // the name is only for the words; the space is known
+            }
+        }
+
+        return new DriveSpace(root, label, (long)total, (long)available, removable);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(string directoryName, out ulong freeBytesAvailable, out ulong totalNumberOfBytes, out ulong totalNumberOfFreeBytes);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumePathNameW(string fileName, StringBuilder volumePathName, uint bufferLength);
 
     /// <summary>"Backup" for /Volumes/Backup; for "/" the name of the /Volumes entry that leads to it ("Macintosh HD").</summary>
     private static string UnixVolumeName(string root)

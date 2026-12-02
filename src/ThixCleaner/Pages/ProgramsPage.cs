@@ -317,8 +317,7 @@ public sealed class ProgramsPage : UserControl, IPage
         if (plan.NeedsDecision)
         {
             withoutBackup = await Confirm(new Confirmation("Die Sicherung reicht nicht",
-                $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung (höchstens {Ui.FormatSize(plan.LimitBytes)}). Ohne Sicherung fortfahren? " +
-                "Was nicht passt, ist dann endgültig entfernt.", "Ohne Sicherung fortfahren", IsDestructive: true));
+                $"{Texts.DoesNotFit(plan)} Ohne Sicherung fortfahren? Was nicht passt, ist dann endgültig entfernt.", "Ohne Sicherung fortfahren", IsDestructive: true));
             if (!withoutBackup)
             {
                 return;

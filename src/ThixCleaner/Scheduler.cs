@@ -12,10 +12,16 @@ namespace ThixCleaner;
 /// The schedule in the tray process (docs/DESIGN.md › Profiles, schedule): every minute it asks <see cref="ScheduleService"/> which profile is due
 /// (a missed one once after the start; "Bei der Anmeldung" at the first check of a start at the log-in) and runs it through
 /// <see cref="CleanService.RunProfileAsync"/> without a prompt; then the notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a profile
-/// that is not "Quiet" also shows its result in the window). The smart cleaning looks at most daily and says "1,2 GB können bereinigt werden".
+/// that is not "Quiet" also shows its result in the window). While another run is in progress – in the window or in another ThixCleaner process
+/// ("--clean" of a task) – a due profile waits for the next minute (a quiet line in the log; it stays due, "Bei der Anmeldung" too). The smart
+/// cleaning looks at most daily and says "1,2 GB können bereinigt werden". Every hour expired backups are released
+/// (<see cref="BackupService.PruneWhenIdle"/>: never while a run or a revert is in progress).
 /// </summary>
 internal sealed class Scheduler : IDisposable
 {
+    /// <summary>How often the schedule releases expired backups (the start of the app and every run do it too).</summary>
+    public static readonly TimeSpan PruneInterval = TimeSpan.FromHours(1);
+
     /// <summary>The first look after the start (the window and the sync come first).</summary>
     private static readonly TimeSpan FirstCheck = TimeSpan.FromSeconds(90);
 
@@ -28,15 +34,26 @@ internal sealed class Scheduler : IDisposable
 
     /// <summary>The due moment a profile's run failed at before it could start (no run row: the profile stays due) – tried once, not every minute.</summary>
     private readonly Dictionary<Guid, DateTimeOffset> _failed = [];
+
+    /// <summary>The profiles of "Bei der Anmeldung" that ran (or were tried) at this start – the others still wait for their turn.</summary>
+    private readonly HashSet<Guid> _ranAtLogin = [];
     private bool _busy;
     private bool _first = true;
+    private bool _waiting;
+
+    /// <summary>The last release of expired backups (the start of the app did one).</summary>
+    private DateTimeOffset _lastPrune;
 
     public Scheduler(App app, bool atLogin)
     {
         _app = app;
         _atLogin = atLogin;
+        _lastPrune = AppClock.Now;
         _timer.Tick += (_, _) => _ = TickAsync();
     }
+
+    /// <summary>A due profile waits because another run is in progress (tests).</summary>
+    internal bool IsWaiting => _waiting;
 
     /// <summary>
     /// A scheduled run is being analysed or cleaned, or "Bei der Anmeldung" has still to run (a start at the log-in): an automatic update waits, so
@@ -102,7 +119,7 @@ internal sealed class Scheduler : IDisposable
             }
 
             app.Notify(result.Failed == 0 ? "Wiederhergestellt" : "Teilweise wiederhergestellt",
-                $"{Texts.Count(result.Restored, "Element", "Elemente")} der Reinigung von {Ui.FormatDateTime(run.StartedAt)} sind wieder da." +
+                $"{Texts.Count(result.Restored, "Element", "Elemente")} von „{Texts.TitleOf(run)}“ sind wieder da." +
                 (result.Failed > 0 ? $" {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf." : ""),
                 isWarning: result.Failed > 0, navigate: window => window.ShowRun(run.Id, Pages.RunDetailView.ItemsTab));
         }
@@ -124,6 +141,7 @@ internal sealed class Scheduler : IDisposable
         {
             await RunDueAsync();
             await SmartCheckAsync();
+            await PruneAsync();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BusinessException or InvalidOperationException
                                               or OperationCanceledException or Microsoft.Data.Sqlite.SqliteException)
@@ -136,20 +154,65 @@ internal sealed class Scheduler : IDisposable
         }
     }
 
+    /// <summary>
+    /// The due profiles, one after the other. While another run is in progress (<see cref="BackupService.IsAnyRunActive"/>: the window, the tray,
+    /// "--clean" of a task) the rest waits for the next tick – nothing is lost: a timed profile stays due until its scheduled run started, and
+    /// "Bei der Anmeldung" stays pending for the profiles that have not run yet.
+    /// </summary>
     internal async Task RunDueAsync()
     {
         var atLogin = _atLogin && _first;
+        var postponed = false;
         try
         {
             var due = await Task.Run(() => ScheduleService.DueRuns(AppClock.Now, atLogin));
             foreach (var run in due.Where(run => !_failed.TryGetValue(run.Profile.Id, out var failedAt) || run.DueAt > failedAt))
             {
+                var isAtLogin = run.Profile.Schedule.Kind == ScheduleKind.AtLogin;
+                if (isAtLogin && _ranAtLogin.Contains(run.Profile.Id))
+                {
+                    continue;
+                }
+
+                if (await Task.Run(BackupService.IsAnyRunActive))
+                {
+                    postponed = true;
+                    if (!_waiting)
+                    {
+                        Log.Info($"The scheduled clean of the profile {run.Profile.Name} waits: another run is in progress (tried again every minute)");
+                    }
+
+                    break;
+                }
+
+                if (isAtLogin)
+                {
+                    _ranAtLogin.Add(run.Profile.Id);
+                }
+
                 await RunProfileAsync(run);
             }
         }
         finally
         {
-            _first = false;
+            _waiting = postponed;
+            // "Bei der Anmeldung" belongs to the first check – unless that check waited for another run
+            _first = _first && postponed;
+        }
+    }
+
+    /// <summary>The release of expired backups, at most every <see cref="PruneInterval"/> and only while no run or revert is in progress.</summary>
+    internal async Task PruneAsync()
+    {
+        var now = AppClock.Now;
+        if (now - _lastPrune < PruneInterval)
+        {
+            return;
+        }
+
+        if (await Task.Run(BackupService.PruneWhenIdle) is not null)
+        {
+            _lastPrune = now;
         }
     }
 

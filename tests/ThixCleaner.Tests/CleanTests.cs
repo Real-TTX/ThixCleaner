@@ -874,6 +874,217 @@ public sealed class CleanUiTests
         AppClock.Pin(null);
     }
 
+    [AvaloniaFact]
+    public async Task A_scheduled_run_waits_while_another_run_is_in_progress_and_runs_at_the_next_tick()
+    {
+        using var data = new TestData();
+        DateTimeOffset Local(int day, int hour, int minute = 0) => new(new DateTime(2026, 12, day, hour, minute, 0, DateTimeKind.Local));
+        AppClock.Pin(Local(1, 6));
+        foreach (var (name, kind) in new[] { ("Morgens", ScheduleKind.Daily), ("Anmeldung", ScheduleKind.AtLogin) })
+        {
+            ProfileService.Create(new ProfileInput
+            {
+                Name = name,
+                Schedule = new Schedule { Kind = kind, Time = new TimeOnly(7, 0) },
+                SelectedCleanerIds = ["win.system.crashdumps"],
+                Quiet = true,
+            });
+        }
+
+        AppClock.Pin(Local(2, 9));
+        using var scheduler = new Scheduler(App.Instance, atLogin: true);
+        List<string> Scheduled() => [.. HistoryService.Runs(new RunQuery()).Runs.Where(run => run.Trigger == RunTrigger.Schedule).Select(run => run.ProfileName).Order()];
+
+        // another run is in progress (the window, "--clean" of a task): nothing starts – and nothing is lost, "Bei der Anmeldung" waits too
+        var other = BackupService.BeginRun(new RunStart(RunKind.Duplicates));
+        await scheduler.RunDueAsync();
+        Assert.Empty(Scheduled());
+        Assert.True(scheduler.IsWaiting);
+        Assert.True(scheduler.IsBusy); // an automatic update still waits for "Bei der Anmeldung"
+        AppClock.Pin(Local(2, 9, 1));
+        await scheduler.RunDueAsync();
+        Assert.Empty(Scheduled());
+
+        // the other run is done: both run at the next tick, each once
+        other.Complete();
+        AppClock.Pin(Local(2, 9, 2));
+        await scheduler.RunDueAsync();
+        Assert.Equal(["Anmeldung", "Morgens"], Scheduled());
+        Assert.False(scheduler.IsWaiting);
+        Assert.False(scheduler.IsBusy);
+        AppClock.Pin(Local(2, 9, 3));
+        await scheduler.RunDueAsync();
+        Assert.Equal(2, Scheduled().Count);
+        AppClock.Pin(null);
+    }
+
+    [AvaloniaFact]
+    public async Task The_tray_waits_while_a_run_is_in_progress_and_says_so()
+    {
+        using var data = new TestData();
+        using var tray = new Tray.TrayIcon(App.Instance);
+        string StateOf() => tray.Menu.Build().Single(entry => entry.Role == MatDesktop.MatTrayRole.State).Text;
+        bool IsEnabled(string text) => tray.Menu.Build().Single(entry => entry.Role == MatDesktop.MatTrayRole.Own && entry.Text == text).IsEnabled;
+        Assert.Equal("Bereit", StateOf());
+        Assert.True(IsEnabled("Jetzt reinigen"));
+
+        var other = BackupService.BeginRun(new RunStart(RunKind.Clean, RunTrigger.CommandLine));
+        tray.Update();
+        Assert.Equal("Ein Lauf ist im Gange", StateOf());
+        Assert.False(IsEnabled("Jetzt reinigen"));
+        Assert.False(IsEnabled("Letzten Lauf rückgängig machen"));
+
+        // chosen from a menu that was open before the run began: nothing is analysed, asked or cleaned
+        tray.Confirm = _ => throw new InvalidOperationException("No question while another run is in progress.");
+        await tray.CleanNowAsync();
+        Assert.Single(HistoryService.Runs(new RunQuery()).Runs);
+
+        other.Complete();
+        tray.Update();
+        Assert.Equal("Bereit", StateOf());
+        Assert.True(IsEnabled("Jetzt reinigen"));
+    }
+
+    [AvaloniaFact]
+    public async Task A_run_of_another_ThixCleaner_process_holds_the_schedule_the_tray_and_the_pruning()
+    {
+        using var data = new TestData();
+        // real files below the test's folder, seen as this computer's: only there a run's running.lock tells another process that it is alive.
+        // Nothing here cleans – the registry, the processes and the programs stay in memory.
+        var platform = OperatingSystem.IsMacOS() ? OsPlatform.MacOS : OsPlatform.Windows;
+        Machine.Use(new MachineContext
+        {
+            Platform = platform,
+            Files = new PhysicalFileSystem(),
+            Registry = new MemoryRegistry(),
+            Processes = new MemoryProcessList(),
+            Commands = new ScriptedCommandRunner(),
+            Paths = KnownPaths.ForSandbox(data.Sandbox, platform),
+            IsThisComputer = true,
+        });
+        DateTimeOffset Local(int day, int hour) => new(new DateTime(2026, 12, day, hour, 0, 0, DateTimeKind.Local));
+        AppClock.Pin(Local(1, 6));
+        ProfileService.Create(new ProfileInput
+        {
+            Name = "Morgens",
+            Schedule = new Schedule { Kind = ScheduleKind.Daily, Time = new TimeOnly(7, 0) },
+            SelectedCleanerIds = ["win.system.crashdumps"],
+            Quiet = true,
+        });
+        AppClock.Pin(Local(2, 9));
+
+        // "--clean" of a task cleans in another process: its row says "Läuft", its lock is held there
+        var other = new CleanRun
+        {
+            Kind = RunKind.Clean,
+            Trigger = RunTrigger.CommandLine,
+            StartedAt = AppClock.Stamp(),
+            DeviceName = Machine.ComputerName,
+            Outcome = RunOutcome.Running,
+            BackupFolder = "20261202-090000-0a1b2c3d",
+        };
+        var folder = BackupService.FolderOf(other)!;
+        Directory.CreateDirectory(folder);
+        CleanerStore.Save(other, SyncState.LocalOnly);
+        using (new FileStream(Path.Combine(folder, RunLock.FileName), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(BackupService.IsAnyRunActive());
+            Assert.Null(BackupService.PruneWhenIdle());
+
+            using var scheduler = new Scheduler(App.Instance, atLogin: false);
+            await scheduler.RunDueAsync();
+            Assert.True(scheduler.IsWaiting);
+            Assert.Equal(other.Id, Assert.Single(HistoryService.Runs(new RunQuery()).Runs).Id);
+
+            using var tray = new Tray.TrayIcon(App.Instance);
+            var entries = tray.Menu.Build();
+            Assert.Equal("Ein Lauf ist im Gange", entries.Single(entry => entry.Role == MatDesktop.MatTrayRole.State).Text);
+            Assert.All(entries.Where(entry => entry.Text is "Jetzt reinigen" or "Letzten Lauf rückgängig machen"), entry => Assert.False(entry.IsEnabled));
+        }
+
+        // its process let go of the lock: the backups may be tidied up again
+        Assert.False(BackupService.IsAnyRunActive());
+        Assert.NotNull(BackupService.PruneWhenIdle());
+        AppClock.Pin(null);
+    }
+
+    [AvaloniaFact]
+    public async Task The_schedule_releases_expired_backups_every_hour_but_never_while_a_run_or_a_revert_is_in_progress()
+    {
+        using var data = new TestData();
+        var start = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
+        AppClock.Pin(start.AddDays(-8));
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        ((MemoryFileSystem)Machine.Files).AddFile(MachinePath.Combine(temp, "old.tmp"), 1024);
+        var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+        session.RemoveFile(MachinePath.Combine(temp, "old.tmp"), temp);
+        var old = session.Complete();
+        BackupState StateOf() => HistoryService.Get(old.Id)!.BackupState;
+        Assert.Equal(BackupState.Backed, StateOf()); // its 7 days ended yesterday
+
+        // the start of the app released what was due: the schedule looks again an hour later
+        AppClock.Pin(start);
+        using var scheduler = new Scheduler(App.Instance, atLogin: false);
+        await scheduler.PruneAsync();
+        Assert.Equal(BackupState.Backed, StateOf());
+
+        // an hour later – but a run is in progress: nothing is released under it
+        AppClock.Pin(start + Scheduler.PruneInterval);
+        BackupService.BeginRun(new RunStart(RunKind.Duplicates));
+        await scheduler.PruneAsync();
+        Assert.Equal(BackupState.Backed, StateOf());
+        BackupService.ForgetActiveRunsForTests(); // its process ended
+
+        // a revert is in progress: the same
+        using (BackupService.BeginRevert(Guid.NewGuid()))
+        {
+            await scheduler.PruneAsync();
+            Assert.Equal(BackupState.Backed, StateOf());
+        }
+
+        await scheduler.PruneAsync();
+        Assert.Equal(BackupState.Expired, StateOf());
+        AppClock.Pin(null);
+    }
+
+    [AvaloniaFact]
+    public void The_confirmation_names_a_full_drive_of_the_backup_and_offers_the_choices_of_the_limit()
+    {
+        using var data = new TestData();
+        const long GB = 1L << 30;
+        Machine.UseDemo(OsPlatform.Windows);
+        // 1,2 GB free on C: – 1 GB stays free, so 200 MB may go into the backup; the recycle bin is bigger and does not come back by itself
+        ((MemoryFileSystem)Machine.Files).AddDrive(new DriveSpace(@"C:\", "Windows", 476 * GB, GB + GB / 5));
+        var window = Open();
+        var host = window.CleanPage.Host;
+        var recycleBin = new ScanRequest { Cleaners = [CleanerCatalog.ById("win.system.recyclebin")!] };
+        var preview = CleanService.Preview(ScanService.Scan(recycleBin));
+        Assert.True(preview.Plan.IsShortOfSpace);
+        Assert.True(preview.Plan.NeedsDecision);
+        Assert.Contains("auf „Windows (C:)“ sind nur noch 1,20 GB frei", Texts.DoesNotFit(preview.Plan), StringComparison.Ordinal);
+        _ = CleanConfirmSheet.ShowAsync(host, () => preview);
+        Settle(window);
+        var sheet = CleanConfirmSheet.Current(host)!;
+        var texts = sheet.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text ?? "").ToList();
+        Assert.Contains(texts, text => text.Contains("„Windows (C:)“", StringComparison.Ordinal) && text.EndsWith("Ohne Sicherung fortfahren oder die Auswahl verkleinern?", StringComparison.Ordinal));
+        Assert.Equal("Ohne Sicherung fortfahren", ((IconLabel)sheet.ConfirmButton!.Content!).Text);
+        Save(window, "clean-confirm-drive-full");
+        sheet.Decide(CleanDecision.Cancel);
+
+        // the tray asks the same
+        Assert.Contains("„Windows (C:)“", Tray.TrayIcon.CleanNowQuestion("Standard", preview), StringComparison.Ordinal);
+
+        // under RequireBackup there is no way without the backup – only "Abbrechen"
+        AccessPolicy.UsePolicyReaderForTests(name => name == "RequireBackup");
+        var strict = CleanService.Preview(ScanService.Scan(recycleBin));
+        _ = CleanConfirmSheet.ShowAsync(host, () => strict);
+        Settle(window);
+        sheet = CleanConfirmSheet.Current(host)!;
+        Assert.Null(sheet.ConfirmButton);
+        sheet.Decide(CleanDecision.Cancel);
+        window.Close();
+    }
+
     private static void Click(CheckBox box) => box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
