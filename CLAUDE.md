@@ -53,8 +53,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   LaunchAgent starts the app only while it is there and is repaired after a move), `MachineTests` (paths of both systems, the file system
   in memory, real files in a sandbox into the backup and back, a junction / symbolic link never entered, the registry snapshot and .reg,
   the programs, the demo computers with the catalog, the helper's moves and deletes through checked handles on real files – a folder
-  swapped for a link leads nowhere), `BackupTests` (every SafetyGuard rule – also device paths, local admin shares and links above a chosen
-  folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
+  swapped for a link leads nowhere; the drive and free space of a folder not made yet), `BackupTests` (every SafetyGuard rule – also device
+  paths, local admin shares and links above a chosen folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), the free space of the
   backup's drive (a shortfall answered like the limit, also by a run without a plan; 1 GB or 5 % stays free), pruning (a failed
   release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed), the elevated job file (only
@@ -76,7 +76,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   new bookmark stays, a left -wal refuses), profile runs with own folders, only the chosen findings, the
   health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
   start is tried once per due moment; a due one waits while another run – also one of another process, its running.lock held – is in
-  progress, "Bei der Anmeldung" too; expired backups released every hour, never under a run or a revert), the tray waits and says so, the
+  progress, "Bei der Anmeldung" too; expired backups released every hour, never under a run or a revert), the tray waits and says so – the
+  menu it shows follows a run of this or another process by itself and never stays disabled after it –, the
   confirmation naming a full drive of the backup, the command line, releasing
   the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark, the overview's
   promise by backup mode without the question, the confirmation's "Alles" only when nothing is final),
@@ -260,7 +261,9 @@ src/ThixCleaner          (Avalonia app)
                          profile: category › group › cleaner with check boxes, "Vorsicht", "Teilweise" / "Endgültig", the quiet revert mark with its
                          legend, admin hint, ShowFindings; AllIds, SelectedIds; scroll: false inside a page that scrolls)
   Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzten Lauf rückgängig machen – after RunDetailView.RevertQuestion –,
-                         quit; "Ein Lauf ist im Gange" and both disabled while a run is in progress; Confirm answers in tests), ThixCleanerSetup, ConfirmDialog,
+                         quit; "Ein Lauf ist im Gange" and both disabled while a run is in progress – refreshed by DataEvents and every 30 s
+                         by WatchAsync for another process, as Windows shows the menu of the last refresh; Confirm answers in tests),
+                         ThixCleanerSetup, ConfirmDialog,
                          CleanConfirmSheet (the confirmation of a clean over a page), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)
   Texts                  static partial class: the German words of the model values (Texts.Of(value) for every enum, BackupLine), one file per area:

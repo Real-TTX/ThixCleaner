@@ -500,8 +500,10 @@ only from MatDesktop's theme; several instances of a control on one page must wo
 Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzten Lauf rückgängig machen (after the question of Verlauf's "Rückgängig
 machen", `ConfirmDialog`), ThixCleaner öffnen, Beenden. While a run is in progress – also in another ThixCleaner process – the state line says
 "Ein Lauf ist im Gange" and "Jetzt reinigen" / "Letzten Lauf rückgängig machen" are disabled (chosen from a menu opened before, they say why in a
-notification). Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig" – the undo of the run just told,
-like the "Rückgängig machen" of a page's result, without a question; a click opens the run in Verlauf).
+notification). Windows shows the menu of the last refresh, so the tray refreshes itself when a run of its process begins or ends (`DataEvents`)
+and looks every 30 seconds for a run of another process (`TrayIcon.WatchAsync`): the state never lags behind and never stays "im Gange".
+Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig" – the undo of the run just told, like the
+"Rückgängig machen" of a page's result, without a question; a click opens the run in Verlauf).
 
 ## Build structure and ownership
 

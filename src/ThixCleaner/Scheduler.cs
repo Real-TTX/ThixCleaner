@@ -114,12 +114,12 @@ internal sealed class Scheduler : IDisposable
             if (result.NeedsAdmin.Count > 0)
             {
                 app.ShowMainWindow(window => window.ShowRun(run.Id));
-                app.Notify("Teilweise wiederhergestellt", $"{Texts.Count(result.Restored, "Element", "Elemente")} sind zurück; der Rest braucht Administratorrechte – im Verlauf zurückholen.", isWarning: true);
+                app.Notify("Teilweise wiederhergestellt", $"{Texts.Count(result.Restored, "Element", "Elemente")} {(result.Restored == 1 ? "ist" : "sind")} zurück; der Rest braucht Administratorrechte – im Verlauf zurückholen.", isWarning: true);
                 return;
             }
 
             app.Notify(result.Failed == 0 ? "Wiederhergestellt" : "Teilweise wiederhergestellt",
-                $"{Texts.Count(result.Restored, "Element", "Elemente")} von „{Texts.TitleOf(run)}“ sind wieder da." +
+                Texts.AreBack(result.Restored, run) +
                 (result.Failed > 0 ? $" {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf." : ""),
                 isWarning: result.Failed > 0, navigate: window => window.ShowRun(run.Id, Pages.RunDetailView.ItemsTab));
         }

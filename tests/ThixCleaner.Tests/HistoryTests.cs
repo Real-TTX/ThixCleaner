@@ -558,6 +558,14 @@ public sealed class HistoryTests
         // a registry value or key written again since is never overwritten
         Assert.Contains("nie überschrieben", Texts.RevertExplanation(registry), StringComparison.Ordinal);
         Assert.Contains("nie überschrieben", RunDetailView.RevertQuestion(registry).Message, StringComparison.Ordinal);
+
+        // the verb follows the number: one element "kommt … an seinen Platz", several "kommen … an ihren Platz"; the notification after it the same
+        var back = HistoryService.Items(morning.Id).Where(Texts.IsChoosable).ToList();
+        Assert.Contains("Elemente (", RunDetailView.RevertQuestion(morning).Message, StringComparison.Ordinal);
+        Assert.Contains("kommen aus der Sicherung an ihren Platz zurück.", RunDetailView.RevertQuestion(morning).Message, StringComparison.Ordinal);
+        Assert.Matches(@"^1 Element \(.+\) kommt aus der Sicherung an seinen Platz zurück\.$", Texts.ComesBack(back.Take(1).ToList()));
+        Assert.Equal($"1 Element von „{Texts.TitleOf(morning)}“ ist wieder da.", Texts.AreBack(1, morning));
+        Assert.Equal($"3 Elemente von „{Texts.TitleOf(morning)}“ sind wieder da.", Texts.AreBack(3, morning));
     }
 
     [AvaloniaFact]

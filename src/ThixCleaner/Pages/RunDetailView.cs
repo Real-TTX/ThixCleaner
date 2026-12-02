@@ -269,8 +269,7 @@ public sealed class RunDetailView : UserControl
 
         var chosen = HistoryService.Items(run.Id).Where(item => _checked.Contains(item.Id)).ToList();
         var question = new Confirmation("Ausgewählte wiederherstellen?",
-            $"{Texts.Count(chosen.Count, "Element", "Elemente")} ({Ui.FormatSize(chosen.Sum(item => item.Bytes))}) kommen aus der Sicherung an ihren Platz zurück. " +
-            "Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." + Texts.RevertRules(chosen),
+            $"{Texts.ComesBack(chosen)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." + Texts.RevertRules(chosen),
             "Wiederherstellen");
         var ids = _checked.ToList();
         await RevertAsync(question, () => RevertService.RevertItems(run.Id, ids));

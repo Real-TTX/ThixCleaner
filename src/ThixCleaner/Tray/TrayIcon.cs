@@ -1,5 +1,6 @@
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using MatDesktop;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
@@ -13,6 +14,8 @@ namespace ThixCleaner.Tray;
 /// waits, "Beenden". The own items of docs/DESIGN.md: "Zustand prüfen" (the overview checks), "Jetzt reinigen" (the profile of this device, with the
 /// notification and its "Rückgängig"), "Letzten Lauf rückgängig machen" (after the question of "Verlauf": what comes back, what cannot). While a run
 /// is in progress – in this process or in another ThixCleaner process ("--clean" of a task) – the state says so and both wait (<see cref="Update"/>).
+/// Windows builds the menu only at a refresh (MatTray), so the tray refreshes itself when a run of this process begins or ends (DataEvents) and
+/// looks for a run of another process every <see cref="WatchInterval"/> (<see cref="WatchAsync"/>).
 /// Windows: a left click opens the window, the right button the menu; macOS: every click opens the menu.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
@@ -20,10 +23,17 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>The words of a clean or revert that waits for the run in progress.</summary>
     public const string RunInProgress = "ThixCleaner reinigt oder ändert gerade etwas (im Fenster, nach Zeitplan oder über die Befehlszeile). Bitte warte, bis das fertig ist.";
 
+    /// <summary>How often the tray looks whether a run of another ThixCleaner process began or ended (its state and items follow it).</summary>
+    public static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(30);
+
     private readonly App _app;
     private readonly MatTrayMenu _menu;
     private readonly MatTray _tray;
+    private readonly DispatcherTimer _watch = new() { Interval = WatchInterval };
     private bool _updateAvailable;
+    private bool _shownBusy;
+    private bool _disposed;
+    private int _refreshPosted;
 
     public TrayIcon(App app)
     {
@@ -37,10 +47,16 @@ internal sealed class TrayIcon : IDisposable
         Update();
         _tray = new MatTray(app, _menu, Mark());
         _tray.MenuOpening += (_, _) => Update();
+        DataEvents.Changed += OnDataChanged;
+        _watch.Tick += (_, _) => _ = WatchAsync();
+        _watch.Start();
     }
 
     /// <summary>The model of the menu (MatTray builds the menu from it).</summary>
     public MatTrayMenu Menu => _menu;
+
+    /// <summary>The menu as the system shows it now – on Windows the one of the last refresh (tests).</summary>
+    internal Avalonia.Controls.NativeMenu ShownMenu => _tray.NativeMenu;
 
     /// <summary>Asks before a clean or a revert of the tray (the general dialog; tests answer themselves and read the question).</summary>
     public Func<Pages.Confirmation, Task<bool>> Confirm { get; set; }
@@ -65,10 +81,72 @@ internal sealed class TrayIcon : IDisposable
     public void ShowNotification(string title, string text, bool isWarning = false, Action<MainWindow>? navigate = null) =>
         MatNotification.Show(title, text, isWarning, () => _app.ShowMainWindow(navigate));
 
-    public void Dispose() => _tray.Dispose();
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _watch.Stop();
+        DataEvents.Changed -= OnDataChanged;
+        _tray.Dispose();
+    }
+
+    /// <summary>
+    /// A run of another ThixCleaner process ("--clean" of a task) began or ended since the menu was built: the menu is built again (Windows shows
+    /// what the last refresh built). Nothing happens while the state shown is still right.
+    /// </summary>
+    internal async Task WatchAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool busy;
+        try
+        {
+            busy = _cleaning || _reverting || await Task.Run(BackupService.IsAnyRunActive);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Log.Warning($"The tray could not look for runs in progress: {exception.Message}");
+            return;
+        }
+
+        if (busy != _shownBusy)
+        {
+            Refresh();
+        }
+    }
+
+    /// <summary>
+    /// A run of this process began or ended, or its backup changed: the state and the items follow (on the UI thread; many changes at once – all
+    /// backups deleted – refresh once).
+    /// </summary>
+    private void OnDataChanged(object? sender, DataChange change)
+    {
+        if (change.Kind != EntityKind.Run || change.IsRemote || Interlocked.Exchange(ref _refreshPosted, 1) == 1)
+        {
+            return;
+        }
+
+        Ui.Post(() =>
+        {
+            Interlocked.Exchange(ref _refreshPosted, 0);
+            Refresh();
+        });
+    }
 
     private void Refresh()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         Update();
         _tray.Refresh();
     }
@@ -76,11 +154,13 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>
     /// The model: the state, ThixCleaner's own items and whether an update waits. While a run is in progress (<see cref="BackupService.IsAnyRunActive"/>:
     /// also "--clean" in another process) the state says "Ein Lauf ist im Gange" and "Jetzt reinigen" / "Letzten Lauf rückgängig machen" wait (disabled);
-    /// the menu is built again each time it opens.
+    /// the menu is built again each time it opens (macOS), when a run of this process begins or ends and when <see cref="WatchAsync"/> sees a run of
+    /// another process begin or end.
     /// </summary>
     internal void Update()
     {
         var busy = _cleaning || _reverting || BackupService.IsAnyRunActive();
+        _shownBusy = busy;
         _menu.State = busy ? Busy : State;
         _menu.InstallUpdate = _updateAvailable ? () => _app.ShowMainWindow(window => window.ShowSettings(Pages.SettingsPage.UpdatesTab)) : null;
         _menu.ClearOwn();

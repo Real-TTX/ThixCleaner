@@ -946,6 +946,42 @@ public sealed class CleanUiTests
     }
 
     [AvaloniaFact]
+    public async Task The_menu_the_tray_shows_follows_a_run_by_itself_and_never_stays_disabled_after_it()
+    {
+        using var data = new TestData();
+        using var tray = new Tray.TrayIcon(App.Instance);
+        tray.Confirm = _ => throw new InvalidOperationException("No question while another run is in progress.");
+        // what the system shows: on Windows the menu of the last refresh – nobody calls Update here
+        List<NativeMenuItem> Shown() => [.. tray.ShownMenu.Items.OfType<NativeMenuItem>()];
+        string ShownState() => Shown()[1].Header ?? "";
+        bool ShownEnabled(string text) => Shown().Single(item => item.Header == text).IsEnabled;
+        Assert.Equal("Bereit", ShownState());
+        Assert.False(ShownEnabled("Letzten Lauf rückgängig machen")); // nothing to revert yet
+
+        // a run of this process begins (the window, the schedule): the menu says so without being opened
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        ((MemoryFileSystem)Machine.Files).AddFile(MachinePath.Combine(temp, "old.tmp"), 1024);
+        var other = BackupService.BeginRun(new RunStart(RunKind.Clean));
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Ein Lauf ist im Gange", ShownState());
+        Assert.False(ShownEnabled("Jetzt reinigen"));
+
+        // "Jetzt reinigen" chosen from a menu built before: refused; when the run ends, the menu is ready again – not stuck disabled
+        await tray.CleanNowAsync();
+        other.RemoveFile(MachinePath.Combine(temp, "old.tmp"), temp);
+        other.Complete();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Bereit", ShownState());
+        Assert.True(ShownEnabled("Jetzt reinigen"));
+        Assert.True(ShownEnabled("Letzten Lauf rückgängig machen")); // the run just ended can go back
+
+        // a disposed tray no longer listens
+        tray.Dispose();
+        BackupService.BeginRun(new RunStart(RunKind.Duplicates)).Complete();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
     public async Task A_run_of_another_ThixCleaner_process_holds_the_schedule_the_tray_and_the_pruning()
     {
         using var data = new TestData();
@@ -986,6 +1022,11 @@ public sealed class CleanUiTests
         var folder = BackupService.FolderOf(other)!;
         Directory.CreateDirectory(folder);
         CleanerStore.Save(other, SyncState.LocalOnly);
+
+        // the tray was there before: what it shows (on Windows the menu of its last refresh) follows the other process by its watch
+        using var tray = new Tray.TrayIcon(App.Instance);
+        List<NativeMenuItem> Shown() => [.. tray.ShownMenu.Items.OfType<NativeMenuItem>()];
+        Assert.Equal("Bereit", Shown()[1].Header);
         using (new FileStream(Path.Combine(folder, RunLock.FileName), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
         {
             Assert.True(BackupService.IsAnyRunActive());
@@ -996,15 +1037,17 @@ public sealed class CleanUiTests
             Assert.True(scheduler.IsWaiting);
             Assert.Equal(other.Id, Assert.Single(HistoryService.Runs(new RunQuery()).Runs).Id);
 
-            using var tray = new Tray.TrayIcon(App.Instance);
-            var entries = tray.Menu.Build();
-            Assert.Equal("Ein Lauf ist im Gange", entries.Single(entry => entry.Role == MatDesktop.MatTrayRole.State).Text);
-            Assert.All(entries.Where(entry => entry.Text is "Jetzt reinigen" or "Letzten Lauf rückgängig machen"), entry => Assert.False(entry.IsEnabled));
+            await tray.WatchAsync();
+            Assert.Equal("Ein Lauf ist im Gange", Shown()[1].Header);
+            Assert.All(Shown().Where(entry => entry.Header is "Jetzt reinigen" or "Letzten Lauf rückgängig machen"), entry => Assert.False(entry.IsEnabled));
         }
 
-        // its process let go of the lock: the backups may be tidied up again
+        // its process let go of the lock: the backups may be tidied up again, and the tray is ready
         Assert.False(BackupService.IsAnyRunActive());
         Assert.NotNull(BackupService.PruneWhenIdle());
+        await tray.WatchAsync();
+        Assert.Equal("Bereit", Shown()[1].Header);
+        Assert.True(Shown().Single(entry => entry.Header == "Jetzt reinigen").IsEnabled);
         AppClock.Pin(null);
     }
 

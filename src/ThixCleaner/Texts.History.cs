@@ -122,10 +122,25 @@ internal static partial class Texts
         var items = HistoryService.Items(run.Id);
         var back = items.Where(IsChoosable).ToList();
         var gone = items.Count(item => item is { Outcome: RunItemOutcome.Removed, Revertible: false } && !HistoryService.IsCompanion(item));
-        return $"„{TitleOf(run)}“: {Count(back.Count, "Element", "Elemente")} ({Ui.FormatSize(back.Sum(item => item.Bytes))}) kommen aus der Sicherung an ihren " +
-               "Platz zurück. Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." + RevertRules(back) +
-               (gone > 0 ? $" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {Count(gone, "Element", "Elemente")}." : "");
+        return $"„{TitleOf(run)}“: {ComesBack(back)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." +
+               RevertRules(back) + (gone > 0 ? $" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {Count(gone, "Element", "Elemente")}." : "");
     }
+
+    /// <summary>
+    /// What goes back, with the verb of its number: "1 Element (2 MB) kommt aus der Sicherung an seinen Platz zurück." / "4 Elemente (1,20 GB) kommen
+    /// aus der Sicherung an ihren Platz zurück."
+    /// </summary>
+    public static string ComesBack(IReadOnlyCollection<RunItem> items)
+    {
+        var size = Ui.FormatSize(items.Sum(item => item.Bytes));
+        return items.Count == 1
+            ? $"1 Element ({size}) kommt aus der Sicherung an seinen Platz zurück."
+            : $"{Count(items.Count, "Element", "Elemente")} ({size}) kommen aus der Sicherung an ihren Platz zurück.";
+    }
+
+    /// <summary>The notification after a revert: "1 Element von „…“ ist wieder da." / "4 Elemente von „…“ sind wieder da."</summary>
+    public static string AreBack(int count, CleanRun run) =>
+        $"{Count(count, "Element", "Elemente")} von „{TitleOf(run)}“ {(count == 1 ? "ist" : "sind")} wieder da.";
 
     /// <summary>
     /// The rules of the way back that apply to these items (docs/DESIGN.md › Revert), each only when such an item is there: a browser database gets the
