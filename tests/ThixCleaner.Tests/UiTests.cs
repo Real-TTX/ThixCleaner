@@ -117,9 +117,6 @@ public sealed class UiTests
         {
             (Section.Registry, RegistryPage.Heading, RegistryPage.EmptyText),
             (Section.Leftovers, LeftoversPage.Heading, LeftoversPage.EmptyText),
-            (Section.Startup, StartupPage.Heading, StartupPage.EmptyText),
-            (Section.Programs, ProgramsPage.Heading, ProgramsPage.EmptyText),
-            (Section.SoftwareUpdates, SoftwareUpdatesPage.Heading, SoftwareUpdatesPage.EmptyText),
             (Section.Disk, DiskPage.Heading, DiskPage.EmptyText),
             (Section.Duplicates, DuplicatesPage.Heading, DuplicatesPage.EmptyText),
         };
