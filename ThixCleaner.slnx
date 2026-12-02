@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ThixCleaner.Core/ThixCleaner.Core.csproj" />
+    <Project Path="src/ThixCleaner/ThixCleaner.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ThixCleaner.Tests/ThixCleaner.Tests.csproj" />
+  </Folder>
+</Solution>

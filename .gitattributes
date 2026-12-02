@@ -1,0 +1,10 @@
+* text=auto
+
+# Read on macOS: keep LF
+*.sh text eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.woff2 binary
