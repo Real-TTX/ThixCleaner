@@ -40,13 +40,20 @@ public static class CleanCommand
         }
     }
 
-    /// <summary>Windows: a program without a console writes into the console it was started from (cmd, PowerShell).</summary>
-    public static void AttachToParentConsole()
+    /// <summary>
+    /// Where the command writes: on Windows the console it was started from (cmd, PowerShell; the program itself has none); into a file or a pipe
+    /// as UTF-8 (the umlauts stay umlauts in a log), into a console in its own code page.
+    /// </summary>
+    public static TextWriter ConsoleOutput()
     {
         if (OperatingSystem.IsWindows())
         {
             _ = AttachConsole(-1);
         }
+
+        return Console.IsOutputRedirected
+            ? new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true }
+            : Console.Out;
     }
 
     private static int Clean(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken)

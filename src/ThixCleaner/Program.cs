@@ -52,13 +52,13 @@ internal static class Program
         // "--clean [profile]" and "--health-check": the cleaning without a window (on the demo computer with THIXCLEANER_DEMO)
         if (CleanCommand.IsRequested(args))
         {
-            CleanCommand.AttachToParentConsole();
+            var output = CleanCommand.ConsoleOutput();
             if (Machine.DemoRequested() is { } demoMachine)
             {
                 Machine.UseDemo(demoMachine);
             }
 
-            return CleanCommand.Run(args, Console.Out);
+            return CleanCommand.Run(args, output);
         }
 
         // The snapshots draw the windows headless: no screen, no tray, no shortcut, no single-instance check.
