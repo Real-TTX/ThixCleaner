@@ -374,7 +374,8 @@ file, one test file per area.
 - **Smaller macOS points:** Speicher and Duplikate revert only as the user – an item that needs the helper (of root) shows "nicht – siehe
   Verlauf", and Verlauf asks for the rights. A rule's item in a folder of root goes to the helper even when every file in it is the user's (one
   password prompt more). The helper still reads its job file (checked by its hash) and, after a failure, its partial result by path: a FIFO
-  swapped in there by a process of the user could block that helper run (it acts on nothing through it). A folder of an item whose owner could
+  swapped in there by a process of the user could block that helper run (it acts on nothing through it); a crash report of an unhandled error
+  (`ProblemReports`, never on the way of a job's own errors) is still written by path. A folder of an item whose owner could
   not be read when the record was taken (nobody) comes back with the owner of the restore, not its own.
 - **Windows registry, raw kinds:** the raw write-back (RegSetValueEx of `RegistryKind.Raw`) is tested only with `MemoryRegistry` – nothing may
   be written to this computer; the raw read side was checked read-only. A DWORD or QWORD shorter than its size is written back at full size
