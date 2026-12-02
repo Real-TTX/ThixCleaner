@@ -1,8 +1,19 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Microsoft.Data.Sqlite;
+using ThixCleaner.Controls;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
+using ThixCleaner.Dialogs;
 
 namespace ThixCleaner.Tests;
 
@@ -502,5 +513,197 @@ public sealed class CleanTests : IDisposable
     private sealed class SynchronousProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
+    }
+}
+
+/// <summary>
+/// The UI of "Reinigung" and "Übersicht" on the demo computers: two cleaner trees on one page, the clean page from the analysis over the
+/// confirmation to the result and its revert (both systems, light and dark), the overview's check and "Alles bereinigen", the notification with
+/// "Rückgängig". THIXCLEANER_SCREENSHOTS keeps the pictures (the macOS demo can only be looked at this way on Windows).
+/// </summary>
+public sealed class CleanUiTests
+{
+    private static readonly string? ShotFolder = Environment.GetEnvironmentVariable("THIXCLEANER_SCREENSHOTS");
+
+    [AvaloniaFact]
+    public void Two_cleaner_trees_on_one_page_choose_independently_and_a_group_chooses_all_or_none()
+    {
+        using var data = new TestData();
+        var first = new CleanerTree(OsPlatform.Windows);
+        var second = new CleanerTree(OsPlatform.MacOS);
+        Grid.SetColumn(second, 1);
+        var window = new Window { Width = 900, Height = 900, Content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), Children = { first, second } } };
+        window.Show();
+        var changes = 0;
+        first.SelectionChanged += (_, _) => changes++;
+
+        first.SelectedIds = ["win.system.temp", "mac.system.trash"];
+        Assert.Equal(["win.system.temp"], first.SelectedIds);
+        Assert.Empty(second.SelectedIds);
+        Assert.Equal(0, changes);
+        Assert.Contains("mac.system.trash", second.AllIds);
+        Assert.DoesNotContain("win.system.temp", second.AllIds);
+
+        first.CheckBoxOf("win.system.recyclebin")!.IsChecked = true;
+        Assert.True(first.IsSelected("win.system.recyclebin"));
+        Assert.Equal(1, changes);
+        Assert.Null(first.GroupBoxOf("Windows")!.IsChecked); // some of the group
+
+        var edge = CleanerCatalog.For(OsPlatform.Windows).Where(cleaner => cleaner.Group == "Microsoft Edge").Select(cleaner => cleaner.Id).ToList();
+        Click(first.GroupBoxOf("Microsoft Edge")!);
+        Assert.All(edge, id => Assert.True(first.IsSelected(id)));
+        Assert.True(first.GroupBoxOf("Microsoft Edge")!.IsChecked);
+        Click(first.GroupBoxOf("Microsoft Edge")!);
+        Assert.All(edge, id => Assert.False(first.IsSelected(id)));
+        Assert.False(second.IsSelected("browser.edge.cache"));
+        window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(OsPlatform.Windows)]
+    [InlineData(OsPlatform.MacOS)]
+    public void The_clean_page_analyses_confirms_cleans_and_reverts_on_the_demo(OsPlatform platform)
+    {
+        using var data = new TestData();
+        foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+        {
+            Machine.UseDemo(platform);
+            Application.Current!.RequestedThemeVariant = theme;
+            var window = Open();
+            window.Show(Section.Clean);
+            Settle(window);
+            var page = window.CleanPage;
+            Assert.True(page.AnalyseButton.IsVisible);
+            Assert.NotEmpty(page.Tree.SelectedIds);
+            page.Choose([.. page.Tree.SelectedIds, "browser.chrome.cookies", "browser.firefox.history", platform == OsPlatform.Windows ? "win.system.dns" : "mac.system.dns"]);
+
+            _ = page.AnalyseAsync();
+            WaitUntil(window, () => page.Scan is not null);
+            Assert.NotEmpty(page.Table.Items);
+            Assert.True(page.CleanButton.IsEnabled);
+            var groups = page.Table.Items.OfType<TableGroup>().Count();
+            page.Toolbar.Search.Text = "Firefox";
+            Settle(window);
+            // the search finds the cleaners and the places (the user caches of macOS hold Firefox's cache too)
+            Assert.Contains(page.Table.Items.OfType<TableGroup>(), group => group.Title.Contains("Firefox", StringComparison.Ordinal));
+            Assert.True(page.Table.Items.OfType<TableGroup>().Count() < groups);
+            page.Toolbar.Search.Text = "";
+            Settle(window);
+            Save(window, $"clean-{platform}-{theme}");
+
+            _ = page.CleanAsync();
+            Settle(window);
+            var sheet = CleanConfirmSheet.Current(page.Host)!;
+            Assert.True(sheet.Preview.Bytes > 0);
+            Assert.NotEmpty(sheet.Preview.Final); // the DNS cache
+            Save(window, $"clean-confirm-{platform}-{theme}");
+            Press(sheet.ConfirmButton!);
+            WaitUntil(window, () => page.Result is not null);
+            Assert.EndsWith("bereinigt", page.Result!.Headline.Text, StringComparison.Ordinal);
+            Assert.True(page.UndoButton.IsEnabled);
+            Save(window, $"clean-done-{platform}-{theme}");
+
+            Press(page.UndoButton);
+            WaitUntil(window, () => page.Message.IsVisible);
+            Assert.StartsWith("Wiederhergestellt", page.Message.Text, StringComparison.Ordinal);
+            Assert.False(page.UndoButton.IsEnabled);
+            window.Close();
+        }
+
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Default;
+    }
+
+    [AvaloniaTheory]
+    [InlineData(OsPlatform.Windows)]
+    [InlineData(OsPlatform.MacOS)]
+    public void The_overview_checks_shows_the_four_tiles_and_cleans_the_safe_part(OsPlatform platform)
+    {
+        using var data = new TestData();
+        Machine.UseDemo(platform);
+        var window = Open();
+        var page = window.OverviewPage;
+        Assert.True(page.CheckButton.IsVisible);
+        Assert.False(page.CleanAllButton.IsVisible);
+        Assert.False(page.ReleaseButton.IsEnabled);
+
+        page.StartCheck();
+        WaitUntil(window, () => page.Report is not null);
+        Assert.Contains("lassen sich sicher bereinigen", page.HeroTitle, StringComparison.Ordinal);
+        Assert.True(page.CleanAllButton.IsVisible);
+        Assert.Equal(4, page.Tiles.Count);
+        Assert.Contains("Nicht geprüft", AutomationProperties.GetName(page.Tiles[3]), StringComparison.Ordinal);
+        Save(window, $"overview-{platform}");
+
+        _ = page.CleanAllAsync();
+        Settle(window);
+        var sheet = CleanConfirmSheet.Current(page.Host)!;
+        Assert.Empty(sheet.Preview.Final);
+        Press(sheet.ConfirmButton!);
+        WaitUntil(window, () => page.HeroTitle.EndsWith("bereinigt", StringComparison.Ordinal));
+        Assert.Equal(RunTrigger.HealthCheck, HistoryService.LastRun()!.Trigger);
+        Assert.True(page.ReleaseButton.IsEnabled);
+        Save(window, $"overview-cleaned-{platform}");
+
+        // the notification of a run: "Rückgängig" puts it back
+        var run = HistoryService.LastRun()!;
+        var toast = Scheduler.NotifyCleaned(App.Instance, run);
+        Settle(toast);
+        Assert.Contains("bereinigt", toast.Title, StringComparison.Ordinal);
+        var undo = toast.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Rückgängig"));
+        Press(undo);
+        Assert.Equal(BackupState.Restored, HistoryService.Get(run.Id)!.BackupState);
+        window.Close();
+    }
+
+    private static void Click(CheckBox box) => box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static MainWindow Open()
+    {
+        SettingsService.Remember(settings => settings with { WindowWidth = 1360, WindowHeight = 860 });
+        var window = new MainWindow { Width = 1360, Height = 860 };
+        window.ShowFromTray();
+        Settle(window);
+        return window;
+    }
+
+    /// <summary>Runs the dispatcher until the condition holds (the analysis and the clean run in the background), at most 30 seconds.</summary>
+    private static void WaitUntil(Window window, Func<bool> condition)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && watch.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            Dispatcher.UIThread.RunJobs();
+            Thread.Sleep(20);
+        }
+
+        Settle(window);
+        Assert.True(condition(), "The page did not get there in time.");
+    }
+
+    private static void Settle(Window window)
+    {
+        for (var round = 0; round < 8; round++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Thread.Sleep(15);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+    }
+
+    private static void Save(Window window, string name)
+    {
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        using var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        if (ShotFolder is not null)
+        {
+            Directory.CreateDirectory(ShotFolder);
+            frame.Save(Path.Combine(ShotFolder, $"{name}.png"));
+        }
     }
 }

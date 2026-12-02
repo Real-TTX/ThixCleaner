@@ -30,6 +30,7 @@ public partial class App : Application
     private IClassicDesktopStyleApplicationLifetime? _desktop;
     private MatSingleInstance? _instance;
     private TrayIcon? _trayIcon;
+    private Scheduler? _scheduler;
     private MainWindow? _mainWindow;
     private bool _isExiting;
 
@@ -127,6 +128,10 @@ public partial class App : Application
 
         _mainWindow = new MainWindow();
         _trayIcon = new TrayIcon(this);
+
+        // the schedule of the profiles and the smart cleaning run in this (tray) process; "Bei der Anmeldung" when it started with the log-in
+        _scheduler = new Scheduler(this, atLogin: args.Contains(AutostartService.StartupArgument));
+        _scheduler.Start();
 
         SyncService.Start();
         _ = ConnectFromLauncherAsync();
@@ -232,6 +237,7 @@ public partial class App : Application
         }
 
         Step("sync", SyncService.Stop);
+        Step("schedule", () => _scheduler?.Dispose());
         Step("tray icon", () => _trayIcon?.Dispose());
         if (_mainWindow is not null)
         {

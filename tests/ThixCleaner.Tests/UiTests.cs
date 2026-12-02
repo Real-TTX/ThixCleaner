@@ -264,7 +264,8 @@ public sealed class UiTests
         Assert.Equal("ThixCleaner öffnen", entries[3].Text);
         Assert.Equal(MatTrayRole.Quit, entries[^1].Role);
         Assert.Equal("Beenden", entries[^1].Text);
-        Assert.DoesNotContain(entries, entry => entry.Role == MatTrayRole.Own);
+        Assert.Equal(["Zustand prüfen", "Jetzt reinigen", "Letzte Reinigung rückgängig machen"],
+            entries.Where(entry => entry.Role == MatTrayRole.Own).Select(entry => entry.Text));
         Assert.Equal(MatStateKind.Custom, Tray.TrayIcon.State.Kind);
 
         // An update waiting adds "Update installieren …" before Quit.
