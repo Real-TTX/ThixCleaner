@@ -9,19 +9,26 @@ namespace ThixCleaner.Tests;
 /// <summary>
 /// The owners of macOS through the backup and back (docs/DESIGN.md › Elevation, <see cref="MacOwnership"/>): what the elevated helper moves gets a
 /// record of its owner, group and mode next to it in the backup; a revert of the user never moves an item of another user (it waits for the
-/// helper), nor one whose folder the user may not write; the helper puts it back and gives exactly the folders it made again their owner and mode
-/// with chown -h / chmod -h (never recursive, never a file, never a set-id bit), whatever a record says; a declined prompt leaves the item in the
-/// backup; a backup without a record judges by the owners its files kept; Windows records nothing. On a Mac in memory (Anna, 501, an
-/// administrator) with the helper run in-process; the lstat of this computer is read only in a sandbox (on the Mac of CI).
+/// helper), nor one whose folder the user may not write; the helper puts it back and gives exactly the folders it made again their owner and mode,
+/// each opened without a link on the way (never recursive, never a file, never a set-id bit), whatever a record says; a declined prompt leaves
+/// the item in the backup; a backup without a record judges by the owners its files kept; an owner that could not be read is never taken for the
+/// top's; a record is read only as a regular file of root or of the backup's owner; Windows records nothing. On a Mac in memory (Anna, 501, an
+/// administrator) with the helper run in-process; the lstat of this computer is read only in a sandbox (on the Mac of CI; its descriptors:
+/// MachineTests).
 /// </summary>
 public sealed class OwnershipTests : IDisposable
 {
     private const int Anna = 501;
     private const string Applications = "/Applications";
     private const string App = "/Applications/Tool.app";
+    private const string Shared = "/Library/Application Support/Shared";
 
+    private static readonly int Mode644 = Convert.ToInt32("644", 8);
     private static readonly int Mode755 = Convert.ToInt32("755", 8);
     private static readonly int Mode775 = Convert.ToInt32("775", 8);
+
+    /// <summary>nobody: an id lstat gives as 4294967294, which no record can name.</summary>
+    private static readonly UnixOwner Nobody = new(-2, -2, Convert.ToInt32("755", 8));
 
     private readonly TestData _data = new();
 
@@ -29,8 +36,6 @@ public sealed class OwnershipTests : IDisposable
     {
         Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
         Files.UserId = Anna;
-        Commands.Install("chown", "/usr/sbin/chown");
-        Commands.Install("chmod", "/bin/chmod");
         // the elevated helper runs in this process with the rights of root (the person said yes)
         Commands.Elevated = (_, arguments) =>
         {
@@ -52,7 +57,7 @@ public sealed class OwnershipTests : IDisposable
 
     private static ScriptedCommandRunner Commands => (ScriptedCommandRunner)Machine.Commands;
 
-    private static IEnumerable<CommandCall> OwnerCalls => Commands.Calls.Where(call => call.Program is "/usr/sbin/chown" or "/bin/chmod");
+    private static IReadOnlyList<OwnerChange> OwnerChanges => Files.OwnerChanges;
 
     [Fact]
     public async Task The_helper_records_owner_group_and_mode_of_an_app_and_what_differs_inside_next_to_it_in_the_backup()
@@ -75,6 +80,7 @@ public sealed class OwnershipTests : IDisposable
         Assert.Contains(new OwnedEntry { Path = "Contents/Helpers", Kind = FileEntryKind.Folder, UserId = Anna, GroupId = UnixOwner.AdminGroupId, Mode = "0775" }, record.Inside);
         Assert.Contains(record.Inside, entry => entry is { Path: "Contents/Resources/user.txt", Kind: FileEntryKind.File, UserId: Anna, GroupId: UnixOwner.StaffGroupId });
         Assert.False(record.Incomplete);
+        Assert.DoesNotContain(record.Inside, entry => entry.OwnerUnknown);
 
         // the record stays in the backup: never in the item of the database (nor the summary the cloud gets)
         var stored = CleanerStore.LoadItems(run.Id).Single(candidate => candidate.Id == item.Id);
@@ -86,14 +92,14 @@ public sealed class OwnershipTests : IDisposable
     public async Task A_user_revert_leaves_an_app_of_root_in_the_backup_and_the_helper_puts_it_back_with_its_owner_and_mode()
     {
         var (run, item) = await UninstallToolAsync();
-        var callsBefore = OwnerCalls.Count();
+        var changesBefore = OwnerChanges.Count;
 
         // as the user: nothing of it moves (it would come back as Anna's), it waits for the rights
         var asUser = RevertService.RevertRun(run.Id);
         Assert.Equal([item.Id], asUser.NeedsAdmin);
         Assert.True(asUser.Items.Single() is { Outcome: RunItemOutcome.RestoreFailed, Revertible: true, Message: RevertService.AdminNeeded });
         Assert.False(Files.FolderExists(App));
-        Assert.Equal(callsBefore, OwnerCalls.Count());
+        Assert.Equal(changesBefore, OwnerChanges.Count);
 
         // the helper puts it back and gives the folders it made their owner and mode – exactly those, one by one
         var elevated = await RevertService.RevertElevatedAsync(run.Id, asUser.NeedsAdmin);
@@ -103,15 +109,14 @@ public sealed class OwnershipTests : IDisposable
         Assert.True(Files.FileExists(MachinePath.Combine(App, "Contents/MacOS/Tool")));
         Assert.Equal(BackupState.Restored, elevated.Run.BackupState);
 
-        var calls = OwnerCalls.Skip(callsBefore).ToList();
-        AssertChanged(calls, "/usr/sbin/chown", "0:0", [App, $"{App}/Contents", $"{App}/Contents/MacOS", $"{App}/Contents/Resources"]);
-        AssertChanged(calls, "/usr/sbin/chown", $"{Anna}:{UnixOwner.AdminGroupId}", [$"{App}/Contents/Helpers"]);
-        AssertChanged(calls, "/bin/chmod", "0755", [App, $"{App}/Contents", $"{App}/Contents/MacOS", $"{App}/Contents/Resources"]);
-        AssertChanged(calls, "/bin/chmod", "0775", [$"{App}/Contents/Helpers"]);
-        Assert.All(calls, call => Assert.Equal("-h", call.Arguments[0]));
-        Assert.DoesNotContain(calls, call => call.Arguments.Any(argument => argument is "-R" or "-L" or "-P"));
-        Assert.All(calls.SelectMany(call => call.Arguments.Skip(2)), path => Assert.True(Files.FolderExists(path), path)); // never a file or a link
-        AssertDeepestFirst(calls);
+        var changes = OwnerChanges.Skip(changesBefore).ToList();
+        AssertChanged(changes, "0:0", "0755", [App, $"{App}/Contents", $"{App}/Contents/MacOS", $"{App}/Contents/Resources"]);
+        AssertChanged(changes, $"{Anna}:{UnixOwner.AdminGroupId}", "0775", [$"{App}/Contents/Helpers"]);
+        Assert.Equal(5, changes.Count); // one change per folder, nothing else
+        Assert.All(changes, change => Assert.True(Files.FolderExists(change.Folder), change.Folder)); // never a file or a link
+        AssertDeepestFirst(changes);
+        Assert.Equal(new UnixOwner(UnixOwner.RootUserId, 0, Mode755), Files.OwnerOf(App));
+        Assert.Equal(new UnixOwner(Anna, UnixOwner.AdminGroupId, Mode775), Files.OwnerOf($"{App}/Contents/Helpers"));
 
         // what was moved kept its owner by the move itself
         Assert.Equal(UnixOwner.RootUserId, Files.OwnerOf(MachinePath.Combine(App, "Contents/MacOS/Tool"))!.UserId);
@@ -125,21 +130,21 @@ public sealed class OwnershipTests : IDisposable
         var (run, item) = await UninstallToolAsync();
         EditRecord(run, item, record => record with { Top = record.Top with { Mode = "7777" } });
         await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
-        var modes = OwnerCalls.Where(call => call.Program == "/bin/chmod" && call.Arguments.Contains(App)).Select(call => call.Arguments[1]).ToList();
+        var modes = OwnerChanges.Where(change => change.Folder == App).Select(change => change.ModeText).ToList();
         Assert.Equal(["1775"], modes);
+        Assert.Equal(Convert.ToInt32("1775", 8), Files.OwnerOf(App)!.Mode);
         // the deepest folders first, the item itself last
-        var chown = OwnerCalls.Last(call => call.Program == "/usr/sbin/chown" && call.Arguments.Contains(App));
-        Assert.Equal(App, chown.Arguments[^1]);
+        Assert.Equal(App, OwnerChanges[^1].Folder);
 
         // the place was taken meanwhile (installed again): the folders that were there keep their owner, the file goes next to it
         (run, item) = await UninstallToolAsync();
         Files.AddFile(MachinePath.Combine(App, "Contents/MacOS/Tool"), 10);
-        var before = OwnerCalls.Count();
+        var before = OwnerChanges.Count;
         var taken = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
         Assert.Equal(RunItemOutcome.Restored, taken.Items.Single().Outcome);
         Assert.Contains("(wiederhergestellt)", taken.Items.Single().Message, StringComparison.Ordinal);
         Assert.True(Files.FileExists(MachinePath.Combine(App, "Contents/MacOS/Tool (wiederhergestellt)")));
-        var paths = OwnerCalls.Skip(before).SelectMany(call => call.Arguments.Skip(2)).ToList();
+        var paths = OwnerChanges.Skip(before).Select(change => change.Folder).ToList();
         Assert.DoesNotContain(App, paths);
         Assert.DoesNotContain($"{App}/Contents", paths);
         Assert.DoesNotContain($"{App}/Contents/MacOS", paths);
@@ -161,15 +166,86 @@ public sealed class OwnershipTests : IDisposable
             (run, item) = await UninstallToolAsync();
             forge(run, item);
             Assert.Null(MacOwnership.Load(BackupService.FolderOf(run)!, item));
-            before = OwnerCalls.Count();
+            before = OwnerChanges.Count;
 
             // without a record the user's revert still waits for the helper: the files kept root as their owner (an app of a folder of root)
             var asUser = RevertService.RevertRun(run.Id);
             Assert.Equal([item.Id], asUser.NeedsAdmin);
             var elevated = await RevertService.RevertElevatedAsync(run.Id, asUser.NeedsAdmin);
             Assert.Equal(RunItemOutcome.Restored, elevated.Items.Single().Outcome);
-            Assert.Equal(before, OwnerCalls.Count());
+            Assert.Equal(before, OwnerChanges.Count);
         }
+    }
+
+    [Fact]
+    public async Task A_record_is_read_only_as_a_regular_file_of_root_or_of_the_backups_owner_and_never_bigger_than_a_record_is()
+    {
+        var (run, item) = await UninstallToolAsync();
+        var folder = BackupService.FolderOf(run)!;
+        var file = MacOwnership.FileOf(MachinePath.Combine(folder, item.BackupPath));
+        Assert.Equal(UnixOwner.RootUserId, Files.OwnerOf(file)!.UserId); // the helper wrote it
+        Assert.NotNull(MacOwnership.Load(folder, item));
+
+        // a file of another account in its place: not read; one of Anna, whose backup it is, is
+        Files.SetOwner(file, new UnixOwner(502, UnixOwner.StaffGroupId, Mode644));
+        Assert.Null(MacOwnership.Load(folder, item));
+        Files.SetOwner(file, new UnixOwner(Anna, UnixOwner.StaffGroupId, Mode644));
+        Assert.NotNull(MacOwnership.Load(folder, item));
+
+        // bigger than a record ever is: nothing of it is read
+        Files.AppendAllText(file, new string(' ', 8 * 1024 * 1024));
+        Assert.Null(MacOwnership.Load(folder, item));
+
+        // a folder in its place: no record either
+        Files.DeleteFile(file);
+        Files.AddFolder(file);
+        Assert.Null(MacOwnership.Load(folder, item));
+    }
+
+    [Fact]
+    public async Task An_owner_that_could_not_be_read_is_recorded_as_unknown_never_as_the_tops_and_is_left_to_the_owner_of_the_restore()
+    {
+        // inside the app of root a folder and a file of nobody (-2): lstat cannot give their owner
+        var (run, item) = await UninstallToolAsync(() =>
+        {
+            Files.AddFile(MachinePath.Combine(App, "Contents/Nobody/data.bin"), 10);
+            Files.SetOwner(MachinePath.Combine(App, "Contents/Nobody"), Nobody, withContents: true);
+        });
+        var record = MacOwnership.Load(BackupService.FolderOf(run)!, item)!;
+        var unknown = record.Inside.Where(entry => entry.OwnerUnknown).ToList();
+        Assert.Equal(["Contents/Nobody", "Contents/Nobody/data.bin"], unknown.Select(entry => entry.Path).Order(StringComparer.Ordinal));
+        Assert.All(unknown, entry => Assert.Null(entry.ToOwner()));
+
+        // the helper never gives such a folder the top's owner: it stays as the helper made it, and the item says so; the file is not counted
+        var before = OwnerChanges.Count;
+        var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
+        var restored = elevated.Items.Single();
+        Assert.Equal(RunItemOutcome.Restored, restored.Outcome);
+        Assert.True(Files.FileExists(MachinePath.Combine(App, "Contents/Nobody/data.bin")));
+        Assert.DoesNotContain($"{App}/Contents/Nobody", OwnerChanges.Skip(before).Select(change => change.Folder));
+        Assert.Contains(App, OwnerChanges.Skip(before).Select(change => change.Folder));
+        Assert.Contains("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.", restored.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("anderen Besitzer", restored.Message, StringComparison.Ordinal);
+        Assert.Equal(UnixOwner.RootUserId, Files.OwnerOf(MachinePath.Combine(App, "Contents/Nobody"))!.UserId);
+
+        // Anna's cache out of a folder of root with a folder of nobody inside: alone it never sends her revert to the helper – she puts it back,
+        // and the folder is hers, as everything she puts back
+        var cache = MachinePath.Combine(Shared, "Cache");
+        Files.AddFile(MachinePath.Combine(cache, "Nobody/a.bin"), 1000);
+        Files.SetOwner(Shared, new UnixOwner(UnixOwner.RootUserId, UnixOwner.AdminGroupId, Mode775));
+        Files.SetOwner(MachinePath.Combine(cache, "Nobody"), Nobody);
+        var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup));
+        var cacheItem = session.RemoveFolder(cache, Shared, ItemOptions.For("disk"));
+        var cacheRun = session.Complete();
+        var cacheFolder = BackupService.FolderOf(cacheRun)!;
+        Assert.Contains(MacOwnership.Load(cacheFolder, cacheItem)!.Inside, entry => entry is { Path: "Nobody", Kind: FileEntryKind.Folder, OwnerUnknown: true });
+        Assert.False(MacOwnership.NeedsHelper(cacheItem, cacheFolder));
+
+        var reverted = RevertService.RevertRun(cacheRun.Id);
+
+        Assert.Empty(reverted.NeedsAdmin);
+        Assert.True(Files.FileExists(MachinePath.Combine(cache, "Nobody/a.bin")));
+        Assert.Equal(Anna, Files.OwnerOf(MachinePath.Combine(cache, "Nobody"))!.UserId);
     }
 
     [Fact]
@@ -190,36 +266,35 @@ public sealed class OwnershipTests : IDisposable
             Files.DeleteFolder(App);
             Files.AddLink(App, "/Library/Elsewhere");
         };
-        var before = OwnerCalls.Count();
+        var before = OwnerChanges.Count;
 
         var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
 
         Assert.True(swapped);
         Assert.Equal(RunItemOutcome.RestoreFailed, elevated.Items.Single().Outcome);
-        Assert.Equal(before, OwnerCalls.Count());
+        Assert.Equal(before, OwnerChanges.Count);
         Assert.Equal(Anna, Files.OwnerOf("/Library/Elsewhere/Contents/Resources")!.UserId);
     }
 
     [Fact]
     public async Task The_helper_changes_a_folder_only_after_every_folder_below_it_so_nothing_handed_over_lies_on_the_way_of_a_later_call()
     {
-        // below Anna's folder Helpers lie folders of root: once Helpers is hers, she could swap Plugins for a link and redirect a later
-        // chown -h / chmod -h of Plugins/Deep (-h spares only the last part) – so everything below Helpers gets its owner and mode first
+        // below Anna's folder Helpers lie folders of root: once Helpers is hers, she could move Plugins away and put a folder of her own in its
+        // place – so everything below Helpers gets its owner and mode first (and every change opens its folder without following a link)
         Files.AddFile(MachinePath.Combine(App, "Contents/Helpers/Plugins/Deep/deep.bin"), 10);
         var (run, item) = await UninstallToolAsync();
-        var before = OwnerCalls.Count();
+        var before = OwnerChanges.Count;
 
         var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
 
         Assert.Equal("Wiederhergestellt.", elevated.Items.Single().Message);
-        var calls = OwnerCalls.Skip(before).ToList();
-        AssertChanged(calls, "/usr/sbin/chown", $"{Anna}:{UnixOwner.AdminGroupId}", [$"{App}/Contents/Helpers"]);
-        AssertChanged(calls, "/usr/sbin/chown", "0:0",
+        var changes = OwnerChanges.Skip(before).ToList();
+        AssertChanged(changes, $"{Anna}:{UnixOwner.AdminGroupId}", "0775", [$"{App}/Contents/Helpers"]);
+        AssertChanged(changes, "0:0", "0755",
             [App, $"{App}/Contents", $"{App}/Contents/MacOS", $"{App}/Contents/Resources", $"{App}/Contents/Helpers/Plugins", $"{App}/Contents/Helpers/Plugins/Deep"]);
-        AssertChanged(calls, "/bin/chmod", "0775", [$"{App}/Contents/Helpers"]);
-        AssertDeepestFirst(calls);
-        var handedOver = calls.FindIndex(call => call.Arguments.Contains($"{App}/Contents/Helpers"));
-        Assert.DoesNotContain(calls.Skip(handedOver + 1), call => call.Arguments.Any(path => MachinePath.IsInside(path, $"{App}/Contents/Helpers")));
+        AssertDeepestFirst(changes);
+        var handedOver = changes.FindIndex(change => change.Folder == $"{App}/Contents/Helpers");
+        Assert.DoesNotContain(changes.Skip(handedOver + 1), change => MachinePath.IsInside(change.Folder, $"{App}/Contents/Helpers"));
     }
 
     [Fact]
@@ -228,14 +303,14 @@ public sealed class OwnershipTests : IDisposable
         // more entries differed than a record keeps: Helpers (Anna's) is one it does not name – never given the top's owner, root
         var (run, item) = await UninstallToolAsync();
         EditRecord(run, item, record => record with { Incomplete = true, Inside = [.. record.Inside.Where(entry => entry.Kind != FileEntryKind.Folder)] });
-        var before = OwnerCalls.Count();
+        var before = OwnerChanges.Count;
 
         var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
 
         var restored = elevated.Items.Single();
         Assert.Equal(RunItemOutcome.Restored, restored.Outcome);
         Assert.Contains("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.", restored.Message, StringComparison.Ordinal);
-        Assert.Equal([App], OwnerCalls.Skip(before).SelectMany(call => call.Arguments.Skip(2)).Distinct());
+        Assert.Equal([App], OwnerChanges.Skip(before).Select(change => change.Folder));
 
         // an entry with a mode that is no octal number: that folder stays as the helper made it, and the item says so (never a silent skip)
         (run, item) = await UninstallToolAsync();
@@ -243,18 +318,17 @@ public sealed class OwnershipTests : IDisposable
         {
             Inside = [.. record.Inside.Select(entry => entry.Kind == FileEntryKind.Folder ? entry with { Mode = "07x5" } : entry)],
         });
-        before = OwnerCalls.Count();
+        before = OwnerChanges.Count;
         elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
         Assert.Contains("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.", elevated.Items.Single().Message, StringComparison.Ordinal);
-        Assert.DoesNotContain($"{App}/Contents/Helpers", OwnerCalls.Skip(before).SelectMany(call => call.Arguments));
+        Assert.DoesNotContain($"{App}/Contents/Helpers", OwnerChanges.Skip(before).Select(change => change.Folder));
 
         // Anna's own folder out of a folder of root she may write: she puts it back herself – unless its record is incomplete
-        const string shared = "/Library/Application Support/Shared";
-        var cache = MachinePath.Combine(shared, "Cache");
+        var cache = MachinePath.Combine(Shared, "Cache");
         Files.AddFile(MachinePath.Combine(cache, "a.bin"), 1000);
-        Files.SetOwner(shared, new UnixOwner(UnixOwner.RootUserId, UnixOwner.AdminGroupId, Mode775));
+        Files.SetOwner(Shared, new UnixOwner(UnixOwner.RootUserId, UnixOwner.AdminGroupId, Mode775));
         var session = BackupService.BeginRun(new RunStart(RunKind.DiskCleanup));
-        var cacheItem = session.RemoveFolder(cache, shared, ItemOptions.For("disk"));
+        var cacheItem = session.RemoveFolder(cache, Shared, ItemOptions.For("disk"));
         var cacheRun = session.Complete();
         var folder = BackupService.FolderOf(cacheRun)!;
         Assert.Equal(Anna, MacOwnership.Load(folder, cacheItem)!.Top.UserId);
@@ -265,13 +339,13 @@ public sealed class OwnershipTests : IDisposable
     }
 
     [Fact]
-    public async Task A_file_that_came_back_with_another_owner_and_a_failing_chown_are_said()
+    public async Task A_file_that_came_back_with_another_owner_and_a_failing_owner_change_are_said()
     {
         var (run, item) = await UninstallToolAsync();
         // copied across volumes into the backup: the copy belongs to root now
         var copy = MachinePath.Combine(BackupService.FolderOf(run)!, item.BackupPath, "Contents/Resources/user.txt");
-        Files.SetOwner(copy, new UnixOwner(UnixOwner.RootUserId, 0, Convert.ToInt32("644", 8)));
-        Commands.Answer("chown", "-h", "", exitCode: 1, error: "chown: Operation not permitted");
+        Files.SetOwner(copy, new UnixOwner(UnixOwner.RootUserId, 0, Mode644));
+        Files.BeforeOwnerChange = _ => throw new UnauthorizedAccessException("Operation not permitted");
 
         var elevated = await RevertService.RevertElevatedAsync(run.Id, [item.Id]);
 
@@ -307,7 +381,7 @@ public sealed class OwnershipTests : IDisposable
         Assert.True(declined.Items.Single() is { Outcome: RunItemOutcome.RestoreFailed, Revertible: true, Message: "Administratorrechte abgelehnt." });
         Assert.False(Files.FolderExists(cache));
         Assert.True(Files.FolderExists(MachinePath.Combine(BackupService.FolderOf(run)!, item.BackupPath)));
-        Assert.Empty(OwnerCalls);
+        Assert.Empty(OwnerChanges);
     }
 
     [Fact]
@@ -318,7 +392,7 @@ public sealed class OwnershipTests : IDisposable
         var folder = MachinePath.Combine(caches, "com.example.tool");
         Files.AddFile(MachinePath.Combine(folder, "a.cache"), 1000);
         Files.AddFile(MachinePath.Combine(folder, "root.cache"), 1000);
-        Files.SetOwner(MachinePath.Combine(folder, "root.cache"), new UnixOwner(UnixOwner.RootUserId, 0, Convert.ToInt32("644", 8)));
+        Files.SetOwner(MachinePath.Combine(folder, "root.cache"), new UnixOwner(UnixOwner.RootUserId, 0, Mode644));
         var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
         var item = session.RemoveFolder(folder, caches, ItemOptions.For("mac.system.caches"));
         var run = session.Complete();
@@ -329,7 +403,7 @@ public sealed class OwnershipTests : IDisposable
         Assert.Empty(reverted.NeedsAdmin);
         Assert.Equal(1, reverted.Restored);
         Assert.Equal(UnixOwner.RootUserId, Files.OwnerOf(MachinePath.Combine(folder, "root.cache"))!.UserId);
-        Assert.Empty(OwnerCalls);
+        Assert.Empty(OwnerChanges);
         Assert.DoesNotContain(Commands.Calls, call => call.Elevated);
     }
 
@@ -352,20 +426,34 @@ public sealed class OwnershipTests : IDisposable
         Assert.Empty(reverted.NeedsAdmin);
         Assert.True(Files.FileExists(MachinePath.Combine(folder, "a.txt")));
         Assert.Empty(Commands.Calls);
+        Assert.Empty(OwnerChanges);
     }
 
     [Fact]
-    public void Chown_and_chmod_go_in_batches_a_command_line_takes()
+    public void An_owner_is_given_only_to_a_real_folder_without_a_link_on_the_way_never_with_a_set_id_bit_and_only_with_the_rights()
     {
-        var paths = Enumerable.Range(0, 3000).Select(index => $"/Users/anna/Library/Application Support/ThixCleaner/backups/x/items/{index:D6}/Xcode.app/Contents").ToList();
+        // the file system in memory plays what the descriptors of the helper do on a Mac (MachineTests try them on real files)
+        Files.AddFolder("/Library/Vendor/Real/Inner");
+        Files.AddLink("/Library/Vendor/Link", "/Library/Vendor/Real");
+        Files.AddFile("/Library/Vendor/file.txt", 10);
+        Files.SetOwner("/Library/Vendor", new UnixOwner(UnixOwner.RootUserId, 0, Mode755), withContents: true);
 
-        Assert.True(MacOwnership.RunForEach("/usr/sbin/chown", ["-h", "501"], paths));
+        // as the user: not her folder
+        Assert.Throws<UnauthorizedAccessException>(() => Files.ChangeFolderOwner("/Library/Vendor/Real", Anna));
 
-        var calls = Commands.Calls.Where(call => call.Program == "/usr/sbin/chown").ToList();
-        Assert.True(calls.Count > 1);
-        Assert.All(calls, call => Assert.True(call.Arguments.Skip(2).Sum(path => path.Length + 1) <= 64 * 1024));
-        Assert.Equal(paths, calls.SelectMany(call => call.Arguments.Skip(2)));
-        Assert.All(calls, call => Assert.Equal(["-h", "501"], call.Arguments.Take(2)));
+        Files.IsElevated = true;
+        Assert.Throws<UnauthorizedAccessException>(() => Files.ChangeFolderOwner("/Library/Vendor/Link", Anna));
+        Assert.Throws<UnauthorizedAccessException>(() => Files.ChangeFolderOwner("/Library/Vendor/Link/Inner", Anna));
+        Assert.Throws<UnauthorizedAccessException>(() => Files.ChangeFolderOwner("/Library/Vendor/file.txt", Anna));
+        Assert.Empty(OwnerChanges);
+
+        Files.ChangeFolderOwner("/Library/Vendor/Real", Anna, UnixOwner.StaffGroupId, Convert.ToInt32("6777", 8));
+        Files.ChangeFolderOwner("/Library/Vendor/Real/Inner", Anna);
+        Files.IsElevated = false;
+
+        Assert.Equal(new UnixOwner(Anna, UnixOwner.StaffGroupId, Convert.ToInt32("777", 8)), Files.OwnerOf("/Library/Vendor/Real"));
+        Assert.Equal(new UnixOwner(Anna, 0, Mode755), Files.OwnerOf("/Library/Vendor/Real/Inner")); // only the owner: group and mode stay
+        Assert.Equal(["/Library/Vendor/Real", "/Library/Vendor/Real/Inner"], OwnerChanges.Select(change => change.Folder));
     }
 
     [Fact]
@@ -380,6 +468,7 @@ public sealed class OwnershipTests : IDisposable
         {
             Assert.Null(files.OwnerOf(file));
             Assert.True(files.CanWrite(_data.Sandbox));
+            Assert.Throws<PlatformNotSupportedException>(() => files.ChangeFolderOwner(_data.Sandbox, 0));
             return;
         }
 
@@ -402,9 +491,10 @@ public sealed class OwnershipTests : IDisposable
 
     /// <summary>
     /// /Applications (root, admin, 0775) with Tool.app of root (wheel, 0755) – a folder of Anna in the group admin (0775) and a file of Anna inside –
-    /// removed into the backup by the elevated helper, as the uninstall of an app in /Applications does.
+    /// removed into the backup by the elevated helper, as the uninstall of an app in /Applications does. <paramref name="arrange"/> changes the app
+    /// before.
     /// </summary>
-    private static async Task<(CleanRun Run, RunItem Item)> UninstallToolAsync()
+    private static async Task<(CleanRun Run, RunItem Item)> UninstallToolAsync(Action? arrange = null)
     {
         Files.AddFile(MachinePath.Combine(App, "Contents/MacOS/Tool"), 2000);
         Files.AddFile(MachinePath.Combine(App, "Contents/Resources/user.txt"), 10);
@@ -412,7 +502,8 @@ public sealed class OwnershipTests : IDisposable
         Files.SetOwner(Applications, new UnixOwner(UnixOwner.RootUserId, UnixOwner.AdminGroupId, Mode775));
         Files.SetOwner(App, new UnixOwner(UnixOwner.RootUserId, 0, Mode755), withContents: true);
         Files.SetOwner(MachinePath.Combine(App, "Contents/Helpers"), new UnixOwner(Anna, UnixOwner.AdminGroupId, Mode775));
-        Files.SetOwner(MachinePath.Combine(App, "Contents/Resources/user.txt"), new UnixOwner(Anna, UnixOwner.StaffGroupId, Convert.ToInt32("644", 8)));
+        Files.SetOwner(MachinePath.Combine(App, "Contents/Resources/user.txt"), new UnixOwner(Anna, UnixOwner.StaffGroupId, Mode644));
+        arrange?.Invoke();
 
         var session = BackupService.BeginRun(new RunStart(RunKind.Programs));
         var options = new ItemOptions { CleanerId = ProgramService.AppCleanerId, Kind = RunItemKind.Program, KeepWhole = true };
@@ -428,20 +519,20 @@ public sealed class OwnershipTests : IDisposable
         Files.WriteAllText(file, JsonSerializer.Serialize(change(record), CleanerStore.ReadableJson));
     }
 
-    /// <summary>The program gave exactly these paths that owner or mode (over all its calls, one per level of folders).</summary>
-    private static void AssertChanged(IReadOnlyList<CommandCall> calls, string program, string value, string[] paths)
+    /// <summary>Exactly these folders were given that owner and group and that mode.</summary>
+    private static void AssertChanged(IReadOnlyList<OwnerChange> changes, string ids, string mode, string[] paths)
     {
-        var changed = calls.Where(call => call.Program == program && call.Arguments[1] == value).SelectMany(call => call.Arguments.Skip(2));
+        var changed = changes.Where(change => change.Ids == ids && change.ModeText == mode).Select(change => change.Folder);
         Assert.Equal(paths.Order(StringComparer.Ordinal), changed.Order(StringComparer.Ordinal));
     }
 
-    /// <summary>No call changes a folder below one an earlier call changed (handed over, it could have had a link swapped in below it).</summary>
-    private static void AssertDeepestFirst(IReadOnlyList<CommandCall> calls)
+    /// <summary>No change reaches a folder below one an earlier change handed over (something of the user's could lie below it by then).</summary>
+    private static void AssertDeepestFirst(IReadOnlyList<OwnerChange> changes)
     {
-        for (var index = 1; index < calls.Count; index++)
+        for (var index = 1; index < changes.Count; index++)
         {
-            var earlier = calls.Take(index).SelectMany(call => call.Arguments.Skip(2)).ToList();
-            Assert.All(calls[index].Arguments.Skip(2), path => Assert.DoesNotContain(earlier, folder => MachinePath.IsInside(path, folder)));
+            var later = changes[index].Folder;
+            Assert.DoesNotContain(changes.Take(index), earlier => MachinePath.IsInside(later, earlier.Folder));
         }
     }
 }

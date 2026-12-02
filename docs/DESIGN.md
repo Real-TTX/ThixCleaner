@@ -164,13 +164,15 @@ hide the class from all code in `ThixCleaner.Core.*`):
   `RunSession`), `CopyFile`, `DeleteFile` (a link as a link), `DeleteEmptyFolder`, `DeleteFolder` (links as links), read/write/append small
   files, `Drives`, `DriveOf` (the drive or volume of a path with its free space: Windows GetVolumePathName + GetDiskFreeSpaceEx, elsewhere
   statvfs; in memory the deepest drive added; null when unknown), `FinalPath` (where a path really is), on macOS `OwnerOf` (owner, group and
-  mode by lstat – `UnixOwner`; `MacOwner` reads Darwin's struct stat and trusts it only where it agrees with .NET) and `CanWrite` (access
-  W_OK). `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
+  mode by lstat – `UnixOwner`; `MacOwner` reads Darwin's struct stat and trusts it only where it agrees with .NET; nobody (-2) is not known),
+  `CanWrite` (access W_OK), `ChangeFolderOwner` (the helper: fchown / fchmod of a folder opened without a link on the way, never a set-id bit)
+  and `ReadPlainFile` (a small regular file read as data: never through a link, never waiting on a FIFO, of the owners given).
+  `Info` / `FileExists` / `FolderExists` throw `UnauthorizedAccessException` for a place
   that may not even be looked at (`TryInfo` answers without throwing). `PhysicalFileSystem` (real: every reparse point of a folder is a link) and `MemoryFileSystem` (in memory:
   separator-agnostic, case-insensitive, files with size and optional content – without content a pattern of their size, the same
   `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`, the owners
-  of macOS with `UserId` and `SetOwner` – what is made while elevated belongs to root, a move keeps the owner; used by the demo, the snapshots
-  and unit tests).
+  of macOS with `UserId` and `SetOwner` – what is made while elevated belongs to root, a move keeps the owner, `ChangeFolderOwner` refuses a
+  link or file and is recorded in `OwnerChanges`; used by the demo, the snapshots and unit tests).
 - `IRegistry` – keys written "HKCU\Software\…", "HKLM\SOFTWARE\WOW6432Node\…" (the 32-bit view by its name, the real registry opened in its
   64-bit view), values (`RegistryValue`: kind and data, JSON-friendly; `RegistryKind.Raw` = type number + bytes for the kinds .NET cannot
   read), the names of all values (`ValueNames`, also of one that cannot be read), sub keys, set/delete values, create/delete keys.
@@ -223,10 +225,17 @@ rule), a registry change must lie in the places of the features (`ElevationServi
 App Paths, Uninstall, SharedDLLs, StartupApproved of HKLM), a command is one of `ElevationService.AllowedCommands` – a fixed program with
 fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP mDNSResponder`). On Windows the helper turns on the
 system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
-junction swapped in after the check leads nowhere. It writes its items as they happen (`<job>.partial.json`), stops between operations when
-`<job>.cancel` appears (a cancel waits for it and merges what it did) and always leaves a result. On macOS it gives back exactly the folders it
-made (`chown -h`, never recursive, never a file: what root moved keeps its owner; the deepest first, so a folder handed back never lies on the
-way of one still to come; in batches a command line takes). Items that need
+junction swapped in after the check leads nowhere. On macOS it works through descriptors (`MacVerifiedPaths`): the folder of every move,
+delete, new folder and written file – and every folder it gives an owner – is opened from the root folder by folder with O_DIRECTORY |
+O_NOFOLLOW (a link anywhere on the way is refused; /var, /tmp and /etc are spelled through /private as the system's own links lead), checked
+(fstat: a folder; F_GETPATH: where its path says), and the call goes relative to it – renameatx_np (never over an entry that is there; across
+volumes a copy with the bytes, extended attributes, access list, owner, permission bits and times of the original – never a set-id bit –, a
+link made again, then unlinkat), unlinkat, mkdirat, fchown / fchmod of the folder opened itself. A file it writes (its
+result, the partial items, an owner record) is a new file renamed over the name – a link or a second name of another file (a hard link) in its
+place is replaced, never written into –, it appends (the protocol, its log in the user's data folder) only to a file with no other name. It
+writes its items as they happen (`<job>.partial.json`), stops between operations when `<job>.cancel` appears (a cancel waits for it and merges
+what it did) and always leaves a result. On macOS it gives back exactly the folders it made (fchown of each, opened as above; never recursive,
+never a file: what root moved keeps its owner; the deepest first, so a folder handed back never lies on the way of one still to come). Items that need
 administrator rights to go back are restored the same way (`RevertService.RevertElevatedAsync`); a folder put back in part as the user asks for
 them too.
 
@@ -234,19 +243,23 @@ them too.
 removing from `/Applications`), the backup keeps a record next to the item – `items/<id>/<name>.owner.json` with owner, group and mode (lstat,
 `IFileSystem.OwnerOf`) of the item and of the entries inside that differ from it (folders also by their mode; at most 10 000 – a record that
 had to leave some out says so (`Incomplete`): an entry it does not name is then not known, never given the top's owner), taken before
-anything moves; never in the database or the cloud. A revert of the user never moves an item that – or something inside which – belonged to
-another user (or whose record is incomplete), nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
+anything moves; never in the database or the cloud. An entry whose owner cannot be read then (owned by nobody, or lstat and .NET disagree) is
+recorded as unknown (`OwnedEntry.OwnerUnknown`), never as having the top's owner: a restore leaves it to the owner the restore gives (what the
+user puts back is hers; a folder the helper makes stays root's and the item says so), and alone it never sends a revert to the helper.
+A revert of the user never moves an item that – or something inside which – belonged to another user (or whose record is incomplete), nor one whose folder it may not write (`IFileSystem.CanWrite`): the item waits for the helper ("Administratorrechte nötig."; the
 pages ask for the rights as for every such item), so an app of root never comes back as the user's. A backup without a record (made before, or
 the record could not be written) of something in a folder of root is judged by the owners its files kept. The helper puts the item back and
 gives exactly the folders of the item it made again the owner and mode of the record – the top's, or the entry's where one differed – with
-`chown -h` and `chmod -h`, level by level from the deepest (a folder only after every folder below it: one already handed over to the user, or
-opened to a group, never lies on the way of a later call – `-h` spares only the last part of a path), each level checked right before to be
-folders with no link on the way (never recursive, never a set-user-id or set-group-id bit, never write for everybody, never a folder that was
-there already, never one above the item; a folder whose owner the record does not know, or that is no real folder any more, stays as the helper
-made it and the item's message says so); files and links
+fchown / fchmod of each folder opened from the root without following a link and checked (`IFileSystem.ChangeFolderOwner`), from the deepest
+up (a folder only after every folder below it: one already handed over to the user, or opened to a group, never lies on the way of a later
+call) – never recursive, never a set-user-id or set-group-id bit, never write for everybody, never a folder that was there already, never one
+above the item; a folder whose owner the record does not know, or that is no real folder any more (a link on the way), stays as the helper
+made it and the item's message says so; files and links
 keep their owner and mode by the move (a rename) and are only checked (a copy across volumes that lost its owner is said in the item's message,
-as a failing chown is). The record is data: one written for another item or place, or a link in its place, is not read. Windows records
-nothing. This has not run on a real Mac yet (CLAUDE.md › Open points).
+as a failing change of owner is). The record is data: it is read only as a regular file of root or of the backup's owner and at most 8 MB,
+opened without following a link and without waiting (O_NOFOLLOW | O_NONBLOCK, then fstat of what was opened – a FIFO swapped in never blocks
+the helper); one written for another item or place is not used. Windows records nothing. This has not run on a real Mac yet (CLAUDE.md › Open
+points).
 
 ## Model
 

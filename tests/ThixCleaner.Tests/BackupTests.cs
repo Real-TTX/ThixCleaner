@@ -1095,12 +1095,14 @@ public sealed class BackupTests : IDisposable
         session.Complete();
 
         Assert.Contains(result.Items, item => item is { Outcome: RunItemOutcome.Removed, BackedUp: true });
-        var chown = Assert.Single(commands.Calls, call => call.Program == "/usr/sbin/chown");
-        Assert.Equal("-h", chown.Arguments[0]);
-        Assert.DoesNotContain("-R", chown.Arguments);
-        var folders = chown.Arguments.Skip(2).ToList();
+        // no program: each folder opened without following a link and given its owner alone (the group and mode stay)
+        Assert.Empty(commands.Calls);
+        Assert.All(Files.OwnerChanges, change => Assert.True(change is { UserId: 501, GroupId: null, Mode: null }, change.ToString()));
+        var folders = Files.OwnerChanges.Select(change => change.Folder).ToList();
         Assert.NotEmpty(folders);
         Assert.All(folders, folder => Assert.True(Files.FolderExists(folder), folder));
+        Assert.All(folders, folder => Assert.Equal(501, Files.OwnerOf(folder)!.UserId));
+        Assert.All(Files.Enumerate(session.BackupFolder).Where(entry => !entry.IsFolder), entry => Assert.NotEqual(501, Files.OwnerOf(entry.Path)?.UserId));
         // the deepest first: a folder handed to the user never lies on the way of one still to come (she could swap what is below it for a link)
         Assert.All(folders.Select((folder, index) => (Folder: folder, Index: index)),
             pair => Assert.DoesNotContain(folders.Take(pair.Index), earlier => MachinePath.IsInside(pair.Folder, earlier)));

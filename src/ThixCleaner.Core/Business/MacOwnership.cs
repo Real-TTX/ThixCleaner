@@ -10,29 +10,26 @@ namespace ThixCleaner.Core.Business;
 /// out of a folder of root, gets an <see cref="OwnershipRecord"/> next to it in the backup (items/&lt;id&gt;/&lt;name&gt;.owner.json, never in the
 /// cloud): owner, group and mode of the item (lstat) and of the entries inside that differ from it, taken before anything moves.
 ///
+/// An entry whose owner cannot be read when the record is taken (owned by nobody, or lstat and .NET disagree) is recorded as unknown
+/// (<see cref="OwnedEntry.OwnerUnknown"/>), never as having the top's owner: a restore leaves it to the owner the restore gives (the user's for what
+/// the user puts back, root's for a folder the helper makes – the item says so), and alone it never sends a revert to the helper.
+///
 /// A revert of the user hands such an item to the elevated helper when it, or something inside it, belonged to another user, or when the folder it
 /// goes back into may not be written (<see cref="NeedsHelper"/>) – the user never moves it, so it never comes back as the user's. The helper puts it
-/// back and gives the folders of the item it made again their owner and mode (<see cref="Settle"/>): chown -h and chmod -h on exactly those
-/// folders, level by level from the deepest (a folder only after every folder below it, so one already handed over never lies on the way of a
-/// later call), each level checked right before to be folders with no link on the way (as the helper's moves check their folders), never
-/// recursive, never a set-user-id or set-group-id bit, never write for everybody. Files and links are never changed: the move (a rename) keeps
-/// their owner and mode, so they are only checked. A record is read as data and never trusted further than that: it names only the item it was
-/// written for, and it can only give folders the helper made itself an owner and a mode without those bits. Windows has no owners here: nothing
-/// of this runs there.
+/// back and gives the folders of the item it made again their owner and mode (<see cref="Settle"/>): fchown / fchmod of exactly those folders, each
+/// opened from the root without following a link and checked to be where its path says (<see cref="IFileSystem.ChangeFolderOwner"/>), from the
+/// deepest up (a folder only after every folder below it, so one already handed over never lies on the way of a later call), never recursive, never
+/// a set-user-id or set-group-id bit, never write for everybody. Files and links are never changed: the move (a rename) keeps their owner and mode,
+/// so they are only checked. A record is read as data and never trusted further than that: a regular file of root or of the backup's owner, never
+/// a link or a FIFO in its place, it names only the item it was written for, and it can only give folders the helper made itself an owner and a
+/// mode without those bits. Windows has no owners here: nothing of this runs there.
 /// </summary>
 public static class MacOwnership
 {
     /// <summary>A record keeps at most this many entries that differ from the top.</summary>
     public const int MaxEntries = 10_000;
 
-    /// <summary>The paths of one chown / chmod call (far below the limit of a command line of macOS).</summary>
-    private const int BatchCharacters = 64 * 1024;
-
     private const string Suffix = ".owner.json";
-
-    private const string Chown = "/usr/sbin/chown";
-
-    private const string Chmod = "/bin/chmod";
 
     /// <summary>What the helper gives a folder: the permission bits and sticky (01775) – never set-user-id, set-group-id or write for everybody.</summary>
     private static readonly int FolderModeMask = Convert.ToInt32("1775", 8);
@@ -48,7 +45,7 @@ public static class MacOwnership
 
     /// <summary>
     /// The owners of the top (the item itself; for the files of a rule its folder) and of the entries inside that differ from it – read before
-    /// anything moves. Null when the top's owner cannot be read.
+    /// anything moves; an entry whose owner cannot be read is recorded as unknown. Null when the top's owner cannot be read.
     /// </summary>
     internal static OwnershipRecord? Take(Guid itemId, string top, FileEntryKind topKind, IEnumerable<FileEntry> inside)
     {
@@ -61,7 +58,8 @@ public static class MacOwnership
         var incomplete = false;
         foreach (var entry in inside)
         {
-            if (SafeOwner(entry.Path) is not { } owner || !Differs(owner, topOwner, entry.Kind))
+            var owner = SafeOwner(entry.Path);
+            if (owner is not null && !Differs(owner, topOwner, entry.Kind))
             {
                 continue;
             }
@@ -72,7 +70,8 @@ public static class MacOwnership
                 break;
             }
 
-            differing.Add(OwnedEntry.Of(MachinePath.Relative(entry.Path, top), entry.Kind, owner));
+            var relative = MachinePath.Relative(entry.Path, top);
+            differing.Add(owner is null ? OwnedEntry.WithUnknownOwner(relative, entry.Kind) : OwnedEntry.Of(relative, entry.Kind, owner));
         }
 
         return new OwnershipRecord
@@ -116,7 +115,10 @@ public static class MacOwnership
         }
     }
 
-    /// <summary>The record of an item (null: none, unreadable, a link, or written for another item or place).</summary>
+    /// <summary>
+    /// The record of an item (null: none, unreadable, a link, a FIFO or anything else than a regular file, of another owner than root or the
+    /// backup's, too big, or written for another item or place).
+    /// </summary>
     public static OwnershipRecord? Load(string backupFolder, RunItem item)
     {
         if (!Machine.IsMacOS || item.BackupPath.Length == 0)
@@ -127,21 +129,13 @@ public static class MacOwnership
         var file = FileOf(MachinePath.Combine(backupFolder, item.BackupPath));
         try
         {
-            if (Machine.Files.Info(file) is not { Kind: FileEntryKind.File, Length: <= MaxRecordBytes } entry)
+            // read as data: opened without following a link or waiting on a FIFO, a regular file of its writer and never more than it was
+            if (Machine.Files.ReadPlainFile(file, MaxRecordBytes, RecordWriters(backupFolder)) is not { } bytes)
             {
                 return null;
             }
 
-            // read as data, and never more than the file was (whatever was swapped in meanwhile)
-            using var stream = Machine.Files.OpenRead(file);
-            var buffer = new byte[entry.Length + 1];
-            var length = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
-            if (length != entry.Length)
-            {
-                return null;
-            }
-
-            var record = JsonSerializer.Deserialize<OwnershipRecord>(buffer.AsSpan(0, length), CleanerStore.Json);
+            var record = JsonSerializer.Deserialize<OwnershipRecord>(bytes, CleanerStore.Json);
             return record is { Format: 1 } && record.ItemId == item.Id && MachinePath.AreEqual(record.Location, item.Location) ? record : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
@@ -154,6 +148,10 @@ public static class MacOwnership
 
     /// <summary>A record is never bigger than this (<see cref="MaxEntries"/> entries of a few hundred bytes).</summary>
     private const int MaxRecordBytes = 8 * 1024 * 1024;
+
+    /// <summary>Who writes records: the helper (root) and the user's ThixCleaner – the owner of the backup folder (also when this process is the helper).</summary>
+    private static int[] RecordWriters(string backupFolder) =>
+        [.. new[] { UnixOwner.RootUserId, Machine.UserId, SafeOwner(backupFolder)?.UserId }.OfType<int>().Distinct()];
 
     // ---- The revert ---------------------------------------------------------------------------------------------
 
@@ -217,51 +215,39 @@ public static class MacOwnership
     }
 
     /// <summary>
-    /// chown -h and chmod -h of folders the helper made, level by level from the deepest: a folder gets its owner and mode only after every folder
-    /// below it got theirs, so a folder already handed over (to the user, or opened to a group) never lies on the way of a later call – what is
-    /// below it could be swapped for a link meanwhile, and -h spares only the last part of a path. Each level is checked right before its calls
-    /// to be real folders with no link on the way. True when every folder got its owner and mode; a folder that is no real folder any more, or
-    /// whose owner is not known (null), is left as it is.
+    /// The owner and mode of folders the helper made, from the deepest up: a folder gets its owner and mode only after every folder below it got
+    /// theirs, so a folder already handed over (to the user, or opened to a group) never lies on the way of a later call. Each folder is opened from
+    /// the root without following a link and checked to be where its path says before fchown / fchmod of what was opened
+    /// (<see cref="IFileSystem.ChangeFolderOwner"/>). True when every folder got its owner and mode; a folder that is no real folder any more (a link
+    /// on the way), or whose owner is not known (null), is left as it is.
     /// </summary>
     private static bool ChangeFolders(IEnumerable<(string Folder, UnixOwner? Owner)> folders)
     {
         var complete = true;
-        foreach (var level in folders.GroupBy(pair => MachinePath.Segments(pair.Folder).Count).OrderByDescending(level => level.Key))
+        foreach (var (folder, owner) in folders.OrderByDescending(pair => MachinePath.Segments(pair.Folder).Count))
         {
-            var ready = level.Where(pair => pair.Owner is not null && IsRealFolder(pair.Folder)).Select(pair => (pair.Folder, Owner: pair.Owner!)).ToList();
-            complete &= ready.Count == level.Count();
-            foreach (var group in ready.GroupBy(pair => pair.Owner.Ids, StringComparer.Ordinal))
-            {
-                complete &= RunForEach(Chown, ["-h", group.Key], [.. group.Select(pair => pair.Folder)]);
-            }
-
-            foreach (var group in ready.GroupBy(pair => pair.Owner.ModeText, StringComparer.Ordinal))
-            {
-                complete &= RunForEach(Chmod, ["-h", group.Key], [.. group.Select(pair => pair.Folder)]);
-            }
+            complete &= owner is not null && GiveOwner(folder, owner.UserId, owner.GroupId, owner.Mode);
         }
 
         return complete;
     }
 
     /// <summary>
-    /// Runs a program on paths in batches of a safe length (chown / chmod of the helper): true when every call worked. A program that fails is
-    /// logged, the other batches still run. The batches keep the order of the paths.
+    /// The helper gives one folder it made an owner (and a group and mode when given) – through <see cref="IFileSystem.ChangeFolderOwner"/>, never
+    /// through a link; false (logged) when it could not.
     /// </summary>
-    internal static bool RunForEach(string program, IReadOnlyList<string> arguments, IReadOnlyList<string> paths)
+    internal static bool GiveOwner(string folder, int userId, int? groupId = null, int? mode = null)
     {
-        var worked = true;
-        foreach (var batch in Batches(paths))
+        try
         {
-            var result = Machine.Commands.RunAsync(program, [.. arguments, .. batch]).GetAwaiter().GetResult();
-            if (result.ExitCode != 0)
-            {
-                worked = false;
-                Log.Warning($"{program} {string.Join(' ', arguments)} failed for {batch.Count} paths: {result.Message}");
-            }
+            Machine.Files.ChangeFolderOwner(folder, userId, groupId, mode);
+            return true;
         }
-
-        return worked;
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"The owner of {folder} could not be given: {exception.Message}");
+            return false;
+        }
     }
 
     // ---- Plumbing -------------------------------------------------------------------------------------------------
@@ -273,8 +259,9 @@ public static class MacOwnership
     {
         if (Load(backupFolder, item) is { } record)
         {
-            // an incomplete record does not name every entry that differed: one of the others could be another user's
-            return record.Incomplete || record.Top.UserId != user || record.Inside.Any(candidate => candidate.UserId != user);
+            // an incomplete record does not name every entry that differed: one of the others could be another user's; an entry whose owner was
+            // not known is left to the owner of the restore – the user's here
+            return record.Incomplete || record.Top.UserId != user || record.Inside.Any(candidate => !candidate.OwnerUnknown && candidate.UserId != user);
         }
 
         // no record (an older backup, or it could not be written): only for something of a folder of root, by what the move kept – its files' owners
@@ -293,10 +280,6 @@ public static class MacOwnership
     }
 
     private static bool IsForeign(string path, int user) => SafeOwner(path) is { } owner && owner.UserId != user;
-
-    /// <summary>A real folder (lstat) that lies where its path says – no link on the way (realpath).</summary>
-    private static bool IsRealFolder(string folder) =>
-        Machine.Files.TryInfo(folder, out _) is { Kind: FileEntryKind.Folder } && Machine.Files.FinalPath(folder) is { } final && MachinePath.AreEqual(final, folder);
 
     /// <summary>The nearest folder that exists at or above the path (a place that may not be looked at counts: it cannot be written either).</summary>
     private static string? NearestFolder(string? path)
@@ -352,29 +335,6 @@ public static class MacOwnership
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return null;
-        }
-    }
-
-    private static IEnumerable<List<string>> Batches(IReadOnlyList<string> paths)
-    {
-        var batch = new List<string>();
-        var length = 0;
-        foreach (var path in paths)
-        {
-            if (batch.Count > 0 && length + path.Length + 1 > BatchCharacters)
-            {
-                yield return batch;
-                batch = [];
-                length = 0;
-            }
-
-            batch.Add(path);
-            length += path.Length + 1;
-        }
-
-        if (batch.Count > 0)
-        {
-            yield return batch;
         }
     }
 }

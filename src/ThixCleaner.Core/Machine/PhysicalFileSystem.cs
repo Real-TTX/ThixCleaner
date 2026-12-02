@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using ThixCleaner.Core.Platform.Mac;
 
@@ -21,10 +22,16 @@ public sealed class PhysicalFileSystem : IFileSystem
 
     /// <summary>
     /// The elevated helper: every move and delete opens the path without following a link, checks the system's final path of what it opened is the
-    /// path it was given (no junction or symbolic link swapped in on the way since the check) and acts through that handle – on Windows; on macOS
-    /// the folder of each path is resolved (realpath) and must be the folder it names. A path that fails is refused as "not allowed".
+    /// path it was given (no junction or symbolic link swapped in on the way since the check) and acts through that handle – on Windows. On macOS
+    /// (<see cref="MacVerifiedPaths"/>) every move, delete, new folder and written file goes through descriptors: its folder opened from the root
+    /// without following a link and checked (F_GETPATH), the call relative to it; a file is replaced by a rename, never written into, and appended
+    /// to only when it has no other name. A path that fails is refused as "not allowed".
     /// </summary>
     public static bool VerifyEveryPath { get; set; }
+
+    /// <summary>macOS, the elevated helper: what is made and written goes through checked descriptors too (it runs as root in folders of the user).</summary>
+    [SupportedOSPlatformGuard("macos")]
+    private static bool VerifyWrites =>VerifyEveryPath && OperatingSystem.IsMacOS();
 
     public FileEntry? Info(string path)
     {
@@ -56,6 +63,21 @@ public sealed class PhysicalFileSystem : IFileSystem
     public UnixOwner? OwnerOf(string path) => OperatingSystem.IsMacOS() ? MacOwner.Of(path) : null;
 
     public bool CanWrite(string folder) => !OperatingSystem.IsMacOS() || MacOwner.CanWrite(folder);
+
+    /// <summary>macOS: fchown / fchmod of the folder opened from the root without following a link and checked (<see cref="MacVerifiedPaths"/>).</summary>
+    public void ChangeFolderOwner(string folder, int userId, int? groupId = null, int? mode = null)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("Owners are given on macOS only.");
+        }
+
+        MacVerifiedPaths.ChangeFolderOwner(folder, userId, groupId, mode);
+    }
+
+    /// <summary>macOS: opened with O_NOFOLLOW | O_NONBLOCK and checked by fstat (<see cref="MacVerifiedPaths"/>); elsewhere by <see cref="FileSystemExtensions.ReadPlainFileByPath"/>.</summary>
+    public byte[]? ReadPlainFile(string path, long maxBytes, IReadOnlyCollection<int>? owners = null) =>
+        OperatingSystem.IsMacOS() ? MacVerifiedPaths.ReadPlainFile(path, maxBytes, owners) : this.ReadPlainFileByPath(path, maxBytes, owners);
 
     public bool FileExists(string path) => Info(path) is { Kind: FileEntryKind.File };
 
@@ -156,7 +178,16 @@ public sealed class PhysicalFileSystem : IFileSystem
         };
     }
 
-    public void CreateFolder(string path) => Directory.CreateDirectory(path);
+    public void CreateFolder(string path)
+    {
+        if (VerifyWrites)
+        {
+            MacVerifiedPaths.CreateFolder(path);
+            return;
+        }
+
+        Directory.CreateDirectory(path);
+    }
 
     public void MoveFile(string source, string target)
     {
@@ -349,21 +380,41 @@ public sealed class PhysicalFileSystem : IFileSystem
 
     public void WriteAllBytes(string path, byte[] bytes)
     {
+        if (VerifyWrites)
+        {
+            MacVerifiedPaths.WriteAllBytes(path, bytes);
+            return;
+        }
+
         EnsureFolderOf(path);
         File.WriteAllBytes(path, bytes);
     }
 
     public void WriteAllText(string path, string text)
     {
+        if (VerifyWrites)
+        {
+            MacVerifiedPaths.WriteAllBytes(path, Utf8.GetBytes(text));
+            return;
+        }
+
         EnsureFolderOf(path);
-        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.WriteAllText(path, text, Utf8);
     }
 
     public void AppendAllText(string path, string text)
     {
+        if (VerifyWrites)
+        {
+            MacVerifiedPaths.AppendAllBytes(path, Utf8.GetBytes(text));
+            return;
+        }
+
         EnsureFolderOf(path);
-        File.AppendAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.AppendAllText(path, text, Utf8);
     }
+
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     public IReadOnlyList<DriveSpace> Drives()
     {

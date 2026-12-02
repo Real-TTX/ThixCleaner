@@ -5,6 +5,7 @@ using Microsoft.Win32.SafeHandles;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
+using ThixCleaner.Core.Platform.Mac;
 
 namespace ThixCleaner.Tests;
 
@@ -207,7 +208,7 @@ public sealed class MachineTests : IDisposable
     }
 
     [Fact]
-    public void The_helper_moves_and_deletes_through_checked_handles_and_a_folder_swapped_for_a_link_leads_nowhere()
+    public void The_helper_moves_and_deletes_through_checked_handles_or_descriptors_and_a_folder_swapped_for_a_link_leads_nowhere()
     {
         var temp = UseSandbox();
         var outside = Path.Combine(_data.Sandbox, "Geschützt");
@@ -226,7 +227,7 @@ public sealed class MachineTests : IDisposable
         PhysicalFileSystem.VerifyEveryPath = true;
         try
         {
-            // through the handles: moved, deleted, an empty folder removed
+            // through the handles (Windows) or the descriptors of checked folders (macOS): moved, deleted, an empty folder removed
             Machine.Files.MoveFile(Path.Combine(work, "a.tmp"), Path.Combine(backup, "a.tmp"));
             Assert.Equal("A", File.ReadAllText(Path.Combine(backup, "a.tmp")));
             Assert.False(File.Exists(Path.Combine(work, "a.tmp")));
@@ -255,6 +256,174 @@ public sealed class MachineTests : IDisposable
         {
             PhysicalFileSystem.VerifyEveryPath = false;
         }
+    }
+
+    [Fact]
+    public void On_macOS_the_helper_makes_writes_and_gives_owners_through_descriptors_and_never_through_a_link_swapped_in_after_the_check()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return; // the descriptors of Darwin (openat, F_GETPATH, fchown …): the macOS job of CI tries them; Windows has its handles above
+        }
+
+        var temp = UseSandbox();
+        var files = Machine.Files;
+        var outside = Path.Combine(_data.Sandbox, "Geschützt");
+        Write(Path.Combine(outside, "keep.txt"), "bleibt", DateTime.UtcNow);
+        Directory.CreateDirectory(Path.Combine(outside, "Inner"));
+        var work = Path.Combine(temp, "Work");
+        Directory.CreateDirectory(Path.Combine(work, "Inner"));
+        var backup = Path.Combine(_data.Sandbox, "backups", "run");
+        var me = ElevationCheck.CurrentUserId()!.Value;
+
+        PhysicalFileSystem.VerifyEveryPath = true;
+        try
+        {
+            // folders made level by level, a file written (a new file renamed over the name, nothing left behind), appended to
+            var item = Path.Combine(backup, "items", "1");
+            files.CreateFolder(Path.Combine(item, "Tool.app", "Contents"));
+            Assert.True(Directory.Exists(Path.Combine(item, "Tool.app", "Contents")));
+            var record = Path.Combine(item, "Tool.app.owner.json");
+            files.WriteAllText(record, "{}");
+            files.WriteAllText(record, "{\"Format\":1}");
+            Assert.Equal("{\"Format\":1}", File.ReadAllText(record));
+            files.AppendAllText(Path.Combine(backup, "log.txt"), "eins\n");
+            files.AppendAllText(Path.Combine(backup, "log.txt"), "zwei\n");
+            Assert.Equal("eins\nzwei\n", File.ReadAllText(Path.Combine(backup, "log.txt")));
+            Assert.Empty(Directory.GetFiles(item, ".thixcleaner-*"));
+
+            // owner and mode of a folder through its own descriptor (the user may give her folder her own ids): never a set-id bit
+            var group = files.OwnerOf(Path.Combine(work, "Inner"))!.GroupId;
+            files.ChangeFolderOwner(Path.Combine(work, "Inner"), me, group, Convert.ToInt32("6750", 8));
+            Assert.Equal(new UnixOwner(me, group, Convert.ToInt32("750", 8)), files.OwnerOf(Path.Combine(work, "Inner")));
+            files.ChangeFolderOwner(Path.Combine(work, "Inner"), me, mode: Convert.ToInt32("755", 8));
+            Assert.Throws<UnauthorizedAccessException>(() => files.ChangeFolderOwner(record, me)); // a file is no folder
+
+            // a file with another name elsewhere (a hard link) or a symbolic link in the place of a file: a write replaces the name, an append
+            // is refused – the other file never changes
+            Links.CreateHardLink(Path.Combine(outside, "keep.txt"), Path.Combine(backup, "journal.json"));
+            files.WriteAllText(Path.Combine(backup, "journal.json"), "neu");
+            Links.CreateHardLink(Path.Combine(outside, "keep.txt"), Path.Combine(backup, "hard.log"));
+            Assert.Throws<UnauthorizedAccessException>(() => files.AppendAllText(Path.Combine(backup, "hard.log"), "angehängt"));
+            File.CreateSymbolicLink(Path.Combine(backup, "linked.json"), Path.Combine(outside, "keep.txt"));
+            files.WriteAllText(Path.Combine(backup, "linked.json"), "neu");
+            File.CreateSymbolicLink(Path.Combine(backup, "linked.log"), Path.Combine(outside, "keep.txt"));
+            Assert.Throws<UnauthorizedAccessException>(() => files.AppendAllText(Path.Combine(backup, "linked.log"), "angehängt"));
+            Assert.Equal("bleibt", File.ReadAllText(Path.Combine(outside, "keep.txt")));
+            Assert.Equal("neu", File.ReadAllText(Path.Combine(backup, "journal.json")));
+            Assert.Null(new FileInfo(Path.Combine(backup, "linked.json")).LinkTarget);
+
+            // between the check and the call another program swaps the folder for a link to a protected place: nothing goes through it
+            var protectedMode = File.GetUnixFileMode(Path.Combine(outside, "Inner"));
+            Directory.Move(work, work + "-alt");
+            Links.CreateFolderLink(work, outside);
+            Assert.True(Directory.Exists(Path.Combine(work, "Inner"))); // the path still leads somewhere – through the link
+            Assert.Throws<UnauthorizedAccessException>(() => files.ChangeFolderOwner(Path.Combine(work, "Inner"), me, mode: Convert.ToInt32("777", 8)));
+            Assert.Throws<UnauthorizedAccessException>(() => files.CreateFolder(Path.Combine(work, "New")));
+            Assert.Throws<UnauthorizedAccessException>(() => files.WriteAllText(Path.Combine(work, "record.json"), "{}"));
+            Assert.Throws<UnauthorizedAccessException>(() => files.AppendAllText(Path.Combine(work, "keep.txt"), "angehängt"));
+            Assert.False(files.DeleteEmptyFolder(Path.Combine(work, "Inner")));
+            Assert.Equal(protectedMode, File.GetUnixFileMode(Path.Combine(outside, "Inner")));
+            Assert.True(Directory.Exists(Path.Combine(outside, "Inner")));
+            Assert.False(Directory.Exists(Path.Combine(outside, "New")));
+            Assert.False(File.Exists(Path.Combine(outside, "record.json")));
+            Assert.Equal("bleibt", File.ReadAllText(Path.Combine(outside, "keep.txt")));
+
+            // a link above the backup's folder too (the data folder of the user): nothing is made or written through it
+            var linkedBackup = Path.Combine(_data.Sandbox, "linked-backups");
+            Links.CreateFolderLink(linkedBackup, outside);
+            Assert.Throws<UnauthorizedAccessException>(() => files.WriteAllText(Path.Combine(linkedBackup, "items", "2", "x.owner.json"), "{}"));
+            Assert.False(Directory.Exists(Path.Combine(outside, "items")));
+        }
+        finally
+        {
+            PhysicalFileSystem.VerifyEveryPath = false;
+        }
+    }
+
+    [Fact]
+    public async Task On_macOS_a_small_file_is_read_as_data_only_when_it_is_a_regular_file_of_its_writer_never_a_link_or_a_FIFO()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return; // open with O_NOFOLLOW | O_NONBLOCK and fstat: the macOS job of CI tries them
+        }
+
+        var files = new PhysicalFileSystem();
+        var me = ElevationCheck.CurrentUserId()!.Value;
+        var plain = Path.Combine(_data.Sandbox, "plain.owner.json");
+        File.WriteAllText(plain, "{}");
+
+        Assert.Equal("{}"u8.ToArray(), files.ReadPlainFile(plain, 100, [me]));
+        Assert.Equal("{}"u8.ToArray(), files.ReadPlainFile(plain, 100));
+        Assert.Null(files.ReadPlainFile(plain, 1, [me])); // bigger than a record is
+        Assert.Null(files.ReadPlainFile(plain, 100, [me + 1000])); // written by somebody else
+        Assert.Null(files.ReadPlainFile(Path.Combine(_data.Sandbox, "missing.json"), 100));
+
+        // a link in its place is not followed, a FIFO is not waited for (it would block the helper), a folder is no file
+        var link = Path.Combine(_data.Sandbox, "link.owner.json");
+        File.CreateSymbolicLink(link, plain);
+        Assert.Null(files.ReadPlainFile(link, 100));
+        var fifo = Path.Combine(_data.Sandbox, "fifo.owner.json");
+        Links.CreateFifo(fifo);
+        var read = Task.Run(() => files.ReadPlainFile(fifo, 100));
+        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10)))); // a FIFO never blocks the reader
+        Assert.Null(await read);
+        Assert.Null(files.ReadPlainFile(_data.Sandbox, 100));
+    }
+
+    [Fact]
+    public void On_macOS_the_helpers_move_across_volumes_keeps_bytes_times_and_extended_attributes_never_a_set_id_bit_and_never_overwrites()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return; // the copy through descriptors (fcopyfile, futimens …): the macOS job of CI tries it on one volume, where a rename would do
+        }
+
+        const string tag = "info.schmoldt.thixcleaner.test";
+        var temp = UseSandbox();
+        var work = Path.Combine(temp, "Work");
+        var backup = Path.Combine(_data.Sandbox, "backup-items");
+        Directory.CreateDirectory(backup);
+        var written = new DateTime(2026, 10, 1, 12, 30, 15, DateTimeKind.Utc);
+        var tool = Path.Combine(work, "tool");
+        Write(tool, "Werkzeug", written);
+        File.SetUnixFileMode(tool, (UnixFileMode)Convert.ToInt32("4750", 8));
+        Links.SetExtendedAttribute(tool, tag, "Etikett"u8.ToArray());
+        var link = Path.Combine(work, "tool-link");
+        File.CreateSymbolicLink(link, "tool");
+        var me = ElevationCheck.CurrentUserId()!.Value;
+
+        // a symbolic link: made again, pointing where it pointed (never what it points to copied); the original is gone
+        MacVerifiedPaths.MoveByCopyForTests(link, Path.Combine(backup, "tool-link"), Machine.Files.Info(link)!);
+        Assert.Equal("tool", new FileInfo(Path.Combine(backup, "tool-link")).LinkTarget);
+        Assert.Null(Machine.Files.Info(link));
+
+        // a file: its bytes, its write time and extended attributes, its owner and mode – without the set-user-id bit; the original is gone
+        var copy = Path.Combine(backup, "tool");
+        MacVerifiedPaths.MoveByCopyForTests(tool, copy, Machine.Files.Info(tool)!);
+        Assert.Null(Machine.Files.Info(tool));
+        Assert.Equal("Werkzeug", File.ReadAllText(copy));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(copy));
+        Assert.Equal("Etikett"u8.ToArray(), Links.GetExtendedAttribute(copy, tag));
+        Assert.Equal((UnixFileMode)Convert.ToInt32("750", 8), File.GetUnixFileMode(copy));
+        Assert.Equal(me, Machine.Files.OwnerOf(copy)!.UserId);
+
+        // never over an entry that is there: the copy and the original both stay as they are
+        Write(tool, "neu", DateTime.UtcNow);
+        IOException? refused = null;
+        try
+        {
+            MacVerifiedPaths.MoveByCopyForTests(tool, copy, Machine.Files.Info(tool)!); // not in a lambda: the platform check sees the guard above
+        }
+        catch (IOException exception)
+        {
+            refused = exception;
+        }
+
+        Assert.NotNull(refused);
+        Assert.Equal("neu", File.ReadAllText(tool));
+        Assert.Equal("Werkzeug", File.ReadAllText(copy));
     }
 
     [Theory]
@@ -447,6 +616,41 @@ internal static class Links
         CreateJunction(link, target);
     }
 
+    /// <summary>macOS: a second name of a file (link(2)) – .NET has no call for it.</summary>
+    public static void CreateHardLink(string existing, string link)
+    {
+        if (HardLink(existing, link) != 0)
+        {
+            throw new IOException($"{link} could not be made ({Marshal.GetLastPInvokeError()}).");
+        }
+    }
+
+    /// <summary>macOS: a FIFO (mkfifo(2)) – a reader that opens it waits for a writer unless it asks not to.</summary>
+    public static void CreateFifo(string path)
+    {
+        if (MakeFifo(path, 0x1A4) != 0)
+        {
+            throw new IOException($"{path} could not be made ({Marshal.GetLastPInvokeError()}).");
+        }
+    }
+
+    /// <summary>macOS: an extended attribute of the entry (setxattr(2)) – .NET has no call for it.</summary>
+    public static void SetExtendedAttribute(string path, string name, byte[] value)
+    {
+        if (SetXattr(path, name, value, (nuint)value.Length, 0, 0) != 0)
+        {
+            throw new IOException($"{name} could not be set on {path} ({Marshal.GetLastPInvokeError()}).");
+        }
+    }
+
+    /// <summary>macOS: an extended attribute of the entry (getxattr(2)); null when it has none.</summary>
+    public static byte[]? GetExtendedAttribute(string path, string name)
+    {
+        var buffer = new byte[4096];
+        var length = GetXattr(path, name, buffer, (nuint)buffer.Length, 0, 0);
+        return length < 0 ? null : buffer[..(int)length];
+    }
+
     private static void CreateJunction(string link, string target)
     {
         Directory.CreateDirectory(link);
@@ -487,5 +691,19 @@ internal static class Links
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputSize, IntPtr output, int outputSize, out int returned, IntPtr overlapped);
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int HardLink([MarshalAs(UnmanagedType.LPUTF8Str)] string existing, [MarshalAs(UnmanagedType.LPUTF8Str)] string link);
+
+    [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+    private static extern int MakeFifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ushort mode);
+
+    [DllImport("libc", EntryPoint = "setxattr", SetLastError = true)]
+    private static extern int SetXattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, byte[] value,
+        nuint size, uint position, int options);
+
+    [DllImport("libc", EntryPoint = "getxattr", SetLastError = true)]
+    private static extern nint GetXattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] value,
+        nuint size, uint position, int options);
 #pragma warning restore SYSLIB1054
 }

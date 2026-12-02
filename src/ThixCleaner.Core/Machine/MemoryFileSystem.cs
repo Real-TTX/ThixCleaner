@@ -215,13 +215,60 @@ public sealed class MemoryFileSystem : IFileSystem
         }
     }
 
+    /// <summary>The owner of the entry; null for nothing there and – as lstat's 4294967294 on a Mac – for nobody (an id below 0, e.g. -2).</summary>
     public UnixOwner? OwnerOf(string path)
     {
         lock (_gate)
         {
-            return Find(path) is { } node ? OwnerOfNode(node) : null;
+            return Find(path) is { } node && OwnerOfNode(node) is { UserId: >= 0, GroupId: >= 0 } owner ? owner : null;
         }
     }
+
+    /// <summary>
+    /// Gives a folder an owner (and a group, a mode – never a set-id bit), as the elevated helper does through a descriptor: only a real folder
+    /// reached without a link on the way (a link or a file is refused), only with administrator rights or for the user's own folder.
+    /// <see cref="BeforeOwnerChange"/> runs first; every change is in <see cref="OwnerChanges"/>.
+    /// </summary>
+    public void ChangeFolderOwner(string folder, int userId, int? groupId = null, int? mode = null)
+    {
+        BeforeOwnerChange?.Invoke(folder);
+        lock (_gate)
+        {
+            if (Find(folder) is not { Kind: FileEntryKind.Folder } node)
+            {
+                throw new UnauthorizedAccessException($"{folder} is no folder reached without a link – not changed.");
+            }
+
+            var current = OwnerOfNode(node);
+            if (!IsElevated && (current is null || current.UserId != UserId))
+            {
+                throw new UnauthorizedAccessException($"Zugriff verweigert: {folder}");
+            }
+
+            node.Owner = new UnixOwner(userId, groupId ?? current?.GroupId ?? 0, mode is { } bits ? bits & PermissionsAndSticky : current?.Mode ?? FolderMode);
+            _ownerChanges.Add(new OwnerChange(PathOf(node), userId, groupId, mode));
+        }
+    }
+
+    /// <summary>Tests: every owner change of <see cref="ChangeFolderOwner"/> in order, as it was asked for.</summary>
+    public IReadOnlyList<OwnerChange> OwnerChanges
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _ownerChanges];
+            }
+        }
+    }
+
+    /// <summary>Tests: called before an owner change (the folder) – may throw like a failing call, or change the files like another program.</summary>
+    public Action<string>? BeforeOwnerChange { get; set; }
+
+    private readonly List<OwnerChange> _ownerChanges = [];
+
+    /// <summary>Permission bits and sticky (01777): what a folder can be given.</summary>
+    private const int PermissionsAndSticky = 0x3FF;
 
     /// <summary>A folder this process may change: always when elevated; else not below a folder that needs administrator rights, and (owners played) its own or open to the group (the user is an administrator of the Mac) or to everybody.</summary>
     public bool CanWrite(string folder)
@@ -968,4 +1015,14 @@ public sealed class MemoryFileSystem : IFileSystem
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+}
+
+/// <summary>An owner change of <see cref="MemoryFileSystem.ChangeFolderOwner"/> as it was asked for (null: the group or mode kept).</summary>
+public sealed record OwnerChange(string Folder, int UserId, int? GroupId, int? Mode)
+{
+    /// <summary>"0:80", or "501" when the group is kept.</summary>
+    public string Ids => GroupId is { } group ? $"{UserId}:{group}" : $"{UserId}";
+
+    /// <summary>"0755", or null when the mode is kept.</summary>
+    public string? ModeText => Mode is { } mode ? Convert.ToString(mode, 8).PadLeft(4, '0') : null;
 }

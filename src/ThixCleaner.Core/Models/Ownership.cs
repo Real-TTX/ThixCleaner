@@ -44,9 +44,20 @@ public sealed record OwnedEntry
 
     public string Mode { get; init; } = "";
 
+    /// <summary>
+    /// The owner of the entry could not be read when the record was taken (owned by nobody, or lstat and .NET disagreed): it names no owner, so the
+    /// entry is never given the top's – a restore leaves it to the owner the restore gives (<see cref="Business.MacOwnership"/>).
+    /// </summary>
+    public bool OwnerUnknown { get; init; }
+
     public static OwnedEntry Of(string path, FileEntryKind kind, UnixOwner owner) =>
         new() { Path = path, Kind = kind, UserId = owner.UserId, GroupId = owner.GroupId, Mode = owner.ModeText };
 
-    /// <summary>The owner it names; null when it names none that can be given (a negative id, a mode that is no octal number).</summary>
-    public UnixOwner? ToOwner() => UserId >= 0 && GroupId >= 0 && UnixOwner.ParseMode(Mode) is { } mode ? new UnixOwner(UserId, GroupId, mode) : null;
+    /// <summary>An entry whose owner could not be read: no ids, no mode.</summary>
+    public static OwnedEntry WithUnknownOwner(string path, FileEntryKind kind) =>
+        new() { Path = path, Kind = kind, UserId = -1, GroupId = -1, OwnerUnknown = true };
+
+    /// <summary>The owner it names; null when it names none that can be given (not known, a negative id, a mode that is no octal number).</summary>
+    public UnixOwner? ToOwner() =>
+        !OwnerUnknown && UserId >= 0 && GroupId >= 0 && UnixOwner.ParseMode(Mode) is { } mode ? new UnixOwner(UserId, GroupId, mode) : null;
 }

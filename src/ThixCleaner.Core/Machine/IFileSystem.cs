@@ -170,6 +170,21 @@ public interface IFileSystem
     /// yes – a change that is not allowed shows itself as <see cref="UnauthorizedAccessException"/>.
     /// </summary>
     bool CanWrite(string folder) => true;
+
+    /// <summary>
+    /// macOS, the elevated helper: gives the folder itself an owner – and the group and mode when given, never a set-user-id or set-group-id bit.
+    /// The folder is reached from the root without following a link and must still be where its path says (a link or a file on the way is refused
+    /// with <see cref="UnauthorizedAccessException"/>); the change goes to what was opened. The default (a file system without owners) cannot.
+    /// </summary>
+    void ChangeFolderOwner(string folder, int userId, int? groupId = null, int? mode = null) =>
+        throw new NotSupportedException("This file system has no owners.");
+
+    /// <summary>
+    /// The bytes of a small regular file, read as data: null when it is missing, a link, no regular file (a FIFO is never waited for), bigger than
+    /// <paramref name="maxBytes"/>, of an owner not in <paramref name="owners"/> (when the owner is known) or not as big as it said. The default
+    /// asks by the path (<see cref="FileSystemExtensions.ReadPlainFileByPath"/>).
+    /// </summary>
+    byte[]? ReadPlainFile(string path, long maxBytes, IReadOnlyCollection<int>? owners = null) => this.ReadPlainFileByPath(path, maxBytes, owners);
 }
 
 /// <summary>The questions about a place that never throw for missing rights.</summary>
@@ -196,4 +211,22 @@ public static class FileSystemExtensions
     /// <summary>A real folder, or a place that may not be looked at (it may be one: the reader reports it as unreadable).</summary>
     public static bool IsFolderOrDenied(this IFileSystem files, string path) =>
         files.TryInfo(path, out var denied) is { Kind: FileEntryKind.Folder } || denied;
+
+    /// <summary>
+    /// <see cref="IFileSystem.ReadPlainFile"/> by the path (a file system without FIFOs, or Windows): the entry must be a file of the size, and the
+    /// owner when it is known; never more is read than the file was.
+    /// </summary>
+    public static byte[]? ReadPlainFileByPath(this IFileSystem files, string path, long maxBytes, IReadOnlyCollection<int>? owners)
+    {
+        if (files.Info(path) is not { Kind: FileEntryKind.File } entry || entry.Length > maxBytes
+            || owners is not null && files.OwnerOf(path) is { } owner && !owners.Contains(owner.UserId))
+        {
+            return null;
+        }
+
+        using var stream = files.OpenRead(path);
+        var buffer = new byte[entry.Length + 1];
+        var length = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+        return length == entry.Length ? buffer[..length] : null;
+    }
 }
