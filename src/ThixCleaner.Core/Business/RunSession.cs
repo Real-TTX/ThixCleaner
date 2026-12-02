@@ -127,12 +127,15 @@ public sealed class RunSession
         }
 
         var relative = $"items/{item.Id:N}/{entry.Name}";
+        var target = MachinePath.Combine(BackupFolder, relative);
+        // macOS: who owned it, before it moves (the revert gives it back to them)
+        var owners = backUp && MacOwnership.ShouldRecord(IsElevatedJob, MachinePath.GetParent(path)) ? MacOwnership.Take(item.Id, path, entry.Kind, []) : null;
         try
         {
             if (backUp)
             {
-                var target = MachinePath.Combine(BackupFolder, relative);
                 CreateBackupFolder(MachinePath.GetParent(target)!);
+                MacOwnership.Write(target, owners);
                 Machine.Files.MoveFile(path, target);
             }
             else
@@ -143,6 +146,11 @@ public sealed class RunSession
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Refund(backUp, entry.Length);
+            if (owners is not null)
+            {
+                MacOwnership.Forget(target);
+            }
+
             return Add(Skipped(item with { Bytes = entry.Length, FileCount = 1 }, ReasonOf(exception)));
         }
 
@@ -607,7 +615,7 @@ public sealed class RunSession
         Exclusions = [.. _rules.Exclusions],
         ExcludePatterns = [.. _rules.ExcludePatterns],
         Operations = [.. operations],
-        OwnerUserId = Machine.IsMacOS && Machine.IsThisComputer ? ElevationCheck.CurrentUserId() : null,
+        OwnerUserId = Machine.IsMacOS ? Machine.UserId : null,
     };
 
     /// <summary>Takes the items of the elevated helper into this run (what it backed up leaves the budget).</summary>
@@ -762,6 +770,15 @@ public sealed class RunSession
         if (split)
         {
             direct = Add(NewItem(item.Kind, top, options) with { Outcome = RunItemOutcome.Removed, Message = PendingMessage }, log: false);
+        }
+
+        // macOS: who owned the top and what inside differs from it, before anything moves (the revert gives it back to them)
+        var owners = backUp && MacOwnership.ShouldRecord(IsElevatedJob, removeTop ? MachinePath.GetParent(top) : top)
+            ? MacOwnership.Take(item.Id, top, FileEntryKind.Folder, folders.Concat(matches))
+            : null;
+        if (owners is not null && TryCreateBackupFolder(MachinePath.GetParent(backupBase)!))
+        {
+            MacOwnership.Write(backupBase, owners);
         }
 
         var backupMade = false;
@@ -939,6 +956,11 @@ public sealed class RunSession
         if (backUp && done && !inBackup)
         {
             final = final with { Message = final.Message + " Die Sicherung des Ordners ließ sich nicht anlegen – ohne Sicherung." };
+        }
+
+        if (owners is not null && !inBackup)
+        {
+            MacOwnership.Forget(backupBase);
         }
 
         var result = pending is null ? Add(final) : Replace(final);

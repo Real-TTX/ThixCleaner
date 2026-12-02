@@ -33,6 +33,9 @@ public sealed record MachineContext
     /// <summary>Whether the process runs with administrator rights on this machine.</summary>
     public Func<bool> IsElevated { get; init; } = () => false;
 
+    /// <summary>macOS: the user id this process runs as (the owner of what it makes); null on Windows or when owners are not played.</summary>
+    public Func<int?> UserId { get; init; } = () => null;
+
     /// <summary>The name of the computer (null: the name of this computer, <see cref="AppInfo.MachineName"/>).</summary>
     public string? ComputerName { get; init; }
 
@@ -55,6 +58,7 @@ public sealed record MachineContext
             Commands = new ProcessCommandRunner(),
             Paths = KnownPaths.ForThisComputer(),
             IsElevated = ElevationCheck.IsProcessElevated,
+            UserId = ElevationCheck.CurrentUserId,
             IsThisComputer = true,
         };
     }
@@ -77,6 +81,7 @@ public sealed record MachineContext
             Commands = new ScriptedCommandRunner(),
             Paths = KnownPaths.ForDemo(system),
             IsElevated = () => files.IsElevated,
+            UserId = () => files.UserId,
         };
     }
 }
@@ -116,6 +121,9 @@ public static class Machine
 
     /// <summary>The process has administrator rights on this machine.</summary>
     public static bool IsElevated => Current.IsElevated();
+
+    /// <summary>macOS: the user id of this process (null on Windows or when owners are not played).</summary>
+    public static int? UserId => Current.UserId();
 
     /// <summary>The name of the computer (the title bar, the history).</summary>
     public static string ComputerName => Current.ComputerName ?? AppInfo.MachineName;

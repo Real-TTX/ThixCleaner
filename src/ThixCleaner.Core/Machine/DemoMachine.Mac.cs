@@ -123,6 +123,17 @@ public static partial class DemoMachine
             demo.Junk(MachinePath.Combine(bundle, "Contents/Frameworks"), 20, bytes, "Framework{0}.dylib", 30, 30);
         }
 
+        // the owners of a Mac: Anna (501) is an administrator, /Applications belongs to root and admin, the apps of the App Store to root
+        demo.Files.UserId = 501;
+        demo.Files.SetOwner(applications, new UnixOwner(UnixOwner.RootUserId, UnixOwner.AdminGroupId, Convert.ToInt32("775", 8)));
+        foreach (var name in new[] { "Slack", "Xcode" })
+        {
+            demo.Files.SetOwner(MachinePath.Combine(applications, $"{name}.app"), new UnixOwner(UnixOwner.RootUserId, UnixOwner.RootUserId, Convert.ToInt32("755", 8)), withContents: true);
+        }
+
+        demo.Commands.Install("chown", "/usr/sbin/chown");
+        demo.Commands.Install("chmod", "/bin/chmod");
+
         var userApps = demo.Path(KnownFolder.UserApplications);
         demo.Text(MachinePath.Combine(userApps, "ThixDock.app/Contents/Info.plist"), InfoPlist("info.schmoldt.thixdock", "ThixDock", "0.1.42", "ThixDock"), 10);
         demo.File(MachinePath.Combine(userApps, "ThixDock.app/Contents/MacOS/ThixDock"), 90 * MB, 10);

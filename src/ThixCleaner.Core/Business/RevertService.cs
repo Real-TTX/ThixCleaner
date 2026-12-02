@@ -127,9 +127,12 @@ public static class RevertService
         {
             if (item.BackupPath.Length > 0)
             {
+                // macOS: what belonged to another user, or goes into a folder the user may not write, is never moved by the user (it would come
+                // back as the user's): the elevated helper puts it back with its owner
                 outcome = !IsInBackup(item.BackupPath) ? new Outcome("Die Sicherung dieses Elements fehlt.")
                     : item.Kind == RunItemKind.DatabaseRows ? RestoreCopy(item, backupFolder)
-                    : RestoreFiles(item, backupFolder);
+                    : !elevated && MacOwnership.NeedsHelper(item, backupFolder) ? new Outcome(AdminNeeded, NeedsAdmin: true)
+                    : RestoreFiles(item, backupFolder, asRoot: elevated || Machine.IsElevated);
             }
             else if (RunSession.DataOf(item) is { } data)
             {
@@ -207,8 +210,11 @@ public static class RevertService
     private static RunItem Failed(RunItem item, string reason) =>
         item with { Outcome = RunItemOutcome.RestoreFailed, Revertible = true, Message = reason, UpdateDate = AppClock.Stamp() };
 
-    /// <summary>A file, link or folder back from items/&lt;id&gt;/&lt;name&gt;; a folder is merged file by file into its place.</summary>
-    private static Outcome RestoreFiles(RunItem item, string backupFolder)
+    /// <summary>
+    /// A file, link or folder back from items/&lt;id&gt;/&lt;name&gt;; a folder is merged file by file into its place. <paramref name="asRoot"/> (the
+    /// elevated helper): on macOS the folders it makes again get the owner and mode of the item's record (<see cref="MacOwnership.Settle"/>).
+    /// </summary>
+    private static Outcome RestoreFiles(RunItem item, string backupFolder, bool asRoot)
     {
         if (SafetyGuard.CheckChosenFolder(item.Location) is { } protection)
         {
@@ -216,6 +222,7 @@ public static class RevertService
             return new Outcome(protection);
         }
 
+        var trace = asRoot && Machine.IsMacOS ? new RestoreTrace() : null;
         var source = MachinePath.Combine(backupFolder, item.BackupPath);
         var entry = Machine.Files.Info(source);
         if (entry is null)
@@ -223,8 +230,8 @@ public static class RevertService
             // an empty folder of an older run never had a folder in the backup: it is simply made again
             if (item is { Kind: RunItemKind.Folder, FileCount: 0 } && Machine.Files.Info(item.Location) is null)
             {
-                Machine.Files.CreateFolder(item.Location);
-                return new Outcome(null);
+                MakeFolder(item.Location, trace);
+                return new Outcome(null, Settled(backupFolder, item, trace));
             }
 
             return new Outcome("Die Sicherung dieses Elements fehlt.");
@@ -233,32 +240,36 @@ public static class RevertService
         if (!entry.IsFolder)
         {
             var target = FreeName(item.Location);
-            Machine.Files.CreateFolder(MachinePath.GetParent(target)!);
+            MakeFolder(MachinePath.GetParent(target)!, trace);
             Machine.Files.MoveFile(source, target);
-            return new Outcome(null, MachinePath.AreEqual(target, item.Location) ? null : $"Wiederhergestellt als „{MachinePath.GetFileName(target)}“ (der Platz war belegt).");
+            trace?.Files.Add(("", target));
+            var placed = MachinePath.AreEqual(target, item.Location) ? null : $"Wiederhergestellt als „{MachinePath.GetFileName(target)}“ (der Platz war belegt).";
+            return new Outcome(null, Joined(placed, Settled(backupFolder, item, trace)));
         }
 
         var entries = Machine.Files.Enumerate(source, recursive: true).ToList();
         int moved = 0, failed = 0, denied = 0, renamed = 0;
-        Machine.Files.CreateFolder(item.Location);
+        MakeFolder(item.Location, trace);
         foreach (var child in entries)
         {
-            var target = MachinePath.Combine(item.Location, MachinePath.Relative(child.Path, source));
+            var relative = MachinePath.Relative(child.Path, source);
+            var target = MachinePath.Combine(item.Location, relative);
             try
             {
                 if (child.IsFolder)
                 {
                     if (Machine.Files.Info(target) is null)
                     {
-                        Machine.Files.CreateFolder(target);
+                        MakeFolder(target, trace);
                     }
 
                     continue;
                 }
 
                 var free = FreeName(target);
-                Machine.Files.CreateFolder(MachinePath.GetParent(free)!);
+                MakeFolder(MachinePath.GetParent(free)!, trace);
                 Machine.Files.MoveFile(child.Path, free);
+                trace?.Files.Add((relative, free));
                 moved++;
                 renamed += MachinePath.AreEqual(free, target) ? 0 : 1;
             }
@@ -278,6 +289,7 @@ public static class RevertService
         }
 
         Machine.Files.DeleteEmptyFolder(source);
+        var settled = Settled(backupFolder, item, trace);
         if (denied > 0 && moved == 0 && failed == 0)
         {
             return new Outcome(AdminNeeded, NeedsAdmin: true);
@@ -286,12 +298,29 @@ public static class RevertService
         if (denied + failed > 0)
         {
             // what was denied is still in the backup: the elevated helper puts it back (NeedsAdmin), whatever went back now stays
-            return new Outcome($"{GermanText.Count(denied + failed)} von {GermanText.Count(denied + failed + moved, "Datei", "Dateien")} konnten nicht zurückgelegt werden" +
-                               (denied > 0 ? " (Administratorrechte nötig)." : " (in Verwendung)."), NeedsAdmin: denied > 0);
+            return new Outcome(Joined($"{GermanText.Count(denied + failed)} von {GermanText.Count(denied + failed + moved, "Datei", "Dateien")} konnten nicht zurückgelegt werden" +
+                               (denied > 0 ? " (Administratorrechte nötig)." : " (in Verwendung)."), settled), NeedsAdmin: denied > 0);
         }
 
-        return new Outcome(null, renamed > 0 ? $"Wiederhergestellt – {GermanText.Count(renamed, "Datei", "Dateien")} daneben als „… (wiederhergestellt)“, der Platz war belegt." : null);
+        var renamedNote = renamed > 0 ? $"Wiederhergestellt – {GermanText.Count(renamed, "Datei", "Dateien")} daneben als „… (wiederhergestellt)“, der Platz war belegt." : null;
+        return new Outcome(null, Joined(renamedNote, settled));
     }
+
+    /// <summary>A folder made for a restore – as root on macOS remembered, so it gets the owner of the record.</summary>
+    private static void MakeFolder(string path, RestoreTrace? trace)
+    {
+        if (trace is null)
+        {
+            Machine.Files.CreateFolder(path);
+            return;
+        }
+
+        trace.MakeFolder(path);
+    }
+
+    private static string? Settled(string backupFolder, RunItem item, RestoreTrace? trace) => trace is null ? null : MacOwnership.Settle(backupFolder, item, trace);
+
+    private static string? Joined(string? first, string? second) => first is null ? second : second is null ? first : $"{first} {second}";
 
     /// <summary>
     /// A browser database (cookies, history) back: the rows the clean removed go into the database as it is NOW – what the browser wrote since

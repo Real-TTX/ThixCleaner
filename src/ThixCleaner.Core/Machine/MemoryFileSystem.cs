@@ -10,8 +10,8 @@ namespace ThixCleaner.Core.Machines;
 /// without content they read as a pattern of their size (the same seed gives the same bytes: the duplicates of the demo).
 ///
 /// It can also play what a real computer does: a folder that needs administrator rights (<see cref="NeedsAdmin"/>, readable once
-/// <see cref="IsElevated"/>), a file in use (<see cref="SetInUse"/>), links (<see cref="AddLink"/>, never entered – nothing is behind them).
-/// Thread-safe.
+/// <see cref="IsElevated"/>), a file in use (<see cref="SetInUse"/>), links (<see cref="AddLink"/>, never entered – nothing is behind them), the
+/// owners of macOS (<see cref="UserId"/>, <see cref="SetOwner"/>). Thread-safe.
 /// </summary>
 public sealed class MemoryFileSystem : IFileSystem
 {
@@ -33,6 +33,13 @@ public sealed class MemoryFileSystem : IFileSystem
 
     /// <summary>Tests: called before a file or link is moved (source, target) – may throw like a crash, or change the files like another program.</summary>
     public Action<string, string>? BeforeMove { get; set; }
+
+    /// <summary>
+    /// macOS: the user id this process runs as – then every entry has an owner (<see cref="OwnerOf"/>): the one given with <see cref="SetOwner"/>,
+    /// root (with the group of its folder) for what is made while <see cref="IsElevated"/>, else this user (group staff, 0755 / 0644). A move keeps
+    /// the owner, like a rename. Null: owners are not played (Windows, most tests).
+    /// </summary>
+    public int? UserId { get; set; }
 
     // ---- Filling (demo, tests) ------------------------------------------------------------------------------------
 
@@ -104,6 +111,30 @@ public sealed class MemoryFileSystem : IFileSystem
         {
             var node = Find(path) ?? throw new FileNotFoundException("Nicht gefunden.", path);
             node.Locked = inUse;
+        }
+    }
+
+    /// <summary>The owner of an entry (macOS) – with <paramref name="withContents"/> of everything below a folder too (files without the execute bits).</summary>
+    public void SetOwner(string path, UnixOwner owner, bool withContents = false)
+    {
+        lock (_gate)
+        {
+            var node = Find(path) ?? throw new FileNotFoundException("Nicht gefunden.", path);
+            ApplyOwner(node, owner, withContents);
+        }
+    }
+
+    private static void ApplyOwner(Node node, UnixOwner owner, bool withContents)
+    {
+        node.Owner = node.Kind == FileEntryKind.File ? owner with { Mode = owner.Mode & ~0x49 } : owner; // 0111: no execute bits for a file
+        if (!withContents)
+        {
+            return;
+        }
+
+        foreach (var child in node.Children.Values)
+        {
+            ApplyOwner(child, owner, withContents);
         }
     }
 
@@ -182,6 +213,59 @@ public sealed class MemoryFileSystem : IFileSystem
 
             return null;
         }
+    }
+
+    public UnixOwner? OwnerOf(string path)
+    {
+        lock (_gate)
+        {
+            return Find(path) is { } node ? OwnerOfNode(node) : null;
+        }
+    }
+
+    /// <summary>A folder this process may change: always when elevated; else not below a folder that needs administrator rights, and (owners played) its own or open to the group (the user is an administrator of the Mac) or to everybody.</summary>
+    public bool CanWrite(string folder)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { Kind: FileEntryKind.Folder } node)
+            {
+                return false;
+            }
+
+            if (IsElevated)
+            {
+                return true;
+            }
+
+            if (IsDenied(node))
+            {
+                return false;
+            }
+
+            return UserId is not { } user || OwnerOfNode(node) is not { } owner || owner.UserId == user || (owner.Mode & GroupOrOtherWrite) != 0;
+        }
+    }
+
+    private const int GroupOrOtherWrite = 0x12; // 0022
+
+    private static readonly int FolderMode = Convert.ToInt32("755", 8);
+
+    private static readonly int FileMode = Convert.ToInt32("644", 8);
+
+    private UnixOwner? OwnerOfNode(Node node) =>
+        node.Owner ?? (UserId is { } user ? new UnixOwner(user, UnixOwner.StaffGroupId, node.Kind == FileEntryKind.File ? FileMode : FolderMode) : null);
+
+    /// <summary>What this process makes while elevated belongs to root, with the group of its folder (as on macOS).</summary>
+    private void StampNew(Node node)
+    {
+        if (UserId is null || !IsElevated)
+        {
+            return;
+        }
+
+        var group = node.Parent is { } parent ? OwnerOfNode(parent)?.GroupId ?? 0 : 0;
+        node.Owner = new UnixOwner(UnixOwner.RootUserId, group, node.Kind == FileEntryKind.File ? FileMode : FolderMode);
     }
 
     /// <summary>A folder above the path (not the path itself) needs administrator rights.</summary>
@@ -358,6 +442,7 @@ public sealed class MemoryFileSystem : IFileSystem
             }
 
             var copy = Attach(parent, new Node(name, FileEntryKind.File));
+            StampNew(copy);
             copy.Length = node.Length;
             copy.Content = node.Content?.ToArray();
             copy.Seed = node.Seed ?? SeedOf(node);
@@ -491,6 +576,7 @@ public sealed class MemoryFileSystem : IFileSystem
             if (!parent.Children.TryGetValue(name, out var node))
             {
                 node = Attach(parent, new Node(name, FileEntryKind.File) { Created = Clock() });
+                StampNew(node);
             }
             else if (node.Kind != FileEntryKind.File)
             {
@@ -624,6 +710,7 @@ public sealed class MemoryFileSystem : IFileSystem
             }
 
             node = Attach(node, new Node(segment, FileEntryKind.Folder) { Written = Clock(), Created = Clock() });
+            StampNew(node);
         }
 
         return node;
@@ -810,6 +897,9 @@ public sealed class MemoryFileSystem : IFileSystem
         public bool Denied { get; set; }
 
         public bool Locked { get; set; }
+
+        /// <summary>The owner of the entry (macOS); null: the user of <see cref="UserId"/>.</summary>
+        public UnixOwner? Owner { get; set; }
     }
 
     /// <summary>The content of a file without content: a xorshift pattern of its length (the same seed gives the same bytes).</summary>

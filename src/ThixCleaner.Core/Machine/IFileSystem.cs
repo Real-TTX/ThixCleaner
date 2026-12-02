@@ -36,6 +36,40 @@ public sealed record FileEntry(string Path, FileEntryKind Kind, long Length, Dat
     public bool IsReadOnly => Attributes.HasFlag(FileAttributes.ReadOnly);
 }
 
+/// <summary>
+/// macOS: the owner, group and permission bits of an entry as lstat describes it (a link is described itself). <see cref="Mode"/> holds the
+/// permission bits with set-user-id, set-group-id and sticky (07777). The backup keeps it for what the elevated helper moved (docs/DESIGN.md ›
+/// Elevation).
+/// </summary>
+public sealed record UnixOwner(int UserId, int GroupId, int Mode)
+{
+    /// <summary>The user id of root (and the id of its group wheel).</summary>
+    public const int RootUserId = 0;
+
+    /// <summary>The group "staff" (a user's own files).</summary>
+    public const int StaffGroupId = 20;
+
+    /// <summary>The group "admin" (the administrators of the Mac; /Applications belongs to root and admin).</summary>
+    public const int AdminGroupId = 80;
+
+    /// <summary>"0:80" – owner and group as chown takes them.</summary>
+    public string Ids => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{UserId}:{GroupId}");
+
+    /// <summary>"0755" – the mode as chmod takes it.</summary>
+    public string ModeText => Convert.ToString(Mode & 0xFFF, 8).PadLeft(4, '0');
+
+    /// <summary>The mode of an octal text ("0755", "755"); null when it is none.</summary>
+    public static int? ParseMode(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length > 4 || text.Any(digit => digit is < '0' or > '7'))
+        {
+            return null;
+        }
+
+        return Convert.ToInt32(text, 8);
+    }
+}
+
 /// <summary>A drive or volume (the disk analyzer, the overview).</summary>
 public sealed record DriveSpace(string Root, string Label, long TotalBytes, long FreeBytes, bool IsRemovable = false)
 {
@@ -118,6 +152,18 @@ public interface IFileSystem
     /// default (an implementation without links) is the path itself.
     /// </summary>
     string? FinalPath(string path) => path;
+
+    /// <summary>
+    /// macOS: the owner, group and mode of the entry itself (lstat – a link is never followed); null on Windows, when nothing is there or when it
+    /// cannot be read. The default (a file system without owners) knows none.
+    /// </summary>
+    UnixOwner? OwnerOf(string path) => null;
+
+    /// <summary>
+    /// macOS: whether this process may make and remove entries in the folder (access W_OK). The default (Windows, a file system without owners) says
+    /// yes – a change that is not allowed shows itself as <see cref="UnauthorizedAccessException"/>.
+    /// </summary>
+    bool CanWrite(string folder) => true;
 }
 
 /// <summary>The questions about a place that never throw for missing rights.</summary>

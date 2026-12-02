@@ -260,6 +260,7 @@ public sealed class DemoBuilder
             Commands = _commands,
             Paths = Paths,
             IsElevated = () => files.IsElevated,
+            UserId = () => files.UserId,
             ComputerName = computerName,
             IsDemo = true,
         };
