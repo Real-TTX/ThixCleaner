@@ -68,6 +68,31 @@ public static class ProblemReports
         return path;
     }
 
+    /// <summary>
+    /// The log of the command line ("--clean", "--health-check"): an unexpected error with its stack appended to logs/command-line-yyyyMMdd.log. It is
+    /// no problem report – the window never shows it (the person who ran the command saw it on stderr). Returns the file (null: not writable).
+    /// </summary>
+    public static string? WriteCommandLineError(Exception exception, string commandLine)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.LogDirectory);
+            var now = DateTime.Now;
+            var path = Path.Combine(AppPaths.LogDirectory, $"{CommandLineLogPrefix}{now:yyyyMMdd}.log");
+            File.AppendAllText(path,
+                $"{now:dd.MM.yyyy HH:mm:ss} ThixCleaner {AppInfo.Version} ({RuntimeInformation.RuntimeIdentifier}) {commandLine} – unerwarteter Fehler{Environment.NewLine}" +
+                $"{exception}{Environment.NewLine}{Environment.NewLine}", Encoding.UTF8);
+            return path;
+        }
+        catch (Exception writing) when (writing is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The start of the name of the command line's log ("command-line-20261202.log").</summary>
+    public const string CommandLineLogPrefix = "command-line-";
+
     /// <summary>Adds a line to a report (e.g. how long the hang lasted in the end).</summary>
     public static void Append(string path, string line)
     {

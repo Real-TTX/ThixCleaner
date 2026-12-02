@@ -284,9 +284,11 @@ public sealed class RunSession
         }
 
         RegistryValue? before;
+        bool unreadable;
         try
         {
             before = Machine.Registry.GetValue(key, valueName);
+            unreadable = RegistrySnapshots.IsUnreadable(Machine.Registry, key, valueName, before);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -295,7 +297,7 @@ public sealed class RunSession
 
         if (before is null)
         {
-            return Add(Skipped(item, "Nicht mehr vorhanden."));
+            return Add(Skipped(item, unreadable ? RegistrySnapshots.UnreadableReason(valueName) : "Nicht mehr vorhanden."));
         }
 
         var (backUp, note, skip, _) = Decide(before.ByteSize, recreatable: false);
@@ -333,6 +335,11 @@ public sealed class RunSession
         try
         {
             before = Machine.Registry.GetValue(key, value.Name);
+            if (RegistrySnapshots.IsUnreadable(Machine.Registry, key, value.Name, before))
+            {
+                // a value that is there but cannot be read is no "none before": overwritten, the way back would delete it and its data were gone
+                return Add(Skipped(item, RegistrySnapshots.UnreadableReason(value.Name)));
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -1225,6 +1232,7 @@ public sealed class RunSession
 
     private static string ReasonOf(Exception exception) => exception switch
     {
+        IncompleteSnapshotException => exception.Message,
         UnauthorizedAccessException or System.Security.SecurityException => "Administratorrechte nötig.",
         FileNotFoundException or DirectoryNotFoundException => "Nicht mehr vorhanden.",
         _ => $"In Verwendung oder gesperrt – übersprungen ({Shorten(exception.Message)}).",

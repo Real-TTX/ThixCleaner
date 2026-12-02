@@ -115,7 +115,7 @@ public sealed class StartupDetailView : UserControl
             {
                 true => "Ja",
                 false => "Nein – das Programm fehlt; vermutlich ein Rest eines entfernten Programms",
-                _ => "Unbekannt (ohne vollständigen Pfad)",
+                _ => entry.ProgramPath is null ? "Unbekannt (ohne vollständigen Pfad)" : "Unbekannt (der Ordner lässt sich nicht lesen)",
             }),
             new("Herausgeber", entry.Publisher.Length > 0 ? entry.Publisher : "Unbekannt"),
             new("Quelle", Texts.SourceOf(entry)),
@@ -140,11 +140,13 @@ public sealed class StartupDetailView : UserControl
             case StartupSource.LoginItem:
                 facts.Add(new MatFact("Versteckt öffnen", entry.Hidden ? "Ja" : "Nein"));
                 break;
+            case StartupSource.PackagedApp:
+                facts.Add(new MatFact("Paket", entry.PackageFamilyName, IsMono: true));
+                facts.Add(new MatFact("Startaufgabe", entry.TaskId, IsMono: true));
+                break;
         }
 
-        facts.Add(new MatFact("Status", entry.DisabledAt is { } disabled && !entry.IsEnabled
-            ? $"Deaktiviert seit {Ui.FormatDateTime(disabled)}"
-            : Texts.Of(entry.State)));
+        facts.Add(new MatFact("Status", StatusOf(entry)));
         facts.Add(new MatFact("Startauswirkung", $"{Texts.Of(entry.Impact)} (geschätzt)"));
         facts.Add(new MatFact("Gilt für", Texts.Of(entry.Scope)));
         if (entry.ApprovedKey is { } approved)
@@ -163,5 +165,16 @@ public sealed class StartupDetailView : UserControl
         }
 
         return facts;
+    }
+
+    /// <summary>"Deaktiviert seit …" (Task Manager's time), the state of a packaged app's task as Windows keeps it, else the state.</summary>
+    private static string StatusOf(StartupEntry entry)
+    {
+        if (entry.DisabledAt is { } disabled && !entry.IsEnabled)
+        {
+            return $"Deaktiviert seit {Ui.FormatDateTime(disabled)}";
+        }
+
+        return entry.TaskState is { } taskState ? Texts.Of(taskState) : Texts.Of(entry.State);
     }
 }

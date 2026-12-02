@@ -23,6 +23,33 @@ public enum StartupSource
 
     /// <summary>A login item of macOS ("Bei der Anmeldung öffnen", System Events).</summary>
     LoginItem,
+
+    /// <summary>
+    /// The startup task of a packaged app (MSIX, Microsoft Store: &lt;StartupTask&gt; in its AppxManifest.xml) – Windows keeps its state per user in
+    /// …\AppModel\SystemAppData\&lt;package family&gt;\&lt;task id&gt;, value "State". Only enabled / disabled, never deleted (it belongs to the app).
+    /// </summary>
+    PackagedApp,
+}
+
+/// <summary>
+/// The state of a packaged app's startup task, the numbers Windows writes into its value "State" (Windows.ApplicationModel.StartupTaskState). Without
+/// a value the manifest's Enabled decides.
+/// </summary>
+public enum PackagedTaskState
+{
+    /// <summary>Off – as the app brings it, or the app switched it off.</summary>
+    Disabled = 0,
+
+    /// <summary>Switched off by the person (Task Manager, the settings, ThixCleaner): the app cannot switch it on again by itself.</summary>
+    DisabledByUser = 1,
+
+    Enabled = 2,
+
+    /// <summary>A policy of the organization keeps it off (read only).</summary>
+    DisabledByPolicy = 3,
+
+    /// <summary>A policy of the organization keeps it on (read only).</summary>
+    EnabledByPolicy = 4,
 }
 
 /// <summary>For whom something is installed or starts: the person signed in, or every user of the computer (needs administrator rights to change).</summary>
@@ -98,7 +125,7 @@ public sealed record StartupEntry
 
     public StartupImpact Impact { get; init; }
 
-    /// <summary>Only shown, never changed (scheduled tasks, /Library/LaunchAgents and LaunchDaemons).</summary>
+    /// <summary>Only shown, never changed (scheduled tasks, /Library/LaunchAgents and LaunchDaemons, a packaged app's task a policy decides).</summary>
     public bool IsReadOnly { get; init; }
 
     /// <summary>Why it is only shown.</summary>
@@ -110,7 +137,7 @@ public sealed record StartupEntry
     /// <summary>The entry can be disabled and enabled again (not RunOnce, not read only).</summary>
     public bool CanToggle { get; init; }
 
-    /// <summary>The entry can be deleted (into the backup).</summary>
+    /// <summary>The entry can be deleted (into the backup; never a packaged app's task).</summary>
     public bool CanDelete { get; init; }
 
     /// <summary>macOS: the label of a LaunchAgent / LaunchDaemon.</summary>
@@ -121,6 +148,15 @@ public sealed record StartupEntry
 
     /// <summary>A scheduled task: its trigger as Windows tells it ("Bei Anmeldung").</summary>
     public string Trigger { get; init; } = "";
+
+    /// <summary>A packaged app: the family name of its package ("MSTeams_8wekyb3d8bbwe").</summary>
+    public string PackageFamilyName { get; init; } = "";
+
+    /// <summary>A packaged app: the TaskId of its startup task in the manifest.</summary>
+    public string TaskId { get; init; } = "";
+
+    /// <summary>A packaged app: the state as Windows keeps it (null for every other source).</summary>
+    public PackagedTaskState? TaskState { get; init; }
 
     /// <summary>macOS: the run and the item that put a disabled LaunchAgent or login item into the backup ("Aktivieren" puts it back).</summary>
     public Guid? BackupRunId { get; init; }

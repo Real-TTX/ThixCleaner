@@ -549,6 +549,99 @@ public sealed class CleanTests : IDisposable
     }
 
     [Fact]
+    public void An_unexpected_error_of_the_command_line_goes_to_stderr_and_its_log_never_into_the_windows_problem_report()
+    {
+        Machine.UseDemo(OsPlatform.Windows);
+        var demo = Machine.Current;
+
+        // --health-check: the analysis breaks – exit code 1, the message on stderr, the whole error in the log of the command line
+        Machine.Use(demo with { Files = new BrokenFiles(demo.Files, nameof(IFileSystem.Enumerate)) });
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.Equal(CleanCommand.ErrorExitCode, CleanCommand.Run([CleanCommand.HealthCheckArgument], output, error));
+        Assert.Contains("Unerwarteter Fehler", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Platte kaputt", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Platte kaputt", output.ToString(), StringComparison.Ordinal);
+        var log = Assert.Single(Directory.GetFiles(AppPaths.LogDirectory, ProblemReports.CommandLineLogPrefix + "*.log"));
+        Assert.Contains(log, error.ToString(), StringComparison.Ordinal);
+        var logged = File.ReadAllText(log);
+        Assert.Contains("--health-check", logged, StringComparison.Ordinal);
+        Assert.Contains("System.InvalidOperationException: Platte kaputt", logged, StringComparison.Ordinal);
+        Assert.Contains("   at ", logged, StringComparison.Ordinal); // with its stack
+        Assert.Empty(Directory.GetFiles(AppPaths.LogDirectory, "crash-*.txt"));
+        Assert.Empty(ProblemReports.TakeUnseen());
+
+        // --clean: the run that was cleaning ends "mit Fehlern" with the error in its protocol, the command line ends with 1
+        Machine.Use(demo with { Files = new BrokenFiles(demo.Files, nameof(IFileSystem.MoveFile)) });
+        var cleanError = new StringWriter();
+        Assert.Equal(CleanCommand.ErrorExitCode, CleanCommand.Run([CleanCommand.CleanArgument], new StringWriter(), cleanError));
+        Assert.Contains("Platte kaputt", cleanError.ToString(), StringComparison.Ordinal);
+        var run = HistoryService.Runs(new RunQuery()).Runs.Single(candidate => candidate.Trigger == RunTrigger.CommandLine);
+        Assert.Equal(RunOutcome.CompletedWithErrors, run.Outcome);
+        Assert.Contains("Fehler: Platte kaputt", HistoryService.Protocol(run.Id), StringComparison.Ordinal);
+        Assert.Contains("--clean", File.ReadAllText(log), StringComparison.Ordinal);
+        Assert.Empty(ProblemReports.TakeUnseen());
+
+        // an error on another thread (the handler of InstallCrashHandling) is told the same way
+        var otherThread = new StringWriter();
+        Assert.Equal(CleanCommand.ErrorExitCode, CleanCommand.ReportCrash(new InvalidOperationException("Faden gerissen"), [CleanCommand.CleanArgument], otherThread));
+        Assert.Contains("Faden gerissen", otherThread.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Faden gerissen", File.ReadAllText(log), StringComparison.Ordinal);
+        Assert.Empty(ProblemReports.TakeUnseen());
+    }
+
+    /// <summary>The files of a machine, one member of which fails with an error nobody expects (InvalidOperationException).</summary>
+    private sealed class BrokenFiles(IFileSystem inner, string brokenMember) : IFileSystem
+    {
+        public FileEntry? Info(string path) => inner.Info(path);
+
+        public bool FileExists(string path) => inner.FileExists(path);
+
+        public bool FolderExists(string path) => inner.FolderExists(path);
+
+        public IEnumerable<FileEntry> List(string folder) => Check(nameof(List)) ?? inner.List(folder);
+
+        public IEnumerable<FileEntry> Enumerate(string folder, bool recursive = true, Action<string, Exception>? onError = null, CancellationToken cancellationToken = default) =>
+            Check(nameof(Enumerate)) ?? inner.Enumerate(folder, recursive, onError, cancellationToken);
+
+        public long SizeOf(string path, CancellationToken cancellationToken = default) => inner.SizeOf(path, cancellationToken);
+
+        public void CreateFolder(string path) => inner.CreateFolder(path);
+
+        public void MoveFile(string source, string target)
+        {
+            Check(nameof(MoveFile));
+            inner.MoveFile(source, target);
+        }
+
+        public void CopyFile(string source, string target, bool overwrite = false) => inner.CopyFile(source, target, overwrite);
+
+        public void DeleteFile(string path) => inner.DeleteFile(path);
+
+        public bool DeleteEmptyFolder(string path) => inner.DeleteEmptyFolder(path);
+
+        public void DeleteFolder(string path) => inner.DeleteFolder(path);
+
+        public Stream OpenRead(string path) => inner.OpenRead(path);
+
+        public byte[] ReadAllBytes(string path) => inner.ReadAllBytes(path);
+
+        public string ReadAllText(string path) => inner.ReadAllText(path);
+
+        public void WriteAllBytes(string path, byte[] bytes) => inner.WriteAllBytes(path, bytes);
+
+        public void WriteAllText(string path, string text) => inner.WriteAllText(path, text);
+
+        public void AppendAllText(string path, string text) => inner.AppendAllText(path, text);
+
+        public IReadOnlyList<DriveSpace> Drives() => inner.Drives();
+
+        public string? FinalPath(string path) => inner.FinalPath(path);
+
+        private IEnumerable<FileEntry>? Check(string member) => member == brokenMember ? throw new InvalidOperationException("Platte kaputt") : null;
+    }
+
+    [Fact]
     public async Task The_backups_can_be_released_at_once()
     {
         Machine.UseDemo(OsPlatform.Windows);

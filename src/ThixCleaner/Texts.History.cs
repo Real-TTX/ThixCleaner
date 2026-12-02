@@ -124,6 +124,12 @@ internal static partial class Texts
                 return cut > 0 ? (data.Key[(cut + 1)..], data.Key[..cut]) : (data.Key, "");
             }
 
+            if (data.Name.Length > 0)
+            {
+                // the value's own name says nothing (a packaged app's "State"): the name the person knows it by
+                return (data.Name, data.Key);
+            }
+
             return (data.ValueName.Length == 0 ? "(Standard)" : data.ValueName, data.Key);
         }
 

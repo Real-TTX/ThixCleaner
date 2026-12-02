@@ -335,6 +335,259 @@ public sealed class StartupTests : IDisposable
     }
 
     [Fact]
+    public async Task Packaged_apps_are_listed_with_the_state_Windows_keeps_for_their_startup_task()
+    {
+        SeedPackages(
+            Package("MSTeams", "TeamsTfwStartupTask", enabled: true, taskName: "Microsoft Teams", taskExecutable: "msteams_autostarter.exe"),
+            Package("Microsoft.GamingApp", "Xbox.App.Tasks.FullTrustComponent", enabled: false, taskName: "Xbox", taskExecutable: "XboxPcTray.exe", state: 1),
+            Package("Microsoft.WindowsTerminal", "StartTerminalOnLoginTask", enabled: false, taskName: "ms-resource:AppName", appName: "Terminal", state: 2),
+            Package("Contoso.Locked", "LockedTask", enabled: true, taskName: "Gesperrt aus", state: 3),
+            Package("Contoso.Forced", "ForcedTask", enabled: false, taskName: "Erzwungen an", state: 4),
+            Package("Contoso.Odd", "OddTask", enabled: true, taskName: "Seltsam", stateValue: RegistryValue.String("State", "2")),
+            Package("Contoso.Sneaky", @"..\..\Run", enabled: true, taskName: "Ausbrecher"),
+            Package("Microsoft.WindowsCalculator", "", enabled: false, taskName: ""),
+            Package("Contoso.NoManifest", "Task", enabled: true, taskName: "Ohne Manifest", writeManifest: false));
+
+        var list = await StartupService.ListAsync();
+        var packaged = list.Entries.Where(entry => entry.Source == StartupSource.PackagedApp).ToList();
+
+        Assert.Equal(["Erzwungen an", "Gesperrt aus", "Microsoft Teams", "Seltsam", "Terminal", "Xbox"], packaged.Select(entry => entry.Name).Order());
+        var teams = packaged.Single(entry => entry.Name == "Microsoft Teams");
+        Assert.True(teams is
+        {
+            IsEnabled: true, TaskState: PackagedTaskState.Enabled, CanToggle: true, CanDelete: false, IsReadOnly: false, RequiresAdmin: false,
+            Scope: InstallScope.User, PackageFamilyName: "MSTeams_8wekyb3d8bbwe", TaskId: "TeamsTfwStartupTask", ProgramExists: true, Publisher: "Microsoft Corporation",
+            Impact: StartupImpact.High, ApprovedKey: null,
+        });
+        Assert.Equal(@"C:\Program Files\WindowsApps\MSTeams_1.0.0.0_x64__8wekyb3d8bbwe\msteams_autostarter.exe", teams.ProgramPath);
+        Assert.Equal(teams.ProgramPath, teams.Command);
+        Assert.Equal(StartupService.PackagedStateKey("MSTeams_8wekyb3d8bbwe", "TeamsTfwStartupTask"), teams.Location);
+        Assert.Equal(@"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\MSTeams_8wekyb3d8bbwe\TeamsTfwStartupTask",
+            teams.Location);
+        Assert.Equal("PackagedApp|MSTeams_8wekyb3d8bbwe|TeamsTfwStartupTask", teams.Id);
+        Assert.Null(StartupService.RevealPathOf(teams)); // WindowsApps does not open for the person
+
+        Assert.True(packaged.Single(entry => entry.Name == "Xbox") is { IsEnabled: false, TaskState: PackagedTaskState.DisabledByUser, CanToggle: true });
+        // the task's name is a resource of the package (not looked up on a machine in memory): the name of its app; the program of the application
+        var terminal = packaged.Single(entry => entry.Name == "Terminal");
+        Assert.True(terminal is { IsEnabled: true, TaskState: PackagedTaskState.Enabled });
+        Assert.EndsWith(@"Microsoft.WindowsTerminal_1.0.0.0_x64__8wekyb3d8bbwe\App.exe", terminal.ProgramPath, StringComparison.Ordinal);
+        Assert.True(packaged.Single(entry => entry.Name == "Gesperrt aus") is
+            { IsEnabled: false, TaskState: PackagedTaskState.DisabledByPolicy, IsReadOnly: true, CanToggle: false, CanDelete: false });
+        var forced = packaged.Single(entry => entry.Name == "Erzwungen an");
+        Assert.True(forced is { IsEnabled: true, TaskState: PackagedTaskState.EnabledByPolicy, IsReadOnly: true, CanToggle: false });
+        Assert.Contains("Richtlinie", forced.ReadOnlyReason, StringComparison.Ordinal);
+        // a value that is no state of Windows: the manifest decides
+        Assert.True(packaged.Single(entry => entry.Name == "Seltsam") is { IsEnabled: true, TaskState: PackagedTaskState.Enabled });
+        Assert.Contains(Commands.Calls, call => call.Program == "powershell" && call.Arguments.SequenceEqual(AppPackages.ListArguments));
+
+        // the parsers: one object instead of a list, no JSON, the publisher's common name (quoted, or none for a GUID), the listing's script
+        Assert.Single(AppPackages.Parse("""{"name":"A","familyName":"A_1","fullName":"A_1.0_x64__1","location":"C:\\A","publisher":"CN=A"}"""));
+        Assert.Empty(AppPackages.Parse("Get-AppxPackage : Der Begriff wurde nicht erkannt."));
+        Assert.Equal("Anthropic, PBC", AppPackages.PublisherName("CN=\"Anthropic, PBC\", O=\"Anthropic, PBC\", L=San Francisco"));
+        Assert.Equal("Microsoft Corporation", AppPackages.PublisherName("CN=Microsoft Corporation, O=Microsoft Corporation, C=US"));
+        Assert.Equal("", AppPackages.PublisherName("CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B"));
+        Assert.Null(AppPackages.ReadManifest("<Package><Properties /></Package>"));
+        const string withBom = "﻿<Package><Applications><Application Executable=\"a.exe\"><Extensions><Extension Category=\"windows.startupTask\">" +
+                               "<StartupTask TaskId=\"T\" Enabled=\"true\" /></Extension></Extensions></Application></Applications></Package>";
+        Assert.Equal("a.exe", AppPackages.ReadManifest(withBom)!.StartupTasks.Single().Executable);
+        Assert.Equal("T", AppPackages.ReadManifest(System.Text.Encoding.Unicode.GetPreamble().Concat(System.Text.Encoding.Unicode.GetBytes(withBom[1..])).ToArray())!
+            .StartupTasks.Single().TaskId);
+        Assert.Contains("Get-AppxPackage", AppPackages.ListScript, StringComparison.Ordinal);
+        Assert.Equal(["-NoProfile", "-NonInteractive", "-EncodedCommand"], AppPackages.ListArguments.Take(3));
+        Assert.Equal(AppPackages.ListScript, System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(AppPackages.ListArguments[3])));
+        Assert.Equal(["ms-resource://Microsoft.WindowsTerminal/Resources/AppName", "ms-resource://Microsoft.WindowsTerminal/AppName"],
+            ThixCleaner.Core.Platform.Windows.PackageResources.Candidates("Microsoft.WindowsTerminal", "ms-resource:AppName"));
+        Assert.Equal(["ms-resource://Contoso.App/Strings/Name"], ThixCleaner.Core.Platform.Windows.PackageResources.Candidates("Contoso.App", "ms-resource:/Strings/Name"));
+
+        // without PowerShell: a note, the rest of the list stays
+        Commands.Missing("powershell");
+        var without = await StartupService.ListAsync();
+        Assert.DoesNotContain(without.Entries, entry => entry.Source == StartupSource.PackagedApp);
+        Assert.Contains(without.Notes, note => note.Contains("PowerShell", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_packaged_apps_task_is_switched_only_through_its_State_value_and_the_revert_puts_it_back_but_never_deleted()
+    {
+        SeedPackages(
+            Package("MSTeams", "TeamsTfwStartupTask", enabled: true, taskName: "Microsoft Teams", taskExecutable: "msteams_autostarter.exe"),
+            Package("Microsoft.GamingApp", "Xbox.App.Tasks.FullTrustComponent", enabled: false, taskName: "Xbox", taskExecutable: "XboxPcTray.exe", state: 1),
+            Package("Contoso.Locked", "LockedTask", enabled: true, taskName: "Gesperrt aus", state: 3));
+        var teamsKey = StartupService.PackagedStateKey("MSTeams_8wekyb3d8bbwe", "TeamsTfwStartupTask");
+        var xboxKey = StartupService.PackagedStateKey("Microsoft.GamingApp_8wekyb3d8bbwe", "Xbox.App.Tasks.FullTrustComponent");
+        async Task<StartupEntry> Entry(string name) => (await StartupService.ListAsync()).Entries.Single(entry => entry.Name == name);
+
+        // "Deaktivieren": State 1 (off by the person, like Task Manager) – nothing else is written
+        var disabled = await StartupService.DisableAsync(await Entry("Microsoft Teams"));
+        Assert.True(disabled.Succeeded);
+        Assert.Equal("Autostart: „Microsoft Teams“ deaktiviert", disabled.Run.Summary);
+        Assert.Equal(1, Registry.GetValue(teamsKey, StartupService.PackagedStateValue)!.Number);
+        Assert.Equal(RegistryKind.DWord, Registry.GetValue(teamsKey, StartupService.PackagedStateValue)!.Kind);
+        Assert.Equal([StartupService.PackagedStateValue], Registry.ValueNames(teamsKey));
+        var item = Assert.Single(disabled.Items);
+        Assert.True(item is { Kind: RunItemKind.StartupEntry, Outcome: RunItemOutcome.Removed, Revertible: true, BackedUp: true, CleanerId: StartupService.CleanerId });
+        Assert.Equal($@"{teamsKey}\State", item.Location);
+        // Verlauf names the item by its task – the value's own name "State" is the same for every packaged task
+        Assert.Equal(("Microsoft Teams", RegistryPath.Normalize(teamsKey)), Texts.NameOf(item));
+        Assert.Equal("Microsoft Teams", Texts.NameOf(HistoryService.Items(disabled.Run.Id).Single()).Name);
+        Assert.True((await Entry("Microsoft Teams")) is { IsEnabled: false, TaskState: PackagedTaskState.DisabledByUser });
+        await Assert.ThrowsAsync<BusinessException>(async () => await StartupService.DisableAsync(await Entry("Microsoft Teams")));
+
+        // the way back: there was no value – it goes again (the manifest's "on" decides once more)
+        var reverted = await StartupService.RevertAsync(disabled.Run.Id);
+        Assert.Equal(1, reverted.Restored);
+        Assert.Null(Registry.GetValue(teamsKey, StartupService.PackagedStateValue));
+        Assert.True((await Entry("Microsoft Teams")).IsEnabled);
+
+        // "Aktivieren" of a task switched off in Task Manager: 1 → 2, and back to 1
+        var enabled = await StartupService.EnableAsync(await Entry("Xbox"));
+        Assert.True(enabled.Succeeded);
+        Assert.Equal(2, Registry.GetValue(xboxKey, StartupService.PackagedStateValue)!.Number);
+        RevertService.RevertRun(enabled.Run.Id);
+        Assert.Equal(1, Registry.GetValue(xboxKey, StartupService.PackagedStateValue)!.Number);
+
+        // never deleted (it belongs to its app); a policy's state is only shown
+        var deleting = await Assert.ThrowsAsync<BusinessException>(async () => await StartupService.DeleteAsync(await Entry("Xbox")));
+        Assert.Contains("nur aktivieren und deaktivieren", deleting.Message, StringComparison.Ordinal);
+        var locked = await Entry("Gesperrt aus");
+        var policy = await Assert.ThrowsAsync<BusinessException>(() => StartupService.EnableAsync(locked));
+        Assert.Contains("Richtlinie", policy.Message, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<BusinessException>(() => StartupService.EnableAsync(locked with { IsReadOnly = false, CanToggle = true }));
+        Assert.Equal(3, Registry.GetValue(StartupService.PackagedStateKey("Contoso.Locked_8wekyb3d8bbwe", "LockedTask"), StartupService.PackagedStateValue)!.Number);
+
+        // a page cannot make the service write anywhere else: the task is read again and only its own key is written
+        Registry.Seed(RunKey, RegistryValue.String("Tool", @"C:\Tools\tool.exe"));
+        var forged = (await Entry("Xbox")) with { Id = "PackagedApp|Contoso.Gone_1|Task", Location = RunKey, ValueName = "Tool", PackageFamilyName = @"..\..\Run" };
+        await Assert.ThrowsAsync<BusinessException>(() => StartupService.DisableAsync(forged));
+        var redirected = (await Entry("Xbox")) with { Location = RunKey, ValueName = "Tool", PackageFamilyName = @"..\..\..\Run", TaskId = "Tool" };
+        var result = await StartupService.EnableAsync(redirected);
+        Assert.Equal($@"{xboxKey}\State", result.Items.Single().Location);
+        Assert.Equal(2, Registry.GetValue(xboxKey, StartupService.PackagedStateValue)!.Number);
+        Assert.Equal(@"C:\Tools\tool.exe", Registry.GetValue(RunKey, "Tool")!.Text);
+    }
+
+    [Fact]
+    public async Task A_packaged_apps_state_that_cannot_be_read_is_never_written_over_and_never_takes_the_list_with_it()
+    {
+        SeedPackages(
+            Package("MSTeams", "TeamsTfwStartupTask", enabled: true, taskName: "Microsoft Teams", taskExecutable: "msteams_autostarter.exe"),
+            Package("Contoso.Hidden", "HiddenTask", enabled: true, taskName: "Versteckt"));
+        Registry.Seed(RunKey, RegistryValue.String("Tool", @"C:\Tools\tool.exe"));
+        var teamsKey = StartupService.PackagedStateKey("MSTeams_8wekyb3d8bbwe", "TeamsTfwStartupTask");
+
+        // a value "State" that is there but cannot be read: the manifest's "on" is shown, but "Deaktivieren" never writes over it – the way back would
+        // take it for "no value before" and delete it, and its data were gone
+        Registry.SeedUnreadable(teamsKey, StartupService.PackagedStateValue);
+        var teams = (await StartupService.ListAsync()).Entries.Single(entry => entry.Name == "Microsoft Teams");
+        var result = await StartupService.DisableAsync(teams);
+        Assert.False(result.Succeeded);
+        var skipped = Assert.Single(result.Items);
+        Assert.Equal(RunItemOutcome.Skipped, skipped.Outcome);
+        Assert.Contains("nicht lesen", skipped.Message, StringComparison.Ordinal);
+        Assert.Equal("Autostart: „Microsoft Teams“ nicht deaktiviert", result.Run.Summary);
+        Assert.Null(Registry.GetValue(teamsKey, StartupService.PackagedStateValue));
+        Assert.Contains(StartupService.PackagedStateValue, Registry.ValueNames(teamsKey));
+
+        // a task whose state key may not be read: a note, the rest of the list stays
+        var hiddenKey = StartupService.PackagedStateKey("Contoso.Hidden_8wekyb3d8bbwe", "HiddenTask");
+        Machine.Use(Machine.Current with { Registry = new DeniedKey(Registry, hiddenKey) });
+        var list = await StartupService.ListAsync();
+        Assert.Contains(list.Entries, entry => entry.Name == "Microsoft Teams");
+        Assert.Contains(list.Entries, entry => entry.Name == "Tool");
+        Assert.DoesNotContain(list.Entries, entry => entry.Name == "Versteckt");
+        Assert.Contains(list.Notes, note => note.Contains("„Contoso.Hidden“", StringComparison.Ordinal));
+    }
+
+    /// <summary>The registry in memory with one key that may not be read (a strict ACL): every access to it is denied.</summary>
+    private sealed class DeniedKey(IRegistry inner, string denied) : IRegistry
+    {
+        public bool KeyExists(string key) => inner.KeyExists(Check(key));
+
+        public IReadOnlyList<string> SubKeyNames(string key) => inner.SubKeyNames(Check(key));
+
+        public IReadOnlyList<RegistryValue> Values(string key) => inner.Values(Check(key));
+
+        public IReadOnlyList<string> ValueNames(string key) => inner.ValueNames(Check(key));
+
+        public RegistryValue? GetValue(string key, string name) => inner.GetValue(Check(key), name);
+
+        public void SetValue(string key, RegistryValue value) => inner.SetValue(Check(key), value);
+
+        public bool DeleteValue(string key, string name) => inner.DeleteValue(Check(key), name);
+
+        public void CreateKey(string key) => inner.CreateKey(Check(key));
+
+        public bool DeleteKey(string key) => inner.DeleteKey(Check(key));
+
+        private string Check(string key) =>
+            RegistryPath.IsAtOrInside(key, denied) ? throw new UnauthorizedAccessException($"Zugriff verweigert: {key}") : key;
+    }
+
+    /// <summary>The packages of Get-AppxPackage (the answer of PowerShell), their manifests, programs and states.</summary>
+    private static void SeedPackages(params PackageSeed[] packages)
+    {
+        var json = new List<Dictionary<string, string>>();
+        foreach (var package in packages)
+        {
+            var familyName = $"{package.Name}_8wekyb3d8bbwe";
+            var fullName = $"{package.Name}_1.0.0.0_x64__8wekyb3d8bbwe";
+            var folder = $@"C:\Program Files\WindowsApps\{fullName}";
+            json.Add(new()
+            {
+                ["name"] = package.Name, ["familyName"] = familyName, ["fullName"] = fullName, ["location"] = folder,
+                ["publisher"] = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+            });
+            if (package.WriteManifest)
+            {
+                // like the manifests of real packages: UTF-8 with its byte order mark
+                Files.AddFile(MachinePath.Combine(folder, "AppxManifest.xml"), 0,
+                    content: [.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(package.Manifest)]);
+            }
+
+            Files.AddFile(MachinePath.Combine(folder, package.TaskExecutable.Length > 0 ? package.TaskExecutable : "App.exe"), 3 * MB);
+            if (package.StateValue is { } value && package.TaskId.Length > 0)
+            {
+                Registry.Seed(StartupService.PackagedStateKey(familyName, package.TaskId), value);
+            }
+        }
+
+        // a framework or a package without a folder never reaches the list (the script leaves them out); a broken JSON row is skipped
+        json.Add(new() { ["name"] = "Broken", ["familyName"] = "", ["location"] = "" });
+        Commands.Answer("powershell", CommandLine.Join(AppPackages.ListArguments), JsonSerializer.Serialize(json));
+    }
+
+    private static PackageSeed Package(string name, string taskId, bool enabled, string taskName, string taskExecutable = "", string appName = "",
+        int? state = null, RegistryValue? stateValue = null, bool writeManifest = true)
+    {
+        var extension = taskId.Length == 0 ? "" : $"""
+            <Extensions>
+              <uap5:Extension Category="windows.startupTask"{(taskExecutable.Length > 0 ? $" Executable=\"{taskExecutable}\"" : "")} EntryPoint="Windows.FullTrustApplication">
+                <uap5:StartupTask TaskId="{System.Security.SecurityElement.Escape(taskId)}" Enabled="{(enabled ? "true" : "false")}" DisplayName="{taskName}" />
+              </uap5:Extension>
+            </Extensions>
+            """;
+        var manifest = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+                     xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5">
+              <Identity Name="{name}" Publisher="CN=Microsoft Corporation" Version="1.0.0.0" />
+              <Properties><DisplayName>ms-resource:AppStoreName</DisplayName><PublisherDisplayName>Microsoft Corporation</PublisherDisplayName></Properties>
+              <Applications>
+                <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+                  <uap:VisualElements DisplayName="{(appName.Length > 0 ? appName : "ms-resource:AppName")}" />
+                  {extension}
+                </Application>
+              </Applications>
+            </Package>
+            """;
+        var value = stateValue ?? (state is { } number ? RegistryValue.DWord(StartupService.PackagedStateValue, number) : null);
+        return new PackageSeed(name, taskId, taskExecutable, manifest, value, writeManifest);
+    }
+
+    private sealed record PackageSeed(string Name, string TaskId, string TaskExecutable, string Manifest, RegistryValue? StateValue, bool WriteManifest);
+
+    [Fact]
     public void Windows_command_lines_are_split_and_expanded_on_the_machine()
     {
         Files.AddFile(@"C:\Windows\System32\rundll32.exe", 70 * 1024);
@@ -530,6 +783,42 @@ public sealed class StartupTests : IDisposable
         Assert.False(page.Detail.ToggleButton.IsVisible);
         Assert.False(page.Detail.DeleteButton.IsVisible);
         Assert.Contains("Aufgabenplanung", page.Detail.Message.Text, StringComparison.Ordinal);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task The_page_shows_the_packaged_apps_of_the_demo_under_their_own_source_switchable_but_never_deleted()
+    {
+        Machine.UseDemo(OsPlatform.Windows);
+        var page = new StartupPage();
+        var window = new Avalonia.Controls.Window { Content = page, Width = 1200, Height = 800 };
+        window.Show();
+        await page.LoadAsync();
+        Dispatcher.UIThread.RunJobs();
+
+        page.Toolbar.FilterIndex = 4;
+        Dispatcher.UIThread.RunJobs();
+        var rows = page.Table.Items.Cast<StartupEntry>().ToList();
+        Assert.Equal(["Microsoft Teams", "Xbox"], rows.Select(entry => entry.Name));
+        Assert.All(rows, entry => Assert.Equal(StartupSource.PackagedApp, entry.Source));
+        Assert.True(rows[0] is { IsEnabled: true, Publisher: "Microsoft Corporation", Impact: StartupImpact.High });
+        Assert.True(rows[1] is { IsEnabled: false, TaskState: PackagedTaskState.DisabledByUser });
+        Assert.DoesNotContain(page.Entries, entry => entry.Name == "Rechner"); // a package without a startup task
+
+        page.ShowEntry("Xbox");
+        Assert.True(page.IsDetailShown);
+        Assert.Equal("App-Paket", page.Detail.Facts.ValueOf("Quelle"));
+        Assert.Equal("Microsoft.GamingApp_8wekyb3d8bbwe", page.Detail.Facts.ValueOf("Paket"));
+        Assert.Equal("Xbox.App.Tasks.FullTrustComponent", page.Detail.Facts.ValueOf("Startaufgabe"));
+        Assert.Equal("Deaktiviert (vom Benutzer)", page.Detail.Facts.ValueOf("Status"));
+        Assert.True(page.Detail.ToggleButton.IsVisible);
+        Assert.Equal("Aktivieren", ((Controls.IconLabel)page.Detail.ToggleButton.Content!).Text);
+        Assert.False(page.Detail.DeleteButton.IsVisible);
+
+        await StartupService.EnableAsync(page.Detail.Entry!);
+        await page.LoadAsync();
+        Assert.Equal("Aktiviert", page.Detail.Facts.ValueOf("Status"));
+        Assert.Equal("Deaktivieren", ((Controls.IconLabel)page.Detail.ToggleButton.Content!).Text);
         window.Close();
     }
 

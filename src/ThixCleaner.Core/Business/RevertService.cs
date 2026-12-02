@@ -383,8 +383,10 @@ public static class RevertService
             return new Outcome("Die Daten dieses Elements passen nicht zusammen.");
         }
 
-        // the value must still be what the change left: the new value (After), or none when it was removed
-        if (!RegistrySnapshots.SameData(Machine.Registry.GetValue(data.Key, data.ValueName), data.After))
+        // the value must still be what the change left: the new value (After), or none when it was removed – one written since that cannot be read is
+        // not "none"
+        var now = Machine.Registry.GetValue(data.Key, data.ValueName);
+        if (!RegistrySnapshots.SameData(now, data.After) || RegistrySnapshots.IsUnreadable(Machine.Registry, data.Key, data.ValueName, now))
         {
             return new Outcome(Changed, Final: true);
         }

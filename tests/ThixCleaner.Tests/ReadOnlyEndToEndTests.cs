@@ -12,11 +12,12 @@ namespace ThixCleaner.Tests;
 
 /// <summary>
 /// The read-only analyses against THIS Windows computer (opt-in: THIXCLEANER_E2E_READONLY=1; without it the test returns at once, like ThixDock's
-/// EngineEndToEndTests): every cleaner of the catalog analyzed, the health check, the registry scan, the startup list (with the real
-/// "schtasks /query /fo csv /v"), the installed programs, the real "winget upgrade" listing parsed, the disk analysis of %TEMP%.
+/// EngineEndToEndTests): every cleaner of the catalog analyzed, the health check, the registry scan, the value kinds .NET cannot read, the startup
+/// list (with the real "schtasks /query /fo csv /v" and the startup tasks of the packaged apps of "Get-AppxPackage"), the installed programs, the real
+/// "winget upgrade" listing parsed, the disk analysis of %TEMP%.
 ///
 /// Nothing may change: the machine is this computer (Machine.UseThisComputer) behind guards that refuse every file write outside the test's own
-/// data folder, every registry write, every elevated start and every command but the two listings; afterwards a snapshot of %TEMP% (the files older
+/// data folder, every registry write, every elevated start and every command but the three listings; afterwards a snapshot of %TEMP% (the files older
 /// than a day – what the temp cleaner would take), the Run / RunOnce / StartupApproved keys, the uninstall entries, the user's file extensions, the
 /// MUI cache, the startup folders, the shortcuts of Start menu and desktop and this user's recycle bin must still hold everything it held before.
 /// THIXCLEANER_E2E_REPORT=&lt;file&gt; also writes the summary there.
@@ -58,6 +59,7 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
         Step("catalog scan (every cleaner)", ScanCatalog);
         Step("health check", HealthCheck);
         Step("registry scan", RegistryScan);
+        Step("registry value kinds", RegistryKinds);
         await StepAsync("startup list", StartupList);
         await StepAsync("schtasks raw", SchtasksRaw);
         await StepAsync("programs", Programs);
@@ -247,17 +249,80 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
             Line($"  NOTE {note}");
         }
 
-        // what Task Manager shows besides: the startup tasks of packaged apps (State 2 = enabled, 0/1 = disabled)
-        const string packaged = @"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
-        foreach (var package in Machine.Registry.SubKeyNames(packaged))
+        // what Task Manager shows besides the Run keys: the startup tasks of packaged apps – every task Windows keeps a state for (the value "State"
+        // of SystemAppData) must be in the list, unless its package is gone (then its manifest is gone too)
+        var packaged = list.Entries.Where(entry => entry.Source == StartupSource.PackagedApp).ToList();
+        Line($"{packaged.Count} startup tasks of packaged apps");
+        foreach (var entry in packaged)
         {
-            foreach (var task in Machine.Registry.SubKeyNames(RegistryPath.Combine(packaged, package)))
+            Line($"  PACKAGED {entry.Name} · {entry.TaskState} · {entry.PackageFamilyName} \\ {entry.TaskId} · publisher={entry.Publisher} · exists={entry.ProgramExists?.ToString() ?? "?"} · impact={entry.Impact} · {entry.ProgramPath}");
+        }
+
+        // the packages installed now: a state of a task their manifest still declares (read as text, not through the parser under test) must be listed
+        var installed = AppPackages.Parse((await Machine.Commands.RunAsync("powershell", AppPackages.ListArguments)).Output);
+        foreach (var package in Machine.Registry.SubKeyNames(StartupService.PackagedStateRoot))
+        {
+            foreach (var task in Machine.Registry.SubKeyNames(RegistryPath.Combine(StartupService.PackagedStateRoot, package)))
             {
-                if (Machine.Registry.GetValue(RegistryPath.Combine(RegistryPath.Combine(packaged, package), task), "State") is { Number: { } state })
+                var key = StartupService.PackagedStateKey(package, task);
+                if (Machine.Registry.GetValue(key, StartupService.PackagedStateValue) is not { Number: { } state })
                 {
-                    Line($"  PACKAGED (not listed) {package} \\ {task} State={state}");
+                    continue;
+                }
+
+                var listed = packaged.Any(entry => entry.PackageFamilyName.Equals(package, StringComparison.OrdinalIgnoreCase) && entry.TaskId.Equals(task, StringComparison.OrdinalIgnoreCase));
+                Line($"  STATE {package} \\ {task} State={state} · {(listed ? "listed" : "NOT LISTED")}");
+                if (!listed && DeclaresTask(installed, package, task))
+                {
+                    Fail($"The startup task {package} \\ {task} (State={state}) of an installed package is not in the startup list");
                 }
             }
+        }
+    }
+
+    /// <summary>Whether the installed package of that family declares the task in its AppxManifest.xml (the text itself, not the parser of AppPackages).</summary>
+    private static bool DeclaresTask(IReadOnlyList<AppPackages.Package> installed, string familyName, string taskId)
+    {
+        var package = installed.FirstOrDefault(candidate => candidate.FamilyName.Equals(familyName, StringComparison.OrdinalIgnoreCase));
+        if (package is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var manifest = File.ReadAllText(Path.Combine(package.Location, AppPackages.ManifestName));
+            return manifest.Contains($"TaskId=\"{taskId}\"", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The kinds .NET cannot read come raw (type number + bytes): HARDWARE\DESCRIPTION\System holds a REG_FULL_RESOURCE_DESCRIPTOR.</summary>
+    private void RegistryKinds()
+    {
+        foreach (var key in new[] { @"HKLM\HARDWARE\DESCRIPTION\System", @"HKLM\HARDWARE\RESOURCEMAP\System Resources\Physical Memory" })
+        {
+            var names = Machine.Registry.ValueNames(key);
+            var values = Machine.Registry.Values(key);
+            Line($"  {key}: {names.Count} names, {values.Count} values read");
+            foreach (var value in values)
+            {
+                Line($"    {(value.Name.Length == 0 ? "(Standard)" : value.Name)} = {value.Kind}{(value.RawType is { } type ? $" (type {type})" : "")}, {value.ByteSize} bytes");
+            }
+
+            if (names.Count != values.Count)
+            {
+                Fail($"{key}: {names.Count - values.Count} values could not be read");
+            }
+        }
+
+        if (Machine.Registry.GetValue(@"HKLM\HARDWARE\DESCRIPTION\System", "Configuration Data") is { } descriptor
+            && descriptor is not { Kind: RegistryKind.Raw, RawType: 9, Bytes.Length: > 0 })
+        {
+            Fail($"Configuration Data read as {descriptor.Kind} {descriptor.RawType}, not as REG_FULL_RESOURCE_DESCRIPTOR (9)");
         }
     }
 
@@ -460,6 +525,8 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
 
         public IReadOnlyList<RegistryValue> Values(string key) => inner.Values(key);
 
+        public IReadOnlyList<string> ValueNames(string key) => inner.ValueNames(key);
+
         public RegistryValue? GetValue(string key, string name) => inner.GetValue(key, name);
 
         public void SetValue(string key, RegistryValue value) => Refuse($"SetValue {key}\\{value.Name}");
@@ -481,7 +548,10 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>Only "schtasks /query …" and "winget upgrade --…" (the listing, no package) run; everything else and every elevated start is refused.</summary>
+    /// <summary>
+    /// Only "schtasks /query …", "winget upgrade --…" (the listing, no package) and the Get-AppxPackage listing of <see cref="AppPackages.ListArguments"/>
+    /// run; everything else and every elevated start is refused.
+    /// </summary>
     private sealed class ListingCommands(ICommandRunner inner, List<string> refused) : ICommandRunner
     {
         public string? Find(string program) => inner.Find(program);
@@ -494,6 +564,7 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
                 "schtasks" => arguments.Count > 0 && arguments[0].Equals("/query", StringComparison.OrdinalIgnoreCase)
                               && !arguments.Any(argument => argument.Equals("/change", StringComparison.OrdinalIgnoreCase) || argument.Equals("/delete", StringComparison.OrdinalIgnoreCase)),
                 "winget" => arguments.Count > 0 && arguments[0] == "upgrade" && arguments.Skip(1).All(argument => argument is "--include-unknown" or "--disable-interactivity" or "--accept-source-agreements"),
+                "powershell" => arguments.SequenceEqual(AppPackages.ListArguments),
                 _ => false,
             };
             if (!listing)
@@ -618,6 +689,21 @@ public sealed class ReadOnlyEndToEndTests(ITestOutputHelper output)
                     if (key != RegistryScanService.UserClasses || name.StartsWith('.'))
                     {
                         snapshot._entries.Add($"key {key}\\{name}");
+                    }
+                }
+            }
+
+            // the state of every startup task of a packaged app (what "Aktivieren" / "Deaktivieren" would write)
+            using var packages = Open(StartupService.PackagedStateRoot);
+            foreach (var package in packages?.GetSubKeyNames() ?? [])
+            {
+                using var tasks = packages!.OpenSubKey(package);
+                foreach (var task in tasks?.GetSubKeyNames() ?? [])
+                {
+                    using var opened = tasks!.OpenSubKey(task);
+                    if (opened?.GetValue(StartupService.PackagedStateValue) is int state)
+                    {
+                        snapshot._entries.Add($"value {StartupService.PackagedStateKey(package, task)}\\State={state}");
                     }
                 }
             }

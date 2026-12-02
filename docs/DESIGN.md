@@ -28,7 +28,13 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
 - Files are **moved** into the backup file by file (rename on the same volume; copy + delete across volumes – a copy whose original could not
   be deleted is no move; a file in use stays and is counted), links as links (a symbolic link is made again at the target, never copied).
   Registry keys and values are exported before they are deleted (JSON snapshot in the item + `registry.reg`, UTF-16 with its BOM as regedit
-  reads it; a key whose delete stopped at a protected sub key keeps its snapshot and stays revertible). Every item is in the database the
+  reads it; a key whose delete stopped at a protected sub key keeps its snapshot and stays revertible). Every kind of value comes along – the
+  kinds .NET cannot read (REG_LINK, REG_RESOURCE_LIST, REG_FULL_RESOURCE_DESCRIPTOR, REG_RESOURCE_REQUIREMENTS_LIST, REG_DWORD_BIG_ENDIAN, a
+  DWORD or QWORD with more bytes than one holds – a shorter one .NET reads as its number) raw, as type number and bytes (`RegistryKind.Raw`,
+  `hex(n):…` in `registry.reg`, written back with RegSetValueEx); a key with a value that cannot be read at all is never removed
+  (`IncompleteSnapshotException`: no key goes without a full snapshot), and such a value itself is never removed or written over
+  (`RegistrySnapshots.IsUnreadable`: it is neither "missing" nor "no value before", whose way back would delete it) – nor written back over by a
+  revert. Every item is in the database the
   moment it happens – a folder or a rule's root is recorded *before* its first file moves and saves its progress; a crash loses nothing:
   `BackupService.CloseInterruptedRuns` (at the next run, at the start of the app and of `--clean`) closes the interrupted run as "Abgebrochen",
   counts such an item again from what lies in the backup, takes in the elevated helper's results that never came back and writes journal.json,
@@ -77,7 +83,7 @@ No. Every cleaner and action carries a `Revertibility` (`Full`, `Partial`, `None
 | Recycle bin / Trash emptied | Full (with backup) | contents moved into the backup with the original path (Windows `$I` metadata); macOS restores into the Trash |
 | Browser cookies (all except the kept domains), browser history | Full | the browser's database file is backed up before the change; the revert puts the removed rows back into the database as it is now (only while the browser is closed and closed cleanly) |
 | Registry values and keys (Windows) | Full | snapshot + `.reg` before deletion, written back |
-| Autostart entry disabled / deleted | Full | Windows: `StartupApproved` value / registry value backed up; macOS: LaunchAgent plist moved into the backup, login items re-added |
+| Autostart entry disabled / deleted | Full | Windows: `StartupApproved` value / registry value backed up (a packaged app: its value `State`, never deleted); macOS: LaunchAgent plist moved into the backup, login items re-added |
 | macOS app uninstalled (app bundle + leftovers) | Full | bundle and leftovers moved into the backup |
 | Windows program uninstalled with its own uninstaller | None | the vendor's uninstaller cannot be undone |
 | Software update installed (winget / Homebrew / mas) | None | no downgrade (recorded as a run of kind `Programs`: there is no run kind of its own) |
@@ -138,11 +144,14 @@ hide the class from all code in `ThixCleaner.Core.*`):
   `contentSeed` gives the same bytes – times, attributes, links, `NeedsAdmin` folders readable once `IsElevated`, files `SetInUse`; used
   by the demo, the snapshots and unit tests).
 - `IRegistry` – keys written "HKCU\Software\…", "HKLM\SOFTWARE\WOW6432Node\…" (the 32-bit view by its name, the real registry opened in its
-  64-bit view), values (`RegistryValue`: kind and data, JSON-friendly), sub keys, set/delete values, create/delete keys.
-  `RegistrySnapshots` takes a key with everything in it, writes it back and writes the .reg file. `WindowsRegistry` (real, Windows only) and
-  `MemoryRegistry` (HKLM needs `IsElevated`).
+  64-bit view), values (`RegistryValue`: kind and data, JSON-friendly; `RegistryKind.Raw` = type number + bytes for the kinds .NET cannot
+  read), the names of all values (`ValueNames`, also of one that cannot be read), sub keys, set/delete values, create/delete keys.
+  `RegistrySnapshots` takes a key with everything in it (or throws `IncompleteSnapshotException`), writes it back and writes the .reg file.
+  `WindowsRegistry` (real, Windows only; RegQueryValueEx / RegSetValueEx for the raw kinds) and `MemoryRegistry` (HKLM needs `IsElevated`;
+  `SeedUnreadable` for a value that cannot be read).
 - `IProcessList` – running process names (a browser that must be closed). `SystemProcessList` / `MemoryProcessList`.
-- `ICommandRunner` – external commands (`winget`, `brew`, `mas`, `ipconfig /flushdns`, `osascript`, `launchctl`, `mdfind`) with output,
+- `ICommandRunner` – external commands (`winget`, `brew`, `mas`, `ipconfig /flushdns`, `osascript`, `launchctl`, `mdfind`, `powershell`
+  Get-AppxPackage) with output,
   `Find` (installed?), `RunElevatedAsync` (runas / osascript; a declined prompt is `DeclinedExitCode`). `ProcessCommandRunner` (through
   `ProcessRunner`) / `ScriptedCommandRunner` (answers from a table by arguments prefix, records calls, `Elevated` decides what an elevated
   start does).
@@ -158,7 +167,7 @@ hide the class from all code in `ThixCleaner.Core.*`):
   `MachineContext.InMemory(platform)`), `Machine.Changed`.
 - `DemoMachine` builds a believable demo computer (Windows "ANNA-PC" and "Annas MacBook Pro") in memory: temp files, browser caches and
   real SQLite cookie / history databases of Edge/Chrome/Firefox (`DemoBrowserData`), crash dumps, logs, a full recycle bin ($I metadata) /
-  Trash, registry issues, startup entries with StartupApproved, installed programs (uninstall entries, app bundles with Info.plist),
+  Trash, registry issues, startup entries with StartupApproved, packaged apps with startup tasks (Teams on, Xbox off by the person), installed programs (uninstall entries, app bundles with Info.plist),
   LaunchAgents, app leftovers, big folders and duplicates; folders that need administrator rights, files in use, Edge running. Its
   elevation runs the helper's job in-process. `SampleData` adds the history: real runs at earlier moments with real backups in memory.
   `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on it with a data folder of its own; the snapshots and the self test always do.
@@ -262,7 +271,8 @@ its run). The app is not live yet: no migrations, schema version 1.
 - `RegistryScanService` + `RegistryFixService` (Windows; `ProgramPaths` decides whether a program is missing, `ShortcutTargets` reads a
   .lnk), `LeftoverService` (macOS app leftovers; `ForBundle` also gives the leftovers of an app's uninstall), `RunRevert`.
 - `StartupService`, `ProgramService`, `SoftwareUpdateService` (winget on Windows; Homebrew and `mas` on macOS when present) with the parsers
-  `WingetOutput`, `BrewOutput` / `MasOutput`, `ScheduledTaskOutput`, `ShortcutFile`, `Plist`, `WindowsCommand`.
+  `WingetOutput`, `BrewOutput` / `MasOutput`, `ScheduledTaskOutput`, `AppPackages` (Get-AppxPackage, AppxManifest.xml), `ShortcutFile`, `Plist`,
+  `WindowsCommand`.
 - `DiskAnalyzerService`, `DuplicateService`.
 - `ProfileService`, `ExclusionService`, `CookieKeepService`.
 
@@ -348,8 +358,8 @@ page chooses every place by default (all goes into the backup); its action is "A
 ## Startup, programs, software updates
 
 - Startup (Autostart): Windows `HKCU`/`HKLM` `Run` and `RunOnce` (+ `WOW6432Node`), the startup folders (user, all users), scheduled tasks
-  that start at log-on (read only). Disable = the `StartupApproved` value like Task Manager (revertible); delete = value / shortcut into the
-  backup. macOS `~/Library/LaunchAgents` (disable = plist moved into the backup + `launchctl bootout`), `/Library/LaunchAgents` and
+  that start at log-on (read only), the startup tasks of packaged apps (MSIX / Microsoft Store). Disable = the `StartupApproved` value like
+  Task Manager (revertible; a packaged app: its value `State`); delete = value / shortcut into the backup (never a packaged app's task). macOS `~/Library/LaunchAgents` (disable = plist moved into the backup + `launchctl bootout`), `/Library/LaunchAgents` and
   `LaunchDaemons` (read only, admin), login items (System Events via `osascript`; removal and re-adding – Apple events: the app's Info.plist
   carries `NSAppleEventsUsageDescription`, without it macOS refuses them (-1743) without asking; a refusal names the Automation switch).
 - Programs: Windows uninstall entries (HKLM/HKCU + WOW6432Node: name, publisher, version, install date, size, uninstall command), action
@@ -369,6 +379,20 @@ Details as built:
   ≥ 5 MB medium). The publisher: Windows – the publisher of the uninstall entry whose folder holds the program, "Microsoft Corporation" for
   the Windows folder and Microsoft paths, else (only on this computer) the company of the file's version information; macOS – the vendor
   part of the bundle id / label ("com.spotify.webhelper" → "Spotify").
+- Startup of packaged apps (`StartupService.Packaged.cs`, source "App-Paket", its own filter "App-Pakete"): the packages of the person from
+  `powershell -EncodedCommand` Get-AppxPackage (`AppPackages.ListScript`: JSON, every non-ASCII character escaped, frameworks left out), the
+  `<StartupTask TaskId Enabled DisplayName>` of each `AppxManifest.xml` (any namespace, inside an Extension of the category
+  `windows.startupTask`; the program is the Extension's or else the Application's Executable), the name (the task's, else its app's, else
+  the package's; a `ms-resource:` name is looked up in the package – only on this computer, SHLoadIndirectString), the publisher
+  (PublisherDisplayName, else the common name of the package's publisher). The state is the DWORD `State` in
+  `HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\<package family>\<task id>`:
+  0 off, 1 off by the person, 2 on, 3 off by a policy, 4 on by a policy (`PackagedTaskState`); no value (or another) = the manifest's
+  Enabled. "Aktivieren" / "Deaktivieren" write only that value – 2 / 1 like Task Manager – through `RunSession.SetRegistryValue` (journaled,
+  the value before or none comes back; a value `State` that is there but cannot be read is left alone); Verlauf names the item by the task
+  (`RegistryItemData.Name`: every such value is called "State"); a policy's state is read only with its reason; such a task is never deleted
+  (it belongs to its app and goes with it), and "Im Ordner zeigen" stays off (Explorer does not open WindowsApps for the person). A change
+  reads the packages again: a page can only name a task, never a key. A task whose state key cannot be read is a note, the rest of the list
+  stays. Get-AppxPackage and schtasks run at the same time.
 - Programs: the Windows uninstall runs through PowerShell `Start-Process -Wait` (`powershell -NoProfile -NonInteractive -EncodedCommand …`)
   instead of starting the uninstaller directly: like Windows' own "Apps" page it uses the shell, so an uninstaller that needs administrator
   rights asks for them itself and shows its window, and the run waits for it; it is recorded as a `Program` item (`None`); exit codes
@@ -418,7 +442,9 @@ Details as built:
   smart cleaning with its threshold and the list of the profiles that run by themselves with a button to "Profile".
 - Smart cleaning: at most daily, a quick scan of the default profile; above the threshold a notification "1,2 GB können bereinigt werden".
 - Command line: `--clean [profile]` (headless run, exit code 0 / 1 errors / 2 arguments or profile / 3 cancelled), `--health-check`,
-  `--elevated-job <file>`.
+  `--elevated-job <file>`. The command line has its own crash handling (`CleanCommand.InstallCrashHandling`, `ReportCrash`): an unexpected
+  error – on any thread – goes to stderr and with its stack into `logs/command-line-yyyyMMdd.log` of the data folder (a run that was
+  cleaning ends "mit Fehlern" with the error in its protocol), exit code 1; it never becomes a problem report of the window.
 - Deleting backups ("Sicherung löschen" of a run, "Alle Sicherungen löschen", "Sicherungen freigeben" of the overview) stays possible under
   LockConfiguration and RequireBackup: deleting a backup is no configuration and removes nothing of the computer.
 
@@ -449,7 +475,8 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
    "Ausgewählte entfernen"), a confirmation card (count, backup, administrator prompt), the result with "Erneut suchen", "Im Verlauf
    ansehen", "Rückgängig machen" – the order of every result (next step, Im Verlauf ansehen, Rückgängig machen; `ReviewSteps.HistoryButton`,
    `UndoButton`, `WithoutBackupButton`).
-4. **Autostart** – list with toolbar (filter Quelle/Status), detail with Aktivieren/Deaktivieren, Im Ordner zeigen, <gap> Löschen. After a
+4. **Autostart** – list with toolbar (filter Quelle – on Windows Registry, Autostart-Ordner, Geplante Aufgaben, App-Pakete – /Status),
+   detail with Aktivieren/Deaktivieren, Im Ordner zeigen, <gap> Löschen. After a
    "Löschen" that went into the backup the actions offer "Im Verlauf ansehen" and "Rückgängig machen" (`StartupService.RevertAsync`).
 5. **Programme** – list with toolbar, detail (facts; on macOS a tab "Reste"), Deinstallieren, Eintrag entfernen; after a removal that went
    into the backup "Im Verlauf ansehen" and "Rückgängig machen" (`ProgramService.RevertAsync`).

@@ -9,11 +9,11 @@ namespace ThixCleaner.Core.Business;
 /// <summary>
 /// "Autostart" (docs/DESIGN.md › Startup): what starts when the person signs in, and its state.
 ///
-/// Windows: the values of the Run and RunOnce keys of HKCU and HKLM (also the 32-bit view WOW6432Node), the files of the two startup folders and the
-/// scheduled tasks that start at log-on ("schtasks /query /fo csv /v", read only). The state is the StartupApproved value exactly like Task Manager
-/// keeps it (Run, Run32, StartupFolder; first byte even = enabled, odd = disabled, the time of disabling behind it). Disabling and enabling write that
-/// value through <see cref="RunSession.SetRegistryValue"/> (revertible), deleting moves the value or the shortcut into the backup; what is in HKLM or
-/// in the startup folder of all users goes through <see cref="ElevationService"/>.
+/// Windows: the values of the Run and RunOnce keys of HKCU and HKLM (also the 32-bit view WOW6432Node), the files of the two startup folders, the
+/// scheduled tasks that start at log-on ("schtasks /query /fo csv /v", read only) and the startup tasks of packaged apps (StartupService.Packaged.cs).
+/// The state is the StartupApproved value exactly like Task Manager keeps it (Run, Run32, StartupFolder; first byte even = enabled, odd = disabled, the
+/// time of disabling behind it). Disabling and enabling write that value through <see cref="RunSession.SetRegistryValue"/> (revertible), deleting moves
+/// the value or the shortcut into the backup; what is in HKLM or in the startup folder of all users goes through <see cref="ElevationService"/>.
 ///
 /// macOS (StartupService.Mac.cs): the LaunchAgents of the person (disable = the plist into the backup + "launchctl bootout"; enable = back +
 /// "launchctl bootstrap"), /Library/LaunchAgents and /Library/LaunchDaemons (read only) and the login items through System Events (osascript; removed
@@ -123,6 +123,7 @@ public static partial class StartupService
         {
             StartupSource.LaunchAgent => await DisableLaunchAgentAsync(current, cancellationToken).ConfigureAwait(false),
             StartupSource.LoginItem => await RemoveLoginItemAsync(current, disable: true, cancellationToken).ConfigureAwait(false),
+            StartupSource.PackagedApp => await SetPackagedStateAsync(current, enabled: false, cancellationToken).ConfigureAwait(false),
             _ => await SetApprovedAsync(current, enabled: false, cancellationToken).ConfigureAwait(false),
         };
     }
@@ -141,9 +142,12 @@ public static partial class StartupService
             throw new BusinessException($"„{current.Name}“ ist schon aktiviert.");
         }
 
-        return current.Source is StartupSource.LaunchAgent or StartupSource.LoginItem
-            ? await EnableFromBackupAsync(current, cancellationToken).ConfigureAwait(false)
-            : await SetApprovedAsync(current, enabled: true, cancellationToken).ConfigureAwait(false);
+        return current.Source switch
+        {
+            StartupSource.LaunchAgent or StartupSource.LoginItem => await EnableFromBackupAsync(current, cancellationToken).ConfigureAwait(false),
+            StartupSource.PackagedApp => await SetPackagedStateAsync(current, enabled: true, cancellationToken).ConfigureAwait(false),
+            _ => await SetApprovedAsync(current, enabled: true, cancellationToken).ConfigureAwait(false),
+        };
     }
 
     /// <summary>
@@ -155,9 +159,7 @@ public static partial class StartupService
         var current = await CurrentAsync(entry, cancellationToken).ConfigureAwait(false);
         if (!current.CanDelete)
         {
-            throw new BusinessException(current.IsReadOnly
-                ? current.ReadOnlyReason
-                : $"„{current.Name}“ liegt schon in der Sicherung – „Aktivieren“ holt es zurück, sonst verschwindet es mit der Sicherung.");
+            throw new BusinessException(NoDeleteReason(current));
         }
 
         return current.Source switch
@@ -167,6 +169,19 @@ public static partial class StartupService
             StartupSource.StartupFolder => await DeleteShortcutAsync(current, plan, cancellationToken).ConfigureAwait(false),
             _ => await DeleteRunValueAsync(current, plan, cancellationToken).ConfigureAwait(false),
         };
+    }
+
+    /// <summary>Why an entry cannot be deleted: only shown, a packaged app's own task, or already in the backup (a disabled entry of macOS).</summary>
+    private static string NoDeleteReason(StartupEntry entry)
+    {
+        if (entry.IsReadOnly)
+        {
+            return entry.ReadOnlyReason;
+        }
+
+        return entry.Source == StartupSource.PackagedApp
+            ? PackagedNoDeleteReason(entry)
+            : $"„{entry.Name}“ liegt schon in der Sicherung – „Aktivieren“ holt es zurück, sonst verschwindet es mit der Sicherung.";
     }
 
     /// <summary>
@@ -197,9 +212,14 @@ public static partial class StartupService
         return path;
     }
 
-    /// <summary>What "Im Ordner zeigen" shows (null: nothing exists).</summary>
+    /// <summary>What "Im Ordner zeigen" shows (null: nothing exists – or a packaged app, whose folder in WindowsApps Explorer does not open for the person).</summary>
     public static string? RevealPathOf(StartupEntry entry)
     {
+        if (entry.Source == StartupSource.PackagedApp)
+        {
+            return null;
+        }
+
         if (entry is { BackupRunId: { } runId, BackupItemId: { } itemId })
         {
             var item = CleanerStore.FindItem(itemId);
@@ -262,7 +282,16 @@ public static partial class StartupService
             }
         }
 
-        entries.AddRange(await ScheduledTasksAsync(notes, publishers, cancellationToken).ConfigureAwait(false));
+        // schtasks and Get-AppxPackage take a second each: both at once (each with its own notes – the lists are not shared between threads)
+        var taskNotes = new List<string>();
+        var packageNotes = new List<string>();
+        var tasks = ScheduledTasksAsync(taskNotes, publishers, cancellationToken);
+        var packaged = PackagedTasksAsync(packageNotes, cancellationToken);
+        await Task.WhenAll(tasks, packaged).ConfigureAwait(false);
+        entries.AddRange(await tasks.ConfigureAwait(false));
+        entries.AddRange(await packaged.ConfigureAwait(false));
+        notes.AddRange(taskNotes);
+        notes.AddRange(packageNotes);
         return entries;
     }
 
@@ -521,7 +550,9 @@ public static partial class StartupService
             throw new BusinessException(entry.ReadOnlyReason.Length > 0 ? entry.ReadOnlyReason : $"„{entry.Name}“ wird nur angezeigt.");
         }
 
-        var current = Machine.IsWindows ? CurrentWindows(entry) : await CurrentMacAsync(entry, cancellationToken).ConfigureAwait(false);
+        var current = !Machine.IsWindows ? await CurrentMacAsync(entry, cancellationToken).ConfigureAwait(false)
+            : entry.Source == StartupSource.PackagedApp ? await CurrentPackagedAsync(entry, cancellationToken).ConfigureAwait(false)
+            : CurrentWindows(entry);
         return current ?? throw new BusinessException($"„{entry.Name}“ gibt es nicht mehr – die Liste wird neu eingelesen.");
     }
 

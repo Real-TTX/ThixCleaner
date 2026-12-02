@@ -151,4 +151,10 @@ public sealed record RegistryItemData
 
     /// <summary>The key was deleted only in part (a protected sub key stopped it): the revert writes the snapshot back over what is left.</summary>
     public bool Partial { get; init; }
+
+    /// <summary>
+    /// What the person knows the change by when the value's own name says nothing (the value "State" of a packaged app's startup task is
+    /// „Microsoft Teams“); empty: the value's name. Only shown, never used to find the value.
+    /// </summary>
+    public string Name { get; init; } = "";
 }

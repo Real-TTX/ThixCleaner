@@ -100,7 +100,86 @@ public static partial class DemoMachine
         demo.File(@"C:\Program Files (x86)\Google\Update\GoogleUpdate.exe", 160 * KB, 30);
         demo.File(@"C:\Program Files (x86)\Common Files\Adobe\ARM\1.0\AdobeARM.exe", 1200 * KB, 200);
         demo.Answer("schtasks", "/query", ScheduledTasksCsv());
+        SeedPackagedApps(demo);
     }
+
+    /// <summary>
+    /// The packaged apps of Get-AppxPackage with their manifests: the new Teams starts with Windows (State 2), the Xbox app was switched off in Task
+    /// Manager (State 1), the calculator has no startup task.
+    /// </summary>
+    private static void SeedPackagedApps(DemoBuilder demo)
+    {
+        const string apps = @"C:\Program Files\WindowsApps";
+        const string microsoft = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
+        (string Name, string FamilyName, string FullName, string Manifest, string? Program, long Bytes, int? State)[] packages =
+        [
+            ("MSTeams", "MSTeams_8wekyb3d8bbwe", "MSTeams_24295.605.3225.8804_x64__8wekyb3d8bbwe",
+                PackageManifest("MSTeams", "Microsoft Teams", "MSTeams", "ms-teams.exe", "desktop", "TeamsTfwStartupTask", "true", "Microsoft Teams", "msteams_autostarter.exe"),
+                "msteams_autostarter.exe", 420 * KB, 2),
+            ("Microsoft.GamingApp", "Microsoft.GamingApp_8wekyb3d8bbwe", "Microsoft.GamingApp_2411.1001.12.0_x64__8wekyb3d8bbwe",
+                PackageManifest("Microsoft.GamingApp", "Xbox", "Microsoft.Xbox.App", "XboxPcApp.exe", "uap5", "Xbox.App.Tasks.FullTrustComponent", "false", "Xbox", "XboxPcTray.exe"),
+                "XboxPcTray.exe", 2 * MB, 1),
+            ("Microsoft.WindowsCalculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe", "Microsoft.WindowsCalculator_11.2410.0.0_x64__8wekyb3d8bbwe",
+                PackageManifest("Microsoft.WindowsCalculator", "Rechner", "App", "CalculatorApp.exe", "", "", "", "", ""), null, 0, null),
+        ];
+
+        var json = new StringBuilder("[");
+        foreach (var (name, familyName, fullName, manifest, program, bytes, state) in packages)
+        {
+            var folder = MachinePath.Combine(apps, fullName);
+            json.Append(json.Length > 1 ? "," : "").Append(System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["name"] = name, ["familyName"] = familyName, ["fullName"] = fullName, ["location"] = folder, ["publisher"] = microsoft,
+            }));
+            // like the manifests of real packages: UTF-8 with its byte order mark
+            demo.Bytes(MachinePath.Combine(folder, AppPackages.ManifestName), [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(manifest)], 20);
+            if (program is not null)
+            {
+                demo.File(MachinePath.Combine(folder, program), bytes, 20);
+            }
+
+            if (state is { } number && ManifestTaskId(manifest) is { } taskId)
+            {
+                demo.DWordValue(StartupService.PackagedStateKey(familyName, taskId), StartupService.PackagedStateValue, number);
+            }
+        }
+
+        demo.Commands.Install("powershell", MachinePath.Combine(demo.Path(KnownFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe"));
+        demo.Answer("powershell", CommandLine.Join(AppPackages.ListArguments), json.Append(']').ToString());
+    }
+
+    /// <summary>An AppxManifest.xml with one application and – when <paramref name="taskId"/> is given – its startup task in the namespace <paramref name="prefix"/>.</summary>
+    private static string PackageManifest(string identity, string displayName, string appId, string appExecutable, string prefix, string taskId, string enabled,
+        string taskName, string taskExecutable)
+    {
+        var extension = taskId.Length == 0 ? ""
+            : $"""
+                      <Extensions>
+                        <{prefix}:Extension Category="windows.startupTask" Executable="{taskExecutable}" EntryPoint="Windows.FullTrustApplication">
+                          <{prefix}:StartupTask TaskId="{taskId}" Enabled="{enabled}" DisplayName="{taskName}" />
+                        </{prefix}:Extension>
+                      </Extensions>
+              """;
+        return $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+                     xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5" xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10">
+              <Identity Name="{identity}" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" Version="1.0.0.0" />
+              <Properties>
+                <DisplayName>{displayName}</DisplayName>
+                <PublisherDisplayName>Microsoft Corporation</PublisherDisplayName>
+              </Properties>
+              <Applications>
+                <Application Id="{appId}" Executable="{appExecutable}" EntryPoint="Windows.FullTrustApplication">
+                  <uap:VisualElements DisplayName="{displayName}" Description="{displayName}" BackgroundColor="transparent" />
+            {extension}
+                </Application>
+              </Applications>
+            </Package>
+            """;
+    }
+
+    private static string? ManifestTaskId(string manifest) => AppPackages.ReadManifest(manifest)?.StartupTasks.FirstOrDefault()?.TaskId;
 
     /// <summary>What "schtasks /query /fo csv /v" says on a German Windows: the header before every folder, one row per trigger.</summary>
     private static string ScheduledTasksCsv()

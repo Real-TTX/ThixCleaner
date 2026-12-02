@@ -34,6 +34,15 @@ public sealed class MemoryRegistry : IRegistry
         }
     }
 
+    /// <summary>A value the key names but that cannot be read (tests: a key that can never be snapshotted whole).</summary>
+    public void SeedUnreadable(string key, string name)
+    {
+        lock (_gate)
+        {
+            KeyAt(key, create: true)!.Unreadable.Add(name);
+        }
+    }
+
     public bool KeyExists(string key)
     {
         lock (_gate)
@@ -58,6 +67,14 @@ public sealed class MemoryRegistry : IRegistry
         }
     }
 
+    public IReadOnlyList<string> ValueNames(string key)
+    {
+        lock (_gate)
+        {
+            return KeyAt(key, create: false) is { } node ? [.. node.Values.Keys, .. node.Unreadable] : [];
+        }
+    }
+
     public RegistryValue? GetValue(string key, string name)
     {
         lock (_gate)
@@ -74,6 +91,7 @@ public sealed class MemoryRegistry : IRegistry
             var node = KeyAt(key, create: true)!;
             var name = node.Values.Keys.FirstOrDefault(existing => existing.Equals(value.Name, StringComparison.OrdinalIgnoreCase)) ?? value.Name;
             node.Values[name] = value with { Name = name };
+            node.Unreadable.Remove(name);
         }
     }
 
@@ -217,5 +235,8 @@ public sealed class MemoryRegistry : IRegistry
         public Dictionary<string, Node> Children { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<string, RegistryValue> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Names of values that cannot be read (<see cref="SeedUnreadable"/>).</summary>
+        public HashSet<string> Unreadable { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }
