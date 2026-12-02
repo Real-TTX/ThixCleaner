@@ -130,7 +130,7 @@ public static class SafetyGuard
             return "Bitte einen vollständigen Ordnerpfad angeben.";
         }
 
-        return MachinePath.HasRelativeSegments(folder) ? "Der Pfad darf kein „.“ oder „..“ enthalten." : ProtectedTreeOf(folder);
+        return MachinePath.HasRelativeSegments(folder) ? "Der Pfad darf kein „.“ oder „..“ enthalten." : ProtectedTreeOf(folder, asRoot: true);
     }
 
     /// <summary>Null when the key may be deleted; otherwise the reason.</summary>
@@ -252,8 +252,8 @@ public static class SafetyGuard
         return MachinePath.Segments(path).Any(segment => Wildcard.Matches(pattern, segment));
     }
 
-    /// <summary>The reason a path lies in a tree that is never touched, or null.</summary>
-    private static string? ProtectedTreeOf(string path)
+    /// <summary>The reason a path lies in a tree that is never touched, or null (<paramref name="asRoot"/>: the folder is searched, not removed).</summary>
+    private static string? ProtectedTreeOf(string path, bool asRoot = false)
     {
         var paths = Machine.Paths;
         if (MachinePath.IsAtOrInside(path, paths.DataFolder) || MachinePath.IsAtOrInside(path, AppPaths.DataDirectory))
@@ -283,11 +283,14 @@ public static class SafetyGuard
             }
         }
 
-        return ThixAppDataOf(path);
+        return ThixAppDataOf(path, asRoot);
     }
 
-    /// <summary>The data of another Thix app (its folder in AppData / Application Support): only its logs/ and updates/ may go.</summary>
-    private static string? ThixAppDataOf(string path)
+    /// <summary>
+    /// The data of another Thix app (its folder in AppData / Application Support): only what lies in its logs/ and updates/ may go. The two folders
+    /// themselves may be the root of a cleaner's rule (<paramref name="asRoot"/>) but are never removed.
+    /// </summary>
+    private static string? ThixAppDataOf(string path, bool asRoot)
     {
         foreach (var known in new[] { KnownFolder.LocalAppData, KnownFolder.RoamingAppData, KnownFolder.ApplicationSupport })
         {
@@ -302,7 +305,7 @@ public static class SafetyGuard
                 continue;
             }
 
-            if (segments.Length >= 3 && segments[1] is var area && (area.Equals("logs", StringComparison.OrdinalIgnoreCase) || area.Equals("updates", StringComparison.OrdinalIgnoreCase)))
+            if (segments.Length >= (asRoot ? 2 : 3) && segments[1] is var area && (area.Equals("logs", StringComparison.OrdinalIgnoreCase) || area.Equals("updates", StringComparison.OrdinalIgnoreCase)))
             {
                 return null;
             }

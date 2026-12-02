@@ -25,7 +25,7 @@ internal static class Program
 
         // First of all: no error ends ThixCleaner without a report (and on Windows a message box).
         var isSnapshot = args.Contains(Snapshot.Argument);
-        ProblemReports.Install(showMessageBox: !args.Contains(SelfTest.Argument) && !isSnapshot);
+        ProblemReports.Install(showMessageBox: !args.Contains(SelfTest.Argument) && !isSnapshot && !CleanCommand.IsRequested(args));
 
         // The self test and the snapshots work in a fresh folder of their own (before anything reads the data folder).
         if (args.Contains(SelfTest.Argument) || isSnapshot)
@@ -47,6 +47,18 @@ internal static class Program
             }
 
             Environment.SetEnvironmentVariable(AppPaths.DataDirectoryVariable, folder);
+        }
+
+        // "--clean [profile]" and "--health-check": the cleaning without a window (on the demo computer with THIXCLEANER_DEMO)
+        if (CleanCommand.IsRequested(args))
+        {
+            var output = CleanCommand.ConsoleOutput();
+            if (Machine.DemoRequested() is { } demoMachine)
+            {
+                Machine.UseDemo(demoMachine);
+            }
+
+            return CleanCommand.Run(args, output);
         }
 
         // The snapshots draw the windows headless: no screen, no tray, no shortcut, no single-instance check.
