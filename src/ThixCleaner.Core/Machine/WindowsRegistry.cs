@@ -1,15 +1,25 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace ThixCleaner.Core.Machines;
 
 /// <summary>
 /// The registry of this Windows computer (Microsoft.Win32), opened in the 64-bit view on a 64-bit Windows – the 32-bit part is reached by its
-/// name (WOW6432Node), as regedit shows it. Values are read as they are stored (environment variables are not expanded).
+/// name (WOW6432Node), as regedit shows it. Values are read as they are stored (environment variables are not expanded); the kinds .NET cannot
+/// read (REG_LINK, the resource lists, REG_DWORD_BIG_ENDIAN …) are read and written as they are through RegQueryValueEx / RegSetValueEx
+/// (<see cref="RegistryKind.Raw"/>), so a snapshot and its way back keep them.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsRegistry : IRegistry
 {
+    private const int ErrorSuccess = 0;
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorAccessDenied = 5;
+    private const int ErrorMoreData = 234;
+
     private static readonly RegistryView View = Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Default;
 
     public bool KeyExists(string key)
@@ -33,6 +43,12 @@ public sealed class WindowsRegistry : IRegistry
         }
 
         return opened.GetValueNames().Select(name => Read(opened, name)).OfType<RegistryValue>().ToList();
+    }
+
+    public IReadOnlyList<string> ValueNames(string key)
+    {
+        using var opened = Open(key, writable: false);
+        return opened?.GetValueNames() ?? [];
     }
 
     public RegistryValue? GetValue(string key, string name)
@@ -63,6 +79,9 @@ public sealed class WindowsRegistry : IRegistry
                 break;
             case RegistryKind.Binary:
                 opened.SetValue(value.Name, value.Bytes ?? [], RegistryValueKind.Binary);
+                break;
+            case RegistryKind.Raw:
+                WriteRaw(opened, value.Name, value.RawType ?? 0, value.Bytes ?? []);
                 break;
             default:
                 opened.SetValue(value.Name, value.Bytes ?? [], RegistryValueKind.None);
@@ -110,36 +129,75 @@ public sealed class WindowsRegistry : IRegistry
         return true;
     }
 
+    /// <summary>
+    /// A value as it is stored, or null when it is missing or cannot be read (<see cref="ValueNames"/> still names it, so a snapshot is refused). What
+    /// .NET reads as another kind than stored – an unknown type number, REG_NONE, a DWORD or QWORD of another size – is read raw.
+    /// </summary>
     private static RegistryValue? Read(RegistryKey key, string name)
     {
-        object? data;
-        RegistryValueKind kind;
         try
         {
-            data = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-            if (data is null)
+            var kind = key.GetValueKind(name);
+            var data = kind is RegistryValueKind.Unknown or RegistryValueKind.None ? null : key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            return kind switch
             {
-                return null;
-            }
-
-            kind = key.GetValueKind(name);
+                RegistryValueKind.String when data is string text => RegistryValue.String(name, text),
+                RegistryValueKind.ExpandString when data is string text => RegistryValue.ExpandString(name, text),
+                RegistryValueKind.MultiString when data is string[] lines => RegistryValue.MultiString(name, lines),
+                RegistryValueKind.DWord when data is int number => RegistryValue.DWord(name, number),
+                RegistryValueKind.QWord when data is long number => RegistryValue.QWord(name, number),
+                RegistryValueKind.Binary when data is byte[] bytes => RegistryValue.Binary(name, bytes),
+                _ => ReadRaw(key.Handle, name),
+            };
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception)
         {
             return null;
         }
-
-        return kind switch
-        {
-            RegistryValueKind.String => RegistryValue.String(name, data as string ?? ""),
-            RegistryValueKind.ExpandString => RegistryValue.ExpandString(name, data as string ?? ""),
-            RegistryValueKind.MultiString => RegistryValue.MultiString(name, data as string[] ?? []),
-            RegistryValueKind.DWord => RegistryValue.DWord(name, data is int number ? number : 0),
-            RegistryValueKind.QWord => RegistryValue.QWord(name, data is long number ? number : 0),
-            RegistryValueKind.Binary => RegistryValue.Binary(name, data as byte[] ?? []),
-            _ => new RegistryValue { Name = name, Kind = RegistryKind.None, Bytes = data as byte[] ?? [] },
-        };
     }
+
+    /// <summary>The type number and the bytes of a value (RegQueryValueEx); null when it is missing. A value that grows meanwhile is read again.</summary>
+    private static RegistryValue? ReadRaw(SafeRegistryHandle key, string name)
+    {
+        var size = 0;
+        var result = RegQueryValueEx(key, name, IntPtr.Zero, out _, null, ref size);
+        for (var attempt = 0; attempt < 4 && result is ErrorSuccess or ErrorMoreData; attempt++)
+        {
+            var buffer = new byte[size];
+            var length = size;
+            result = RegQueryValueEx(key, name, IntPtr.Zero, out var type, buffer, ref length);
+            if (result == ErrorSuccess)
+            {
+                var bytes = buffer[..Math.Min(length, buffer.Length)];
+                return type == 0 ? new RegistryValue { Name = name, Kind = RegistryKind.None, Bytes = bytes } : RegistryValue.Raw(name, type, bytes);
+            }
+
+            size = length;
+        }
+
+        return result == ErrorFileNotFound ? null : throw new IOException(new Win32Exception(result).Message);
+    }
+
+    /// <summary>Writes a value of any type number with its bytes (RegSetValueEx).</summary>
+    private static void WriteRaw(RegistryKey key, string name, int type, byte[] bytes)
+    {
+        var result = RegSetValueEx(key.Handle, name, 0, type, bytes, bytes.Length);
+        if (result == ErrorSuccess)
+        {
+            return;
+        }
+
+        var message = new Win32Exception(result).Message;
+        throw result == ErrorAccessDenied ? new UnauthorizedAccessException(message) : new IOException(message);
+    }
+
+#pragma warning disable SYSLIB1054 // two plain calls of the registry, like the other calls of Windows here
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegQueryValueExW")]
+    private static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved, out int type, byte[]? data, ref int size);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegSetValueExW")]
+    private static extern int RegSetValueEx(SafeRegistryHandle key, string name, int reserved, int type, byte[] data, int size);
+#pragma warning restore SYSLIB1054
 
     private static RegistryKey? Open(string key, bool writable)
     {

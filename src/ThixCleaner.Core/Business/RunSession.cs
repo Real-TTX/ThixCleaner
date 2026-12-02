@@ -1225,6 +1225,7 @@ public sealed class RunSession
 
     private static string ReasonOf(Exception exception) => exception switch
     {
+        IncompleteSnapshotException => exception.Message,
         UnauthorizedAccessException or System.Security.SecurityException => "Administratorrechte nötig.",
         FileNotFoundException or DirectoryNotFoundException => "Nicht mehr vorhanden.",
         _ => $"In Verwendung oder gesperrt – übersprungen ({Shorten(exception.Message)}).",

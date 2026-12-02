@@ -23,9 +23,18 @@ internal static class Program
             return job + 2 < args.Length ? ElevationService.ExecuteJobFile(args[job + 1], args[job + 2]) : 2;
         }
 
-        // First of all: no error ends ThixCleaner without a report (and on Windows a message box).
+        // First of all: no error ends ThixCleaner without a report (and on Windows a message box). The command line has its own: stderr, its log,
+        // exit code 1 – never the window's problem report.
         var isSnapshot = args.Contains(Snapshot.Argument);
-        ProblemReports.Install(showMessageBox: !args.Contains(SelfTest.Argument) && !isSnapshot && !CleanCommand.IsRequested(args));
+        var isCommandLine = CleanCommand.IsRequested(args);
+        if (isCommandLine)
+        {
+            CleanCommand.InstallCrashHandling(args, CleanCommand.ConsoleError);
+        }
+        else
+        {
+            ProblemReports.Install(showMessageBox: !args.Contains(SelfTest.Argument) && !isSnapshot);
+        }
 
         // The self test and the snapshots work in a fresh folder of their own (before anything reads the data folder).
         if (args.Contains(SelfTest.Argument) || isSnapshot)
@@ -50,9 +59,10 @@ internal static class Program
         }
 
         // "--clean [profile]" and "--health-check": the cleaning without a window (on the demo computer with THIXCLEANER_DEMO)
-        if (CleanCommand.IsRequested(args))
+        if (isCommandLine)
         {
             var output = CleanCommand.ConsoleOutput();
+            var error = CleanCommand.ConsoleError();
             if (Machine.DemoRequested() is { } demoMachine)
             {
                 Machine.UseDemo(demoMachine);
@@ -65,7 +75,7 @@ internal static class Program
                 press.Cancel = true;
                 cancel.Cancel();
             };
-            return CleanCommand.Run(args, output, cancel.Token);
+            return CleanCommand.Run(args, output, error, cancel.Token);
         }
 
         // The snapshots draw the windows headless: no screen, no tray, no shortcut, no single-instance check.

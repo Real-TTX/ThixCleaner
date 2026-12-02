@@ -56,7 +56,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   swapped for a link leads nowhere), `BackupTests` (every SafetyGuard rule – also device paths, local admin shares and links above a chosen
   folder –, the backup modes, the limit and the pre-check (a folder backed up while the limit lasts, as the plan said), pruning (a failed
   release never releases newer backups), deleting a backup, registry in a run and back (a value or key written again since is never
-  overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed), the elevated job file (only
+  overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed; the kinds .NET cannot read raw
+  into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed), the elevated job file (only
   the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
   macOS it gives back only the folders it made), an interrupted run (a folder removed half way is in the run and comes back), empty folders
   into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
@@ -74,7 +75,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   Firefox history without its bookmarks on real SQLite files in a sandbox (the revert merges the rows into the database as it is now: a
   new bookmark stays, a left -wal refuses), profile runs with own folders, only the chosen findings, the
   health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
-  start is tried once per due moment), the command line, releasing
+  start is tried once per due moment), the command line (an unexpected error to stderr and its log, exit code 1, never a problem report of
+  the window), releasing
   the backups, the $I formats; two CleanerTrees on one window, the clean page and the overview on both demos light and dark, the overview's
   promise by backup mode without the question, the confirmation's "Alles" only when nothing is final),
   `HistoryTests` (the history of both demos: filters Art / Gerät / Sicherung, search, order, pages; a whole run and checked items put back
@@ -89,7 +91,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   every item checked again, Spotlight (nothing when it cannot answer), ForBundle (never the data of another installed edition or copy), the
   page, RequireBackup over the limit), `StartupTests` (StartupApproved like Task Manager, disable / enable / delete and their revert,
   BackupMode None and RequireBackup, a real shortcut of the startup folder, HKLM through the helper, forged entries refused, ThixCleaner's
-  own autostart only shown, schtasks with German and English headers in the console's code page, command lines, LaunchAgents with
+  own autostart only shown, schtasks with German and English headers in the console's code page, the startup tasks of packaged apps
+  (Get-AppxPackage + manifests, the five states and the manifest's default, only `State` written and back, a policy read only, never deleted,
+  forged tasks refused), command lines, LaunchAgents with
   bootout / bootstrap, login items through osascript and the Automation hint of a refused Apple event, the page and its way back after
   "Löschen"),
   `ProgramTests` (uninstall entries of both views, an orphaned entry into the backup and back, DisableUninstall and the protected ones, the
@@ -103,8 +107,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   removal → backup → revert, a changed file or one without its other copy stays, a macOS package never entered, the same folder under two
   names is one folder and a file is never its own other copy, both demo computers, the page).
   `ReadOnlyEndToEndTests` is **opt-in** (`THIXCLEANER_E2E_READONLY=1`, Windows; without it the test returns at once): the read-only
-  analyses against THIS computer – every cleaner of the catalog, the health check, the registry scan, the startup list with the real
-  `schtasks /query`, the programs, the real `winget upgrade` listing parsed, the disk analysis of %TEMP% – behind guards that refuse every
+  analyses against THIS computer – every cleaner of the catalog, the health check, the registry scan, the value kinds .NET cannot read
+  (HARDWARE\DESCRIPTION\System), the startup list with the real `schtasks /query` and the Get-AppxPackage listing (every task Windows keeps a
+  state for is listed), the programs, the real `winget upgrade` listing parsed, the disk analysis of %TEMP% – behind guards that refuse every
   file write outside the test's data folder, every registry write, every elevated start and every other command, with a before/after
   snapshot of what a clean would take; `THIXCLEANER_E2E_REPORT=<file>` also writes the summary there. Never turn a guard off.
   `THIXCLEANER_SCREENSHOTS=<folder>` keeps the screenshots. One test file per area.
@@ -129,7 +134,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - `ThixCleaner --clean [profile]` cleans headless (`CleanCommand`; exit code 0, 1 errors – also when another ThixCleaner process cleans
   right now (`BackupService.IsAnyRunActive`, the run's `running.lock`) –, 2 arguments or profile, 3 cancelled, also by Ctrl+C; it runs the
   housekeeping of the backups first) and
-  `ThixCleaner --health-check` prints the four areas of the health check; with `THIXCLEANER_DEMO=1` on the demo computer. On Windows the
+  `ThixCleaner --health-check` prints the four areas of the health check; with `THIXCLEANER_DEMO=1` on the demo computer. Both have their
+  own crash handling (`CleanCommand.InstallCrashHandling` instead of `ProblemReports.Install`): an unexpected error goes to stderr and into
+  `logs/command-line-yyyyMMdd.log`, exit code 1. On Windows the
   output appears in cmd / PowerShell or when redirected to a file or pipe (not under `dotnet run` in Git Bash / mintty).
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
   Copy it again with `node ../MatCloud/tools/contract-copy.js src/ThixCleaner.Core`; `UiTests.The_copy_of_the_MatCloud_contract_is_unchanged`
@@ -151,13 +158,14 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          Machine (static: Files, Registry, Processes, Commands, Paths, Platform, IsElevated, ComputerName, IsDemo, BackupFolder;
                          UseThisComputer / UseDemo / Use) + MachineContext (ThisComputer, InMemory), OsPlatform, MachinePath + Wildcard (paths of
                          both systems), IFileSystem + FileEntry + DriveSpace (PhysicalFileSystem + VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
-                         RegistryPath + RegistrySnapshots (WindowsRegistry, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
+                         RegistryPath + RegistrySnapshots + IncompleteSnapshotException (WindowsRegistry: the kinds .NET cannot read raw through
+                         RegQueryValueEx / RegSetValueEx, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
                          .History; DemoBuilder, DemoHistory, DemoBrowserData: real SQLite cookie/history databases; one seed file per area:
                          .Clean (SeedClean: Brave, Vivaldi, Opera, Opera GX with their Mac apps, sessions, Yarn, Teams/Discord/VS Code on the Mac,
                          recent items, the Thix apps on the Mac, ipconfig / cmd / dscacheutil / killall answer), .Registry (SeedRegistry,
                          SeedLeftovers), .Startup (SeedStartup, SeedPrograms, SeedUpdates: real .lnk shortcuts, schtasks, winget, brew, mas,
-                         osascript answers, the Mac apps with their data), .Disk (SeedDisk: big files of every category, a game in Program Files
+                         osascript answers, the packaged apps of Get-AppxPackage with their manifests and states, the Mac apps with their data), .Disk (SeedDisk: big files of every category, a game in Program Files
                          (x86), pagefile / hiberfil as system files in use, an unreadable folder, a junction / symlink; SeedDuplicates))
   Models/                CleanerEntity (Id, CreateDate, UpdateDate, SyncState, SortName() – the base of every own row), CleanerDefinition (+ FileRule,
                          Category, Risk, Revertibility, CleanerAction, CleanerGroup, CleanerCategory), CleanProfile (+ IncludeFolder, Schedule,
@@ -169,7 +177,7 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          Spared, Find), ScanProgress, CleanOptions, CleanPreview, CleanResult, RecycleBinItemData, HealthReport + HealthSection +
                          HealthArea + HealthState, DueRun, SmartCleaningResult), RegistryIssue (+ RegistryIssueType, RegistryFix), AppLeftover
                          (LeftoverArea, LeftoverItem, LeftoverGroup), StartupEntry (+ StartupSource, InstallScope, StartupState, StartupImpact,
-                         StartupList, StartupSummary, StartupItemData, ChangeResult), InstalledProgram (+ ProgramLeftover), SoftwareUpdate
+                         PackagedTaskState, StartupList, StartupSummary, StartupItemData, ChangeResult), InstalledProgram (+ ProgramLeftover), SoftwareUpdate
                          (UpdateTool, OutdatedProgram, UpdateToolState, UpdateCheck), DiskAnalysis (FileCategory, DiskScanProgress, CategoryUsage,
                          DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
                          DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
@@ -191,7 +199,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          cookies/history, Firefox moz_cookies and places.sqlite without its bookmarks, Safari History.db; a database with
                          -wal/-journal is left alone), HealthCheckService (privacy + space; + .Checks: speed = StartupService's entries, security =
                          the outdated programs of the last search of SoftwareUpdateService – it never searches itself; CleanAllAsync = the safe
-                         part), ScheduleService (LastDue, NextDue, IsDue, DueRuns, SmartCheck), CleanCommand (--clean [profile], --health-check).
+                         part), ScheduleService (LastDue, NextDue, IsDue, DueRuns, SmartCheck), CleanCommand (--clean [profile], --health-check;
+                         its own crash handling: stderr + ProblemReports.WriteCommandLineError, exit code 1).
                          Registry and leftovers: RegistryScanService (the seven kinds of problems, careful by rule, Recheck before a fix, CleanerIdOf
                          "registry.*"), RegistryFixService (Plan, NeedingElevation, FixAsync: one RunSession RunKind.Registry, HKLM / all-users Start
                          menu as one elevated job, policies DisableRegistryCleaner + DisableUninstall; RevertAsync), ProgramPaths (TargetState
@@ -202,10 +211,11 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          helper / same vendor, Spotlight via mdfind, nothing when Spotlight cannot answer), RunRevert (revert a whole run, the rest
                          through the helper).
                          Startup, programs, updates: StartupService (+ .Mac: LaunchAgents, login items; the way back of a login item is registered by
-                         a module initializer), ProgramService (uninstall entries / app bundles + their leftovers), SoftwareUpdateService (winget,
-                         brew, mas; the last check kept in software-updates.json of the data folder), parsers WingetOutput, BrewOutput (+ MasOutput),
-                         ScheduledTaskOutput (schtasks CSV, localized headers), ShortcutFile (.lnk read/build), Plist (XML; binary via plutil),
-                         WindowsCommand (split / expand / program path).
+                         a module initializer; + .Packaged: the startup tasks of packaged apps, only their value "State" switched), ProgramService
+                         (uninstall entries / app bundles + their leftovers), SoftwareUpdateService (winget, brew, mas; the last check kept in
+                         software-updates.json of the data folder), parsers WingetOutput, BrewOutput (+ MasOutput), ScheduledTaskOutput (schtasks
+                         CSV, localized headers), AppPackages (the Get-AppxPackage listing as JSON, the StartupTask of an AppxManifest.xml),
+                         ShortcutFile (.lnk read/build), Plist (XML; binary via plutil), WindowsCommand (split / expand / program path).
                          Disk: DiskAnalyzerService (Drives, LabelOf, CheckFolder, CategoryOf, Scan: own folder walk with progress/cancel, links
                          counted never entered, unreadable counted, other volumes below "/" left out; RemovalRefusal, PlanRemoval, Remove = one
                          RunSession of kind DiskCleanup with the scanned root as allowed area, AfterRemoval/AfterRevert, ShowInFolder),
@@ -216,8 +226,10 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          ClientUpdateDate, SyncState + the audit columns; tombstones for the cloud; RunItem with real columns, local only; Json and
                          ReadableJson), GermanText (sizes, counts, dates of the business layer's texts), SettingsStore, TokenStore (DPAPI /
                          Keychain), CloudClient, ProcessRunner, AppPaths (data, cleaner.db, settings.json, backups/, updates/, logs/), AppInfo
-                         (version, channel, CloudAppId), AppClock, Log, ProblemReports, RunLock (running.lock: a run alive in another process)
-  Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper), Mac/ObjC, Mac/MacTrash
+                         (version, channel, CloudAppId), AppClock, Log, ProblemReports (+ the log of the command line, never shown by the window),
+                         RunLock (running.lock: a run alive in another process)
+  Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper),
+                         Windows/PackageResources ("ms-resource:" names of packaged apps), Mac/ObjC, Mac/MacTrash
 src/ThixCleaner          (Avalonia app)
   App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
                          Program handles --elevated-job, --clean and --health-check before Avalonia

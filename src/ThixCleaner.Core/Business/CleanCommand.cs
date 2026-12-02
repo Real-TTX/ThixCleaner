@@ -12,6 +12,10 @@ namespace ThixCleaner.Core.Business;
 ///    3 cancelled.
 ///  - "ThixCleaner --health-check" prints the four areas of the health check (nothing is changed). Exit code 0.
 /// Program.Main hands the arguments here (THIXCLEANER_DEMO works on the demo computer).
+///
+/// An unexpected error is the command line's own (<see cref="ReportCrash"/>, also for an error on another thread: <see cref="InstallCrashHandling"/>):
+/// it goes to stderr and into the log of the command line in the data folder (logs/command-line-yyyyMMdd.log; a run that was cleaning writes it into
+/// its protocol and ends "mit Fehlern"), the exit code is 1 – never the window's problem report, which would show it at the next start of the window.
 /// </summary>
 public static class CleanCommand
 {
@@ -19,10 +23,18 @@ public static class CleanCommand
 
     public const string HealthCheckArgument = "--health-check";
 
+    /// <summary>The exit code of an error (also an unexpected one).</summary>
+    public const int ErrorExitCode = 1;
+
+    private static int _crashHandling;
+
     public static bool IsRequested(IReadOnlyList<string> args) => args.Contains(CleanArgument) || args.Contains(HealthCheckArgument);
 
-    /// <summary>Runs the command and writes what happened to <paramref name="output"/>; the exit code comes back.</summary>
-    public static int Run(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken = default)
+    /// <summary>Runs the command and writes what happened to <paramref name="output"/>; the exit code comes back. Errors go to <paramref name="output"/>.</summary>
+    public static int Run(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken = default) => Run(args, output, output, cancellationToken);
+
+    /// <summary>Runs the command: what happened to <paramref name="output"/>, an unexpected error to <paramref name="error"/> (stderr); the exit code comes back.</summary>
+    public static int Run(IReadOnlyList<string> args, TextWriter output, TextWriter error, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -38,6 +50,55 @@ public static class CleanCommand
             output.WriteLine("Abgebrochen.");
             return 3;
         }
+        catch (Exception exception)
+        {
+            return ReportCrash(exception, args, error);
+        }
+    }
+
+    /// <summary>
+    /// From now on an error on any thread of the command line ends it like <see cref="ReportCrash"/> (stderr, the log of the command line, exit code 1)
+    /// – instead of the window's problem report. Program.Main calls it first for "--clean" and "--health-check".
+    /// </summary>
+    public static void InstallCrashHandling(IReadOnlyList<string> args, Func<TextWriter> error)
+    {
+        if (Interlocked.Exchange(ref _crashHandling, 1) == 1)
+        {
+            return;
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            var exception = e.ExceptionObject as Exception ?? new InvalidOperationException(e.ExceptionObject?.ToString() ?? "unknown error");
+            Environment.Exit(ReportCrash(exception, args, error()));
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Error("Unobserved task error (command line)", e.Exception);
+            e.SetObserved();
+        };
+    }
+
+    /// <summary>
+    /// An unexpected error of the command line: the message to <paramref name="error"/>, the whole error (with its stack) into the log of the command
+    /// line and the app's log; the exit code is <see cref="ErrorExitCode"/>.
+    /// </summary>
+    public static int ReportCrash(Exception exception, IReadOnlyList<string> args, TextWriter error)
+    {
+        Log.Error($"The command line ({string.Join(' ', args)}) ended by an unexpected error", exception);
+        var logFile = ProblemReports.WriteCommandLineError(exception, $"{string.Join(' ', args)} – Exit-Code {ErrorExitCode}");
+        try
+        {
+            error.WriteLine($"Unerwarteter Fehler: {exception.GetType().Name}: {exception.Message.Trim()}");
+            error.WriteLine(logFile is null ? "Der Fehler steht im Protokoll von ThixCleaner." : $"Die Einzelheiten stehen in {logFile}.");
+            error.Flush();
+        }
+        catch (Exception writing) when (writing is IOException or ObjectDisposedException)
+        {
+            // stderr is gone (a closed pipe): the log keeps the error
+        }
+
+        return ErrorExitCode;
     }
 
     /// <summary>
@@ -54,6 +115,19 @@ public static class CleanCommand
         return Console.IsOutputRedirected
             ? new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true }
             : Console.Out;
+    }
+
+    /// <summary>Where the command writes its errors (stderr), the same way as <see cref="ConsoleOutput"/>: into a file or a pipe as UTF-8.</summary>
+    public static TextWriter ConsoleError()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            _ = AttachConsole(-1);
+        }
+
+        return Console.IsErrorRedirected
+            ? new StreamWriter(Console.OpenStandardError(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true }
+            : Console.Error;
     }
 
     private static int Clean(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken)

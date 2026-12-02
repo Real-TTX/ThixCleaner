@@ -5,13 +5,17 @@ namespace ThixCleaner;
 /// <summary>The words of "Autostart", "Programme" and "Software-Updates".</summary>
 internal static partial class Texts
 {
-    /// <summary>Where an entry comes from, short: "Registry (Benutzer)", "Autostart-Ordner (alle)", "Geplante Aufgabe", "LaunchAgent", "Anmeldeobjekt".</summary>
+    /// <summary>
+    /// Where an entry comes from, short: "Registry (Benutzer)", "Autostart-Ordner (alle)", "Geplante Aufgabe", "App-Paket", "LaunchAgent",
+    /// "Anmeldeobjekt".
+    /// </summary>
     public static string SourceOf(StartupEntry entry) => entry.Source switch
     {
         StartupSource.Run => entry.Scope == InstallScope.User ? "Registry (Benutzer)" : entry.Is32Bit ? "Registry (alle, 32 Bit)" : "Registry (alle)",
         StartupSource.RunOnce => entry.Scope == InstallScope.User ? "Einmalig (Benutzer)" : "Einmalig (alle)",
         StartupSource.StartupFolder => entry.Scope == InstallScope.User ? "Autostart-Ordner" : "Autostart-Ordner (alle)",
         StartupSource.ScheduledTask => "Geplante Aufgabe",
+        StartupSource.PackagedApp => "App-Paket",
         StartupSource.LaunchAgent => entry.Scope == InstallScope.User ? "LaunchAgent" : "LaunchAgent (alle)",
         StartupSource.LaunchDaemon => "LaunchDaemon",
         _ => "Anmeldeobjekt",
@@ -34,12 +38,23 @@ internal static partial class Texts
         StartupSource.Run or StartupSource.RunOnce => "registry",
         StartupSource.StartupFolder => "folder",
         StartupSource.ScheduledTask => "clock",
+        StartupSource.PackagedApp => "box",
         StartupSource.LaunchAgent => "rocket",
         StartupSource.LaunchDaemon => "server",
         _ => "login",
     };
 
     public static string Of(StartupState state) => state == StartupState.Enabled ? "Aktiviert" : "Deaktiviert";
+
+    /// <summary>The state of a packaged app's startup task as Windows keeps it.</summary>
+    public static string Of(PackagedTaskState state) => state switch
+    {
+        PackagedTaskState.Enabled => "Aktiviert",
+        PackagedTaskState.DisabledByUser => "Deaktiviert (vom Benutzer)",
+        PackagedTaskState.DisabledByPolicy => "Deaktiviert durch eine Richtlinie",
+        PackagedTaskState.EnabledByPolicy => "Aktiviert durch eine Richtlinie",
+        _ => "Deaktiviert (wie die App es mitbringt oder selbst ausgeschaltet hat)",
+    };
 
     public static string Of(StartupImpact impact) => impact switch
     {

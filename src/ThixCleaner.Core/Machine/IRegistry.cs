@@ -13,11 +13,19 @@ public enum RegistryKind
     DWord,
     QWord,
     Binary,
+
+    /// <summary>
+    /// A kind .NET cannot read, kept as it is stored: its type number (<see cref="RegistryValue.RawType"/>) and its bytes – REG_DWORD_BIG_ENDIAN (5),
+    /// REG_LINK (6), REG_RESOURCE_LIST (8), REG_FULL_RESOURCE_DESCRIPTOR (9), REG_RESOURCE_REQUIREMENTS_LIST (10), any other number, and a DWORD or
+    /// QWORD whose data has not the size of one.
+    /// </summary>
+    Raw,
 }
 
 /// <summary>
 /// A registry value with its data – JSON-friendly (the journal of a run and the job of the elevated helper carry it): text for String and
-/// ExpandString (never expanded), lines for MultiString, a number for DWord (32 bit, as written) and QWord, bytes for Binary and None.
+/// ExpandString (never expanded), lines for MultiString, a number for DWord (32 bit, as written) and QWord, bytes for Binary and None, the type
+/// number and the bytes for Raw.
 /// </summary>
 public sealed record RegistryValue
 {
@@ -34,6 +42,9 @@ public sealed record RegistryValue
 
     public byte[]? Bytes { get; init; }
 
+    /// <summary>The type number of a <see cref="RegistryKind.Raw"/> value as the registry stores it (REG_LINK = 6 …).</summary>
+    public int? RawType { get; init; }
+
     public static RegistryValue String(string name, string text) => new() { Name = name, Kind = RegistryKind.String, Text = text };
 
     public static RegistryValue ExpandString(string name, string text) => new() { Name = name, Kind = RegistryKind.ExpandString, Text = text };
@@ -45,6 +56,9 @@ public sealed record RegistryValue
     public static RegistryValue QWord(string name, long number) => new() { Name = name, Kind = RegistryKind.QWord, Number = number };
 
     public static RegistryValue Binary(string name, params byte[] bytes) => new() { Name = name, Kind = RegistryKind.Binary, Bytes = bytes };
+
+    /// <summary>A value of a kind .NET cannot read: the type number and the bytes as stored.</summary>
+    public static RegistryValue Raw(string name, int type, params byte[] bytes) => new() { Name = name, Kind = RegistryKind.Raw, RawType = type, Bytes = bytes };
 
     /// <summary>The data as text for a list or a message ("C:\Program Files\…", "0x00000001", "02 00 00 00 …").</summary>
     public string DisplayData => Kind switch
@@ -93,8 +107,11 @@ public interface IRegistry
     /// <summary>The names of the sub keys (nothing when the key is missing).</summary>
     IReadOnlyList<string> SubKeyNames(string key);
 
-    /// <summary>The values of the key (nothing when the key is missing).</summary>
+    /// <summary>The values of the key (nothing when the key is missing; a value that cannot be read is left out – <see cref="ValueNames"/> still names it).</summary>
     IReadOnlyList<RegistryValue> Values(string key);
+
+    /// <summary>The names of every value of the key, also of one that cannot be read (nothing when the key is missing).</summary>
+    IReadOnlyList<string> ValueNames(string key);
 
     RegistryValue? GetValue(string key, string name);
 
@@ -190,10 +207,19 @@ public static class RegistryPath
     }
 }
 
+/// <summary>
+/// A key could not be taken whole: a value of it (or of a sub key) could not be read. A key is never removed without a full snapshot, so
+/// <see cref="Business.RunSession.RemoveRegistryKey"/> leaves it with this reason.
+/// </summary>
+public sealed class IncompleteSnapshotException(string message) : IOException(message);
+
 /// <summary>Snapshots of keys and the .reg file of a backup ("Windows Registry Editor Version 5.00", for a manual restore with regedit).</summary>
 public static class RegistrySnapshots
 {
-    /// <summary>The key with everything in it (null when it is missing).</summary>
+    /// <summary>
+    /// The key with everything in it (null when it is missing). Every value must come along – also the kinds .NET cannot read (<see cref="RegistryKind.Raw"/>);
+    /// a value that cannot be read at all throws <see cref="IncompleteSnapshotException"/>.
+    /// </summary>
     public static RegistryKeySnapshot? Take(IRegistry registry, string key)
     {
         if (!registry.KeyExists(key))
@@ -202,10 +228,19 @@ public static class RegistrySnapshots
         }
 
         var normalized = Canonical(registry, key);
+        var values = registry.Values(normalized);
+        var missing = registry.ValueNames(normalized).FirstOrDefault(name => !values.Any(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
+        if (missing is not null)
+        {
+            throw new IncompleteSnapshotException(
+                $"Der Wert „{(missing.Length == 0 ? "(Standard)" : missing)}“ in {normalized} lässt sich nicht lesen und damit nicht sichern – ohne vollständige " +
+                "Sicherung wird der Schlüssel nicht entfernt.");
+        }
+
         return new RegistryKeySnapshot
         {
             Key = normalized,
-            Values = [.. registry.Values(normalized)],
+            Values = [.. values],
             SubKeys = [.. registry.SubKeyNames(normalized).Select(name => Take(registry, RegistryPath.Combine(normalized, name))).OfType<RegistryKeySnapshot>()],
         };
     }
@@ -237,6 +272,7 @@ public static class RegistrySnapshots
 
         return first.Name.Equals(second.Name, StringComparison.OrdinalIgnoreCase)
                && first.Kind == second.Kind
+               && first.RawType == second.RawType
                && string.Equals(first.Text, second.Text, StringComparison.Ordinal)
                && first.Number == second.Number
                && (first.Lines ?? []).SequenceEqual(second.Lines ?? [], StringComparer.Ordinal)
@@ -313,6 +349,8 @@ public static class RegistrySnapshots
             RegistryKind.ExpandString => Hex("hex(2)", Encoding.Unicode.GetBytes((value.Text ?? "") + "\0")),
             RegistryKind.MultiString => Hex("hex(7)", Encoding.Unicode.GetBytes(string.Concat((value.Lines ?? []).Select(line => line + "\0")) + "\0")),
             RegistryKind.Binary => Hex("hex", value.Bytes ?? []),
+            // regedit's way for every other kind: its type number in hex – hex(5) big endian, hex(6) link, hex(8) / hex(9) / hex(a) resources
+            RegistryKind.Raw => Hex($"hex({value.RawType ?? 0:x})", value.Bytes ?? []),
             _ => Hex("hex(0)", value.Bytes ?? []),
         };
         text.Append(name).Append('=').Append(data).Append("\r\n");

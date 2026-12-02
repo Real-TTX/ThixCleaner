@@ -24,7 +24,7 @@ public sealed class StartupPage : UserControl, IPage
 
     public const string EmptyText = "Keine Autostart-Einträge gefunden.";
 
-    private static readonly string[] WindowsSources = ["Alle Quellen", "Registry", "Autostart-Ordner", "Geplante Aufgaben"];
+    private static readonly string[] WindowsSources = ["Alle Quellen", "Registry", "Autostart-Ordner", "Geplante Aufgaben", "App-Pakete"];
     private static readonly string[] MacSources = ["Alle Quellen", "Anmeldeobjekte", "LaunchAgents", "LaunchDaemons"];
     private static readonly string[] States = ["Alle Zustände", "Aktiviert", "Deaktiviert", "Programm fehlt", "Hohe Auswirkung"];
     private static readonly string[] Sorts = ["Nach Name", "Nach Status", "Nach Auswirkung", "Nach Quelle"];
@@ -132,6 +132,9 @@ public sealed class StartupPage : UserControl, IPage
     public IReadOnlyList<StartupEntry> Entries => _entries;
 
     public DataTable Table => _table;
+
+    /// <summary>Search and the filter "Quelle" (tests).</summary>
+    public ListToolbar Toolbar => _toolbar;
 
     public StartupDetailView Detail => _detail;
 
@@ -260,6 +263,7 @@ public sealed class StartupPage : UserControl, IPage
             (1, false) => rows.Where(entry => entry.Source is StartupSource.Run or StartupSource.RunOnce),
             (2, false) => rows.Where(entry => entry.Source == StartupSource.StartupFolder),
             (3, false) => rows.Where(entry => entry.Source == StartupSource.ScheduledTask),
+            (4, false) => rows.Where(entry => entry.Source == StartupSource.PackagedApp),
             (1, true) => rows.Where(entry => entry.Source == StartupSource.LoginItem),
             (2, true) => rows.Where(entry => entry.Source == StartupSource.LaunchAgent),
             (3, true) => rows.Where(entry => entry.Source == StartupSource.LaunchDaemon),

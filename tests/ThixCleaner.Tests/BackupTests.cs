@@ -331,6 +331,75 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void Value_kinds_NET_cannot_read_go_raw_into_the_snapshot_registry_reg_and_back_and_a_key_that_cannot_be_read_whole_stays()
+    {
+        const string driver = @"HKCU\Software\OldVendor\Driver";
+        RegistryValue[] raw =
+        [
+            RegistryValue.Raw("BigEndian", 5, 0, 0, 0, 42),
+            RegistryValue.Raw("Link", 6, [.. System.Text.Encoding.Unicode.GetBytes(@"\Registry\Machine\Software\OldVendor")]),
+            RegistryValue.Raw("Resources", 8, 1, 0, 0, 0, 2, 0),
+            RegistryValue.Raw("Descriptor", 9, 5, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4),
+            RegistryValue.Raw("Requirements", 10, 0x20, 0, 0, 0),
+            RegistryValue.Raw("ShortDWord", 4, 7, 0),
+            new RegistryValue { Name = "Nothing", Kind = RegistryKind.None, Bytes = [9] },
+        ];
+        foreach (var seeded in raw)
+        {
+            Registry.Seed(driver, seeded);
+        }
+
+        Registry.Seed(driver + @"\Parameters", RegistryValue.Raw("Interrupts", 9, 0xAB, 0xCD));
+        Registry.Seed(@"HKCU\Software\OldVendor\Single", RegistryValue.Raw("Configuration Data", 9, 1, 2, 3));
+
+        var session = BackupService.BeginRun(new RunStart(RunKind.Registry));
+        var key = session.RemoveRegistryKey(driver, new ItemOptions { CleanerId = "registry.test" });
+        var value = session.RemoveRegistryValue(@"HKCU\Software\OldVendor\Single", "Configuration Data", new ItemOptions { CleanerId = "registry.test" });
+        var done = session.Complete();
+
+        Assert.True(key is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true });
+        Assert.True(value is { Outcome: RunItemOutcome.Removed, BackedUp: true, Revertible: true });
+        Assert.False(Registry.KeyExists(driver));
+        var reg = TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(done)!, "registry.reg"));
+        Assert.Contains("\"BigEndian\"=hex(5):00,00,00,2a", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Link\"=hex(6):5c,00,52,00", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Resources\"=hex(8):01,00,00,00,02,00", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Descriptor\"=hex(9):05,00", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Requirements\"=hex(a):20,00,00,00", reg, StringComparison.Ordinal);
+        Assert.Contains("\"ShortDWord\"=hex(4):07,00", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Nothing\"=hex(0):09", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Interrupts\"=hex(9):ab,cd", reg, StringComparison.Ordinal);
+        Assert.Contains("\"Configuration Data\"=hex(9):01,02,03", reg, StringComparison.Ordinal);
+
+        // the journal keeps them (type number and bytes), the revert writes each back as it was
+        var result = RevertService.RevertRun(done.Id);
+        Assert.Equal(2, result.Restored);
+        foreach (var expected in raw)
+        {
+            Assert.True(RegistrySnapshots.SameData(expected, Registry.GetValue(driver, expected.Name)), expected.Name);
+        }
+
+        Assert.Equal(9, Registry.GetValue(driver + @"\Parameters", "Interrupts")!.RawType);
+        Assert.True(RegistrySnapshots.SameData(RegistryValue.Raw("Configuration Data", 9, 1, 2, 3), Registry.GetValue(@"HKCU\Software\OldVendor\Single", "Configuration Data")));
+        Assert.False(RegistrySnapshots.SameData(RegistryValue.Raw("x", 8, 1), RegistryValue.Raw("x", 9, 1))); // the type counts
+
+        // a value the key names but that cannot be read: never removed without a full snapshot – also when it lies in a sub key
+        const string broken = @"HKCU\Software\OldVendor\Broken";
+        Registry.Seed(broken, RegistryValue.String("Path", @"C:\OldVendor"));
+        Registry.SeedUnreadable(broken + @"\Deep", "Mystery");
+        Assert.Throws<IncompleteSnapshotException>(() => RegistrySnapshots.Take(Registry, broken));
+        var refusing = BackupService.BeginRun(new RunStart(RunKind.Registry));
+        var refused = refusing.RemoveRegistryKey(broken);
+        refusing.Complete();
+        Assert.Equal(RunItemOutcome.Skipped, refused.Outcome);
+        Assert.Contains("„Mystery“", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("nicht entfernt", refused.Message, StringComparison.Ordinal);
+        Assert.True(Registry.KeyExists(broken + @"\Deep"));
+        Assert.Equal(@"C:\OldVendor", Registry.GetValue(broken, "Path")!.Text);
+        Assert.Contains("Mystery", Registry.ValueNames(broken + @"\Deep"));
+    }
+
+    [Fact]
     public async Task The_elevated_helper_runs_its_job_file_into_the_same_backup_and_the_run_takes_its_items()
     {
         var windowsTemp = Machine.Paths[KnownFolder.WindowsTemp]!;

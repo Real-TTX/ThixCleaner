@@ -62,9 +62,11 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   installierten Apps (auch nicht außerhalb von „Programme“ – Spotlight wird gefragt) oder von ThixCleaner selbst; alles kommt zuerst in die
   Sicherung.
 - **Autostart**: alles, was beim Anmelden mitstartet – Registry (Run, RunOnce, auch 32 Bit), Autostart-Ordner, geplante Aufgaben (nur
-  Anzeige) unter Windows; LaunchAgents, LaunchDaemons (nur Anzeige) und Anmeldeobjekte unter macOS. Mit Herausgeber, ob das Programm noch da
-  ist, und einer geschätzten Startauswirkung. Deaktivieren wie im Task-Manager (StartupApproved), Löschen in die Sicherung – beides gleich
-  auf der Seite oder im Verlauf rückgängig machbar. Den eigenen Autostart von ThixCleaner zeigt die Seite nur an.
+  Anzeige) und die Apps aus Paketen (Microsoft Store, MSIX – das neue Teams, Xbox …) unter Windows; LaunchAgents, LaunchDaemons (nur Anzeige)
+  und Anmeldeobjekte unter macOS. Mit Herausgeber, ob das Programm noch da ist, und einer geschätzten Startauswirkung. Deaktivieren wie im
+  Task-Manager (StartupApproved, bei Apps aus Paketen ihr Zustand), Löschen in die Sicherung – beides gleich auf der Seite oder im Verlauf
+  rückgängig machbar. Den eigenen Autostart von ThixCleaner zeigt die Seite nur an; den einer App aus einem Paket löscht sie nie (er gehört zur
+  App), und was eine Richtlinie festlegt, bleibt so.
 - **Programme**: die installierten Programme mit Version, Herausgeber, Größe und Datum. „Deinstallieren“ startet unter Windows das
   Deinstallationsprogramm des Herstellers (endgültig); „Eintrag entfernen“ räumt verwaiste Einträge weg (rückgängig machbar). Unter macOS kommen
   die App und ihre Reste in ~/Library in die Sicherung – ganz oder gar nicht, und nie die Daten einer anderen installierten Ausgabe oder Kopie.
@@ -90,7 +92,9 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
   Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“.
 - **Kommandozeile:** `ThixCleaner --clean [Profil]` reinigt ohne Fenster (Exit-Code 0; 1 bei Fehlern oder wenn ThixCleaner gerade
-  anderswo reinigt; 2 Profil unbekannt; 3 abgebrochen, auch mit Strg+C), `ThixCleaner --health-check` gibt die Zustandsprüfung aus.
+  anderswo reinigt; 2 Profil unbekannt; 3 abgebrochen, auch mit Strg+C), `ThixCleaner --health-check` gibt die Zustandsprüfung aus. Ein
+  unerwarteter Fehler landet auf stderr und mit allen Einzelheiten in `logs/command-line-<Datum>.log` im Datenordner (Exit-Code 1) – nie als
+  Fehlerbericht im Fenster.
 
 Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, und der Verlauf zeigt auch die
 Reinigungen deiner anderen Geräte.
@@ -118,8 +122,8 @@ Nicht alles – deshalb steht es vor jeder Aktion dabei:
 | Dateien und Ordner (Temp, Caches, Protokolle, Absturzberichte, Miniaturansichten, Duplikate, App-Reste, alte Installer, Speicher) | ja | zurück aus der Sicherung |
 | Papierkorb geleert | ja (mit Sicherung) | der Inhalt kommt mit seinem ursprünglichen Ort in die Sicherung; unter Windows jeder Eintrag nur als Ganzes, auf dem Mac zurück in den Papierkorb |
 | Browser-Cookies (außer den behaltenen), Browser-Verlauf | ja | die Datenbank des Browsers wird vorher gesichert; beim Rückgängigmachen kommen die entfernten Einträge zurück in die Datenbank, wie sie jetzt ist – Neues von seither bleibt (nur bei geschlossenem Browser) |
-| Registry-Werte und -Schlüssel (Windows) | ja | Schnappschuss und `.reg` vor dem Löschen, werden zurückgeschrieben – außer ein Programm hat dort seitdem neu geschrieben |
-| Autostart-Eintrag deaktiviert oder gelöscht | ja | Windows: der `StartupApproved`-Wert bzw. der Registry-Wert wird gesichert; macOS: die LaunchAgent-Datei kommt in die Sicherung, Anmeldeobjekte werden wieder hinzugefügt – deaktiviert bleibt es auf dem Mac nur, solange die Sicherung lebt |
+| Registry-Werte und -Schlüssel (Windows) | ja | Schnappschuss und `.reg` vor dem Löschen (jede Art von Wert, auch Verknüpfungen und Ressourcenlisten), werden zurückgeschrieben – außer ein Programm hat dort seitdem neu geschrieben; ein Schlüssel mit einem Wert, der sich nicht lesen lässt, wird gar nicht erst entfernt |
+| Autostart-Eintrag deaktiviert oder gelöscht | ja | Windows: der `StartupApproved`-Wert bzw. der Registry-Wert (bei Apps aus Paketen ihr Wert „State“) wird gesichert; macOS: die LaunchAgent-Datei kommt in die Sicherung, Anmeldeobjekte werden wieder hinzugefügt – deaktiviert bleibt es auf dem Mac nur, solange die Sicherung lebt |
 | macOS-App deinstalliert (App und ihre Reste) | ja | App und Reste kommen in die Sicherung |
 | Windows-Programm mit seinem eigenen Deinstallationsprogramm entfernt | nein | das Deinstallationsprogramm des Herstellers lässt sich nicht umkehren |
 | Software-Update installiert (winget, Homebrew, App Store) | nein | kein Downgrade |
@@ -202,7 +206,8 @@ dotnet run --project src/ThixCleaner
   `publish\ThixCleaner.exe --self-test bericht.txt` selbst.
 - Die Bilder für README und Doku: `dotnet run --project src/ThixCleaner -- --snapshot docs/images`.
 - Die Tests reinigen nie etwas auf deinem Computer: sie arbeiten in temporären Ordnern und im Speicher. Nur der freiwillige Lesetest
-  (`THIXCLEANER_E2E_READONLY=1`, Windows) liest diesen Computer – alle Analysen, Registry, Autostart, Programme, die Liste von winget –
+  (`THIXCLEANER_E2E_READONLY=1`, Windows) liest diesen Computer – alle Analysen, Registry, Autostart (auch die Apps aus Paketen),
+  Programme, die Liste von winget –
   hinter Wächtern, die jede Änderung verweigern, und prüft danach, dass nichts fehlt.
 
 ## Versionierung
