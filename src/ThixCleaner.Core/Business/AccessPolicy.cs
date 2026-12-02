@@ -36,7 +36,7 @@ public static class AccessPolicy
 
     private static Func<string, bool> _readPolicy = ReadMachinePolicy;
 
-    private static (DateTime Written, Dictionary<string, bool> Values) _macPolicies = (DateTime.MinValue, []);
+    private static (string Written, Dictionary<string, bool> Values) _macPolicies = ("", []);
 
     /// <summary>The Windows key of the policies (HKLM).</summary>
     public static string WindowsPolicyKey => $@"HKLM\{PolicyKeyPath}";
@@ -114,43 +114,60 @@ public static class AccessPolicy
         return key?.GetValue(name) is int value && value == 1;
     }
 
-    /// <summary>The managed preferences are a (binary) plist; plutil turns it into JSON. Read again only after a change.</summary>
+    /// <summary>
+    /// The managed preferences of the device and of the user (a profile installed for the user lands in /Library/Managed Preferences/&lt;user&gt;/):
+    /// both count. A (binary) plist; plutil turns it into XML, <see cref="Plist"/> reads it (dates, data, real numbers never break it). A policy
+    /// file that cannot be read at all locks down instead of opening up: LockConfiguration, RequireBackup and DisableUninstall count as set.
+    /// Read again only after a change.
+    /// </summary>
     private static Dictionary<string, bool> ReadMacPolicies()
     {
-        var written = File.Exists(MacPolicyFile) ? File.GetLastWriteTimeUtc(MacPolicyFile) : DateTime.MinValue;
+        var files = new[] { MacPolicyFile, $"/Library/Managed Preferences/{Environment.UserName}/{MacPolicyDomain}.plist" };
+        var written = string.Join("|", files.Select(file => File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) : "-"));
         if (written == _macPolicies.Written)
         {
             return _macPolicies.Values;
         }
 
         var values = new Dictionary<string, bool>();
-        if (written != DateTime.MinValue)
+        foreach (var file in files.Where(File.Exists))
         {
             try
             {
                 var startInfo = new ProcessStartInfo("/usr/bin/plutil") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-                foreach (var argument in new[] { "-convert", "json", "-o", "-", MacPolicyFile })
+                foreach (var argument in new[] { "-convert", "xml1", "-o", "-", file })
                 {
                     startInfo.ArgumentList.Add(argument);
                 }
 
                 using var process = Process.Start(startInfo)!;
-                var json = process.StandardOutput.ReadToEnd();
+                var xml = process.StandardOutput.ReadToEnd();
                 process.WaitForExit();
-                using var document = JsonDocument.Parse(json);
-                foreach (var property in document.RootElement.EnumerateObject())
+                foreach (var (name, value) in Plist.Parse(xml) ?? throw new InvalidDataException("no plist"))
                 {
-                    values[property.Name] = property.Value.ValueKind == JsonValueKind.True ||
-                                            (property.Value.ValueKind == JsonValueKind.Number && property.Value.GetInt32() == 1);
+                    values[name] = values.GetValueOrDefault(name) || IsOn(value);
                 }
             }
-            catch (Exception exception) when (exception is IOException or JsonException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                Log.Warning($"Could not read the policies in {MacPolicyFile}: {exception.Message}");
+                // a policy file that cannot be read never turns the policies off
+                Log.Warning($"Could not read the policies in {file}: {exception.Message} – LockConfiguration, RequireBackup and DisableUninstall apply");
+                values["LockConfiguration"] = values["RequireBackup"] = values["DisableUninstall"] = true;
             }
         }
 
         _macPolicies = (written, values);
         return values;
     }
+
+    /// <summary>A policy is on as true, 1 or 1.0 (whatever a profile tool wrote).</summary>
+    internal static bool IsOn(object? value) => value switch
+    {
+        bool flag => flag,
+        long number => number == 1,
+        int number => number == 1,
+        double number => Math.Abs(number - 1) < 1e-9,
+        string text => text.Trim() is "1" or "true" or "YES" or "yes",
+        _ => false,
+    };
 }

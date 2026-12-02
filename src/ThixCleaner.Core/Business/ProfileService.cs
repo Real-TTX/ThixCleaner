@@ -73,7 +73,7 @@ public static class ProfileService
 
     /// <summary>The own folders of the profile as rules (folders that do not exist on this machine are left out).</summary>
     public static IReadOnlyList<FileRule> IncludeRulesOf(CleanProfile profile) =>
-        [.. profile.IncludeFolders.Where(folder => Machine.Files.FolderExists(folder.Path)).Select(FileRules.FromIncludeFolder)];
+        [.. profile.IncludeFolders.Where(folder => Machine.Files.IsFolderOrDenied(folder.Path)).Select(FileRules.FromIncludeFolder)];
 
     public static CleanProfile Create(ProfileInput input)
     {
@@ -157,7 +157,7 @@ public static class ProfileService
         foreach (var folder in input.IncludeFolders)
         {
             var path = folder.Path.Trim();
-            if (SafetyGuard.CheckChosenFolder(path) is { } refusal)
+            if (SafetyGuard.CheckChosenRoot(path) is { } refusal)
             {
                 throw new BusinessException($"{refusal} ({(path.Length == 0 ? "leer" : path)})", nameof(ProfileInput.IncludeFolders));
             }

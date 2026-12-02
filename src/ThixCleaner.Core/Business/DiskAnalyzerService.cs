@@ -84,12 +84,18 @@ public static class DiskAnalyzerService
             return "Bitte einen Ordner wählen.";
         }
 
-        if (SafetyGuard.CheckChosenFolder(text) is { } refusal)
+        if (SafetyGuard.CheckChosenRoot(text) is { } refusal)
         {
             return refusal;
         }
 
-        return Machine.Files.Info(MachinePath.Normalize(text)) switch
+        var entry = Machine.Files.TryInfo(MachinePath.Normalize(text), out var denied);
+        if (denied)
+        {
+            return "Kein Zugriff auf diesen Ordner.";
+        }
+
+        return entry switch
         {
             null => "Diesen Ordner gibt es nicht.",
             { Kind: FileEntryKind.Link } => "Das ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.",
@@ -218,7 +224,7 @@ public static class DiskAnalyzerService
         var rules = RemovalRules.Current();
         return BackupService.Plan(Chosen(scan, paths)
             .Where(entry => RefusalOf(entry.Path, scan.Root, rules) is null)
-            .Select(entry => new BackupNeed(entry.Bytes)));
+            .Select(entry => new BackupNeed(entry.Bytes, Divisible: entry.IsFolder)));
     }
 
     /// <summary>
@@ -264,7 +270,7 @@ public static class DiskAnalyzerService
             foreach (var entry in chosen)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (Machine.Files.Info(entry.Path) is { IsSystem: true })
+                if (Machine.Files.TryInfo(entry.Path, out _) is { IsSystem: true })
                 {
                     session.Skip(entry.Path, SystemFile, options with { Kind = entry.IsFolder ? RunItemKind.Folder : RunItemKind.File });
                 }
@@ -282,6 +288,11 @@ public static class DiskAnalyzerService
         {
             var cancelled = session.Complete(RunOutcome.Cancelled);
             return new FileRemovalResult(cancelled, session.Items);
+        }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
         }
 
         var run = session.Complete();
@@ -329,7 +340,7 @@ public static class DiskAnalyzerService
 
     /// <summary>SafetyGuard's answer for the place, and the system files of the disk analyzer.</summary>
     private static string? RefusalOf(string path, string root, RemovalRules rules) =>
-        SafetyGuard.Check(path, root, rules) ?? (Machine.Files.Info(path) is { IsSystem: true } ? SystemFile : null);
+        SafetyGuard.Check(path, root, rules) ?? MacPackages.RefusalOf(path) ?? (Machine.Files.TryInfo(path, out _) is { IsSystem: true } ? SystemFile : null);
 
     /// <summary>The entries of the scan that were chosen, without those inside another chosen folder.</summary>
     private static List<DiskEntry> Chosen(DiskScanResult scan, IReadOnlyCollection<string> paths)
@@ -445,6 +456,16 @@ public static class DiskAnalyzerService
         if (!MachinePath.IsWindowsStyle(root) && MachinePath.IsRoot(root))
         {
             volumes.Add("/System/Volumes");
+            // everything mounted below /Volumes – network shares, disk images, Time Machine (hidden .timemachine) – is another volume, whatever its kind
+            try
+            {
+                volumes.AddRange(Machine.Files.List("/Volumes").Where(entry => entry.IsFolder).Select(entry => entry.Path)
+                    .Where(path => !volumes.Contains(path, StringComparer.OrdinalIgnoreCase)));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                volumes.Add("/Volumes");
+            }
         }
 
         return volumes;

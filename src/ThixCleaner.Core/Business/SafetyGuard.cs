@@ -43,7 +43,11 @@ public static class SafetyGuard
     private static readonly string[] ProtectedRegistryTrees =
     [
         @"HKLM\SYSTEM", @"HKLM\SAM", @"HKLM\SECURITY", @"HKLM\HARDWARE", @"HKLM\BCD00000000", @"HKLM\SOFTWARE\Policies", @"HKCU\Software\Policies",
+        @"HKLM\SOFTWARE\WOW6432Node\Policies",
+        @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Policies",
+        @"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies",
         @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Winlogon",
+        @"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon",
     ];
 
     /// <summary>Keys that are never deleted themselves (their values and sub keys may be).</summary>
@@ -130,7 +134,66 @@ public static class SafetyGuard
             return "Bitte einen vollständigen Ordnerpfad angeben.";
         }
 
+        if (OtherSpellingOf(folder) is { } spelling)
+        {
+            return spelling;
+        }
+
         return MachinePath.HasRelativeSegments(folder) ? "Der Pfad darf kein „.“ oder „..“ enthalten." : ProtectedTreeOf(folder, asRoot: true);
+    }
+
+    /// <summary>
+    /// A folder the person typed or picked: <see cref="CheckChosenFolder"/>, and its real place (links, subst drives, 8.3 names and
+    /// "/Volumes/Macintosh HD" resolved) must not lie in a protected tree either – the rules compare text, the system follows links.
+    /// </summary>
+    public static string? CheckChosenRoot(string folder)
+    {
+        if (CheckChosenFolder(folder) is { } refusal)
+        {
+            return refusal;
+        }
+
+        var real = Machine.Files.FinalPath(MachinePath.Normalize(folder));
+        if (real is null || MachinePath.AreEqual(real, folder))
+        {
+            return null;
+        }
+
+        if (OtherSpellingOf(real) is { } spelling)
+        {
+            return spelling;
+        }
+
+        var reason = ProtectedTreeOf(real, asRoot: true);
+        return reason is null ? null : $"{reason} (der Ordner führt über eine Verknüpfung nach „{real}“)";
+    }
+
+    /// <summary>
+    /// A path in another spelling of this computer's places that the text rules would not recognise: a device path ("\\?\C:\…", "\\.\…") or an
+    /// administrative share of this computer ("\\localhost\C$\…"). Such a path is never searched nor removed.
+    /// </summary>
+    private static string? OtherSpellingOf(string path)
+    {
+        var text = path.Trim().Replace('/', '\\');
+        if (text.StartsWith(@"\\?\", StringComparison.Ordinal) || text.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return "Gerätepfade (\\\\?\\ …) werden nicht verwendet – bitte den Ordner mit Laufwerksbuchstaben angeben.";
+        }
+
+        if (!text.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var parts = text[2..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        var server = parts.Length > 0 ? parts[0] : "";
+        var share = parts.Length > 1 ? parts[1] : "";
+        var thisComputer = server.Equals("localhost", StringComparison.OrdinalIgnoreCase) || server is "127.0.0.1" or "[::1]" or "::1"
+                           || server.Equals(Machine.ComputerName, StringComparison.OrdinalIgnoreCase)
+                           || server.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) && Machine.IsThisComputer;
+        return thisComputer
+            ? "Freigaben dieses Computers (\\\\localhost\\C$ …) werden nicht verwendet – bitte den Ordner mit Laufwerksbuchstaben angeben."
+            : null;
     }
 
     /// <summary>Null when the key may be deleted; otherwise the reason.</summary>
@@ -193,6 +256,11 @@ public static class SafetyGuard
             return "Der Pfad enthält „.“ oder „..“ und wird nicht entfernt.";
         }
 
+        if ((OtherSpellingOf(path) ?? OtherSpellingOf(root)) is { } spelling)
+        {
+            return spelling;
+        }
+
         if (!MachinePath.IsInside(path, root))
         {
             return $"Liegt nicht in „{root}“ und wird nicht entfernt.";
@@ -203,7 +271,18 @@ public static class SafetyGuard
             return protection;
         }
 
-        if (LinkOnTheWay(path, root, checkedFolders) is { } link)
+        string? link;
+        try
+        {
+            link = LinkOnTheWay(path, root, checkedFolders);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // what cannot be looked at cannot be checked for a link: never removed
+            return "Kein Zugriff – der Weg dorthin lässt sich nicht prüfen (Administratorrechte oder „Festplattenvollzugriff“ nötig).";
+        }
+
+        if (link is not null)
         {
             return $"Liegt hinter der Verknüpfung „{link}“ – Verknüpfungen werden nie verfolgt.";
         }
@@ -316,8 +395,16 @@ public static class SafetyGuard
         return null;
     }
 
-    private static string? RegistryTreeOf(string key) =>
-        ProtectedRegistryTrees.Any(tree => RegistryPath.IsAtOrInside(key, tree)) ? "Dieser Teil der Registry gehört zum System und wird nie verändert." : null;
+    private static string? RegistryTreeOf(string key)
+    {
+        // only the two hives the features change: HKU, HKCC and HKCR are other names of other (or the same) keys and would pass every rule
+        if (RegistryPath.Hive(key) is not ("HKCU" or "HKLM"))
+        {
+            return "Nur HKEY_CURRENT_USER und HKEY_LOCAL_MACHINE werden verändert.";
+        }
+
+        return ProtectedRegistryTrees.Any(tree => RegistryPath.IsAtOrInside(key, tree)) ? "Dieser Teil der Registry gehört zum System und wird nie verändert." : null;
+    }
 
     /// <summary>The first link between the path and the root (the root included), or null. Folders found to be no link are remembered.</summary>
     private static string? LinkOnTheWay(string path, string root, HashSet<string>? checkedFolders)

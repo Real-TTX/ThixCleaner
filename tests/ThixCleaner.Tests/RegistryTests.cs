@@ -243,7 +243,7 @@ public sealed class RegistryTests : IDisposable
         Assert.Contains(Commands.Calls, call => call.Elevated && call.Arguments[0] == ElevationService.JobArgument);
 
         var backup = BackupService.FolderOf(run)!;
-        var reg = Files.ReadAllText(MachinePath.Combine(backup, "registry.reg"));
+        var reg = TestData.ReadRegFile(MachinePath.Combine(backup, "registry.reg"));
         Assert.StartsWith("Windows Registry Editor Version 5.00", reg, StringComparison.Ordinal);
         Assert.Contains(@"[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\gone.exe]", reg, StringComparison.Ordinal);
         Assert.Contains(@"[HKEY_CURRENT_USER\Software\Classes\.gone\OpenWithProgids]", reg, StringComparison.Ordinal);
@@ -289,7 +289,7 @@ public sealed class RegistryTests : IDisposable
         Assert.Equal((2, 0), (run.ItemCount, run.SkippedCount));
         Assert.Equal(2, Commands.Calls.Count(call => call.Elevated));
         Assert.Null(Registry.GetValue(MachineRun, "Gone"));
-        Assert.Contains(@"C:\\Program Files\\Common Files\\Gone\\gone.dll", Files.ReadAllText(MachinePath.Combine(BackupService.FolderOf(run)!, "registry.reg")), StringComparison.Ordinal);
+        Assert.Contains(@"C:\\Program Files\\Common Files\\Gone\\gone.dll", TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(run)!, "registry.reg")), StringComparison.Ordinal);
 
         // already an administrator: no helper at all
         Registry.Seed(MachineRun, RegistryValue.String("Gone", @"C:\Program Files\Gone\gone.exe"));

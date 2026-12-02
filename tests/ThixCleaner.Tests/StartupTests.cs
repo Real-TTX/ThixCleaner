@@ -117,7 +117,7 @@ public sealed class StartupTests : IDisposable
         Assert.Equal(2, deleted.Items.Count);
         Assert.Null(Registry.GetValue(RunKey, "Steam"));
         Assert.Null(Registry.GetValue(ApprovedRun, "Steam"));
-        var reg = Files.ReadAllText(MachinePath.Combine(BackupService.FolderOf(deleted.Run)!, "registry.reg"));
+        var reg = TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(deleted.Run)!, "registry.reg"));
         Assert.Contains("\"Steam\"=\"\\\"C:\\\\Program Files (x86)\\\\Steam\\\\steam.exe\\\" -silent\"", reg, StringComparison.Ordinal);
         Assert.Empty((await StartupService.ListAsync()).Entries);
 
@@ -260,6 +260,39 @@ public sealed class StartupTests : IDisposable
         Assert.False(englishTasks[1].StartsAtLogOn);
         Assert.Equal("auszufhrendeaufgabe", ScheduledTaskOutput.Fold("Auszuf\u0081hrende Aufgabe"));
         Assert.True(ScheduledTaskOutput.IsLogOn("À l'ouverture de session"));
+
+        // the localized "no author" is no author (the publisher then comes from the uninstall entry)
+        const string withoutAuthor = """
+            "HostName","Aufgabenname","Nächste Laufzeit","Status","Anmeldemodus","Letzte Laufzeit","Letztes Ergebnis","Autor","Auszuführende Aufgabe","Starten in","Kommentar","Status der geplanten Aufgabe","Leerlaufzeit","Energieverwaltung","Als Benutzer ausführen","x","y","Zeitplan","Zeitplantyp"
+            "PC","\Matgate Agent","N/V","Bereit","Nur interaktiv","N/V","0","Nicht zutreffend","C:\Program Files\Matgate Agent\matgate-agent.exe","N/V","","Aktiviert","","","Nicht zutreffend","","","","Bei Anmeldung"
+            """;
+        Assert.True(ScheduledTaskOutput.Parse(withoutAuthor)[0] is { Author: "", RunAs: "" });
+        Assert.Equal("", ScheduledTaskOutput.NotEmpty("N/A"));
+
+        // schtasks writes the console's code page (850 on a German Windows): decoded as that, not as UTF-8
+        var cp850 = new byte[] { (byte)'C', (byte)':', (byte)'\\', (byte)'J', 0x81, (byte)'r', (byte)'g', (byte)'e', (byte)'n', (byte)'\n' };
+        Assert.Equal("C:\\Jürgen\n", ThixCleaner.Core.Infrastructure.ProcessRunner.Decode(cp850, oemCodePage: 850));
+        Assert.Equal("C:\\Jürgen", ThixCleaner.Core.Infrastructure.ProcessRunner.Decode(System.Text.Encoding.UTF8.GetBytes("C:\\Jürgen"), oemCodePage: 850));
+    }
+
+    [Fact]
+    public async Task ThixCleaners_own_autostart_is_only_shown_here_and_never_switched_or_deleted()
+    {
+        Registry.Seed(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            RegistryValue.String(AutostartService.ValueName, "\"C:\\Users\\Anna\\AppData\\Local\\Programs\\ThixCleaner\\ThixCleaner.exe\" --autostart"));
+        var own = (await StartupService.ListAsync()).Entries.Single(entry => entry.ValueName == AutostartService.ValueName);
+        Assert.True(own is { IsReadOnly: true, CanToggle: false, CanDelete: false });
+        Assert.Contains("Einstellungen", own.ReadOnlyReason, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<BusinessException>(() => StartupService.DisableAsync(own));
+        await Assert.ThrowsAsync<BusinessException>(() => StartupService.DeleteAsync(own));
+        Assert.NotNull(Registry.GetValue(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", AutostartService.ValueName));
+
+        // macOS: "launchctl bootout" of its own LaunchAgent would end the running ThixCleaner
+        Machine.UseDemo(OsPlatform.MacOS);
+        var agent = (await StartupService.ListAsync()).Entries.Single(entry => entry.Label == AutostartService.LaunchAgentLabel);
+        Assert.True(agent is { IsReadOnly: true, CanToggle: false, CanDelete: false, RequiresAdmin: false });
+        await Assert.ThrowsAsync<BusinessException>(() => StartupService.DisableAsync(agent));
+        Assert.DoesNotContain(Commands.Calls, call => call.Program == "launchctl");
     }
 
     [Fact]

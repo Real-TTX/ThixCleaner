@@ -331,52 +331,112 @@ public sealed class DuplicateTests : IDisposable
         window.Close();
     }
 
-    /// <summary>A file system that tells which files were opened for reading (everything else goes to the one in memory).</summary>
+    [Fact]
+    public void A_package_of_macos_is_never_entered_and_nothing_is_taken_out_of_one()
+    {
+        Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
+        var memory = (MemoryFileSystem)Machine.Files;
+        var pictures = Machine.Paths[KnownFolder.Pictures]!;
+        memory.AddFile(MachinePath.Combine(pictures, "Urlaub/IMG_1.HEIC"), 3 * MB, _now.AddDays(-20), contentSeed: "foto");
+        memory.AddFile(MachinePath.Combine(pictures, "Photos Library.photoslibrary/originals/A/4F2E.heic"), 3 * MB, _now.AddDays(-2), contentSeed: "foto");
+        memory.AddFile(MachinePath.Combine(pictures, "Kopie/IMG_1.HEIC"), 3 * MB, _now.AddDays(-1), contentSeed: "foto");
+
+        var result = DuplicateService.Search(new DuplicateSearch { Folders = [pictures], Criteria = DuplicateCriteria.Content, MinimumBytes = 0 });
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(2, group.Files.Count);
+        Assert.DoesNotContain(group.Files, file => file.Path.Contains(".photoslibrary", StringComparison.Ordinal));
+        Assert.NotNull(MacPackages.RefusalOf(MachinePath.Combine(pictures, "Photos Library.photoslibrary/originals/A/4F2E.heic")));
+        Assert.Null(MacPackages.RefusalOf(MachinePath.Combine(pictures, "Photos Library.photoslibrary")));
+        Assert.Null(MacPackages.RefusalOf(@"C:\Users\Anna\Pictures\x.app\y.txt"));
+    }
+
+    [Fact]
+    public void The_same_folder_under_two_names_is_one_folder_and_a_file_is_never_its_own_other_copy()
+    {
+        // "D:\Bilder" is another name of the pictures (a subst drive, a junction above it, "\\?\" …): the system leads both to the same files
+        File(MachinePath.Combine(Pictures, "a.jpg"), MB, "A", 10);
+        _files.Alias = (@"D:\Bilder", Pictures);
+        Assert.Equal(MachinePath.Combine(Pictures, "a.jpg"), Machine.Files.FinalPath(@"D:\Bilder\a.jpg"));
+        var refused = Assert.Throws<BusinessException>(() => DuplicateService.Validate(new DuplicateSearch { Folders = [Pictures, @"D:\Bilder"] }));
+        Assert.Contains("zweimal", refused.Message, StringComparison.Ordinal);
+
+        // a group of one file under two names (an older result, a race): the file is never removed as "a copy"
+        var file = new DuplicateFile(MachinePath.Combine(Pictures, "a.jpg"), MB, _now.AddDays(-10), 0);
+        var alias = new DuplicateFile(@"D:\Bilder\a.jpg", MB, _now.AddDays(-10), 1);
+        var result = new DuplicateResult
+        {
+            Search = new DuplicateSearch { Folders = [Pictures, @"D:\Bilder"], Criteria = DuplicateCriteria.Content },
+            Groups = [new DuplicateGroup("A", [file, alias])],
+        };
+        var removal = DuplicateService.Remove(new DuplicateRemovalRequest(result, [alias.Path]));
+        Assert.Equal(0, removal.Removed);
+        Assert.Contains(removal.Items, item => item.Message.Contains("Keine andere Kopie", StringComparison.Ordinal));
+        Assert.True(_memory.FileExists(MachinePath.Combine(Pictures, "a.jpg")));
+    }
+
+    /// <summary>
+    /// A file system that tells which files were opened for reading (everything else goes to the one in memory). <see cref="Alias"/> is another
+    /// name of a folder (like a subst drive): every path below it leads to the folder.
+    /// </summary>
     private sealed class CountingFileSystem(MemoryFileSystem inner) : IFileSystem
     {
         public List<string> Opened { get; } = [];
 
-        public FileEntry? Info(string path) => inner.Info(path);
+        public (string Name, string Folder)? Alias { get; set; }
 
-        public bool FileExists(string path) => inner.FileExists(path);
+        public FileEntry? Info(string path) => Back(inner.Info(To(path)), path);
 
-        public bool FolderExists(string path) => inner.FolderExists(path);
+        public bool FileExists(string path) => inner.FileExists(To(path));
 
-        public IEnumerable<FileEntry> List(string folder) => inner.List(folder);
+        public bool FolderExists(string path) => inner.FolderExists(To(path));
+
+        public string? FinalPath(string path) => inner.FinalPath(To(path));
+
+        public IEnumerable<FileEntry> List(string folder) => inner.List(To(folder)).Select(entry => Back(entry, folder)!);
 
         public IEnumerable<FileEntry> Enumerate(string folder, bool recursive = true, Action<string, Exception>? onError = null, CancellationToken cancellationToken = default) =>
-            inner.Enumerate(folder, recursive, onError, cancellationToken);
+            inner.Enumerate(To(folder), recursive, onError, cancellationToken).Select(entry => Back(entry, folder)!);
 
-        public long SizeOf(string path, CancellationToken cancellationToken = default) => inner.SizeOf(path, cancellationToken);
+        public long SizeOf(string path, CancellationToken cancellationToken = default) => inner.SizeOf(To(path), cancellationToken);
 
-        public void CreateFolder(string path) => inner.CreateFolder(path);
+        public void CreateFolder(string path) => inner.CreateFolder(To(path));
 
-        public void MoveFile(string source, string target) => inner.MoveFile(source, target);
+        public void MoveFile(string source, string target) => inner.MoveFile(To(source), To(target));
 
-        public void CopyFile(string source, string target, bool overwrite = false) => inner.CopyFile(source, target, overwrite);
+        public void CopyFile(string source, string target, bool overwrite = false) => inner.CopyFile(To(source), To(target), overwrite);
 
-        public void DeleteFile(string path) => inner.DeleteFile(path);
+        public void DeleteFile(string path) => inner.DeleteFile(To(path));
 
-        public bool DeleteEmptyFolder(string path) => inner.DeleteEmptyFolder(path);
+        public bool DeleteEmptyFolder(string path) => inner.DeleteEmptyFolder(To(path));
 
-        public void DeleteFolder(string path) => inner.DeleteFolder(path);
+        public void DeleteFolder(string path) => inner.DeleteFolder(To(path));
 
         public Stream OpenRead(string path)
         {
             Opened.Add(path);
-            return inner.OpenRead(path);
+            return inner.OpenRead(To(path));
         }
 
-        public byte[] ReadAllBytes(string path) => inner.ReadAllBytes(path);
+        public byte[] ReadAllBytes(string path) => inner.ReadAllBytes(To(path));
 
-        public string ReadAllText(string path) => inner.ReadAllText(path);
+        public string ReadAllText(string path) => inner.ReadAllText(To(path));
 
-        public void WriteAllBytes(string path, byte[] bytes) => inner.WriteAllBytes(path, bytes);
+        public void WriteAllBytes(string path, byte[] bytes) => inner.WriteAllBytes(To(path), bytes);
 
-        public void WriteAllText(string path, string text) => inner.WriteAllText(path, text);
+        public void WriteAllText(string path, string text) => inner.WriteAllText(To(path), text);
 
-        public void AppendAllText(string path, string text) => inner.AppendAllText(path, text);
+        public void AppendAllText(string path, string text) => inner.AppendAllText(To(path), text);
 
         public IReadOnlyList<DriveSpace> Drives() => inner.Drives();
+
+        private string To(string path) => Alias is { } alias && MachinePath.IsAtOrInside(path, alias.Name)
+            ? MachinePath.Combine(alias.Folder, MachinePath.AreEqual(path, alias.Name) ? "" : MachinePath.Relative(path, alias.Name))
+            : path;
+
+        /// <summary>An entry found through the alias keeps the alias's spelling (the system lists it under the name that was asked).</summary>
+        private FileEntry? Back(FileEntry? entry, string asked) =>
+            entry is null || Alias is not { } alias || !MachinePath.IsAtOrInside(asked, alias.Name) || !MachinePath.IsAtOrInside(entry.Path, alias.Folder)
+                ? entry
+                : entry with { Path = MachinePath.Combine(alias.Name, MachinePath.AreEqual(entry.Path, alias.Folder) ? "" : MachinePath.Relative(entry.Path, alias.Folder)) };
     }
 }

@@ -224,6 +224,25 @@ public static class RegistrySnapshots
         return current;
     }
 
+    /// <summary>The keys and values of a snapshot together (the key itself included).</summary>
+    public static int Count(RegistryKeySnapshot snapshot) => 1 + snapshot.Values.Count + snapshot.SubKeys.Sum(Count);
+
+    /// <summary>Whether two values hold the same data (record equality compares the arrays by reference, so not with ==).</summary>
+    public static bool SameData(RegistryValue? first, RegistryValue? second)
+    {
+        if (first is null || second is null)
+        {
+            return first is null && second is null;
+        }
+
+        return first.Name.Equals(second.Name, StringComparison.OrdinalIgnoreCase)
+               && first.Kind == second.Kind
+               && string.Equals(first.Text, second.Text, StringComparison.Ordinal)
+               && first.Number == second.Number
+               && (first.Lines ?? []).SequenceEqual(second.Lines ?? [], StringComparer.Ordinal)
+               && (first.Bytes ?? []).SequenceEqual(second.Bytes ?? []);
+    }
+
     /// <summary>Writes the key back as it was (values that were added meanwhile stay).</summary>
     public static void Restore(IRegistry registry, RegistryKeySnapshot snapshot)
     {
@@ -276,9 +295,18 @@ public static class RegistrySnapshots
 
     private static void AppendValue(StringBuilder text, RegistryValue value)
     {
+        if (HasControlCharacters(value.Name))
+        {
+            // a name with a line break cannot be written into a .reg file (the journal keeps the value)
+            text.Append("; ein Wert mit Steuerzeichen im Namen steht nur in journal.json\r\n");
+            return;
+        }
+
         var name = value.Name.Length == 0 ? "@" : $"\"{Escape(value.Name)}\"";
         var data = value.Kind switch
         {
+            // regedit writes a text with line breaks as hex(1): a quoted one would break the file
+            RegistryKind.String when HasControlCharacters(value.Text ?? "") => Hex("hex(1)", Encoding.Unicode.GetBytes((value.Text ?? "") + "\0")),
             RegistryKind.String => $"\"{Escape(value.Text ?? "")}\"",
             RegistryKind.DWord => $"dword:{unchecked((uint)(value.Number ?? 0)):x8}",
             RegistryKind.QWord => Hex("hex(b)", BitConverter.GetBytes(value.Number ?? 0)),
@@ -291,6 +319,11 @@ public static class RegistrySnapshots
     }
 
     private static string Escape(string text) => text.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    private static bool HasControlCharacters(string text) => text.Any(character => character < ' ');
+
+    /// <summary>The bytes of a .reg file as regedit reads them: UTF-16 little endian with its byte order mark (else umlauts come back garbled).</summary>
+    public static byte[] RegFileBytes(string text) => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)];
 
     /// <summary>"hex:01,02,…" wrapped like regedit writes it (lines of about 80 characters, continued with a backslash).</summary>
     private static string Hex(string prefix, byte[] bytes)

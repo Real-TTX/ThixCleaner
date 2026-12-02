@@ -50,8 +50,9 @@ public sealed class LeftoverTests : IDisposable
         Assert.Equal([LeftoverArea.Preferences, LeftoverArea.Containers, LeftoverArea.SavedApplicationState], groups[0].Areas);
 
         // the scan asked Spotlight for each one not found in the Applications folders
-        Assert.Contains(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0] == "kMDItemCFBundleIdentifier == 'com.readdle.PDFExpert-Mac'");
-        Assert.DoesNotContain(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0].Contains("com.apple", StringComparison.Ordinal));
+        Assert.Contains(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0] == "kMDItemCFBundleIdentifier == 'com.readdle.PDFExpert-Mac'c");
+        Assert.DoesNotContain(Commands.Calls, call => call.Program == "mdfind" && call.Arguments[0].Contains("com.apple", StringComparison.Ordinal)
+                                                      && !call.Arguments[0].Contains(LeftoverService.SpotlightControlId, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -129,7 +130,7 @@ public sealed class LeftoverTests : IDisposable
     public async Task Spotlight_decides_for_apps_outside_the_Applications_folders_and_without_an_answer_nothing_is_a_leftover()
     {
         // a Mac with the leftovers of "com.vendor.Tool" and Spotlight answering as given (null: no Spotlight at all)
-        static void Mac(ProcessResult? spotlight)
+        static void Mac(ProcessResult? spotlight, bool indexed = true)
         {
             Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
             var support = Machine.Paths[KnownFolder.ApplicationSupport]!;
@@ -139,12 +140,17 @@ public sealed class LeftoverTests : IDisposable
             if (spotlight is not null)
             {
                 Commands.Answer("mdfind", CommandLine.Join([LeftoverService.SpotlightQuery("com.vendor.Tool")]), spotlight);
+                Commands.Answer("mdfind", CommandLine.Join([LeftoverService.SpotlightQuery(LeftoverService.SpotlightControlId)]),
+                    indexed ? new ProcessResult(0, "/System/Library/CoreServices/Finder.app\n", "") : new ProcessResult(0, "", ""));
             }
         }
 
         Mac(spotlight: null);
         Assert.Empty(await LeftoverService.ScanAsync());
         Mac(new ProcessResult(1, "", "Spotlight ist ausgeschaltet."));
+        Assert.Empty(await LeftoverService.ScanAsync());
+        // indexing switched off (mdutil -i off) or still running: mdfind "succeeds" with nothing – it finds not even the Finder, nothing is reported
+        Mac(new ProcessResult(0, "", ""), indexed: false);
         Assert.Empty(await LeftoverService.ScanAsync());
         Mac(new ProcessResult(0, "/Volumes/Apps/Tool.app\n", ""));
         Assert.Empty(await LeftoverService.ScanAsync());
@@ -183,6 +189,30 @@ public sealed class LeftoverTests : IDisposable
         Assert.True(LeftoverService.IsBundleId("us.zoom.xos"));
         Assert.False(LeftoverService.IsBundleId("Homebrew"));
         Assert.False(LeftoverService.IsBundleId("com.apple"));
+    }
+
+    [Fact]
+    public void The_uninstall_of_an_app_never_takes_the_data_of_another_installed_edition_or_copy()
+    {
+        var applications = Machine.Paths[KnownFolder.Applications]!;
+        var chrome = Assert.Single(Files.List(applications), entry => entry.Name == "Google Chrome.app").Path;
+        var canary = MachinePath.Combine(applications, "Google Chrome Canary.app");
+        Files.AddText(MachinePath.Combine(canary, "Contents/Info.plist"), DemoMachine.InfoPlist("com.google.Chrome.canary", "Google Chrome Canary", "133.0", "Google Chrome Canary"));
+        var preferences = MachinePath.Combine(Library, "Preferences");
+        Files.AddText(MachinePath.Combine(preferences, "com.google.Chrome.plist"), "<plist/>");
+        Files.AddText(MachinePath.Combine(preferences, "com.google.Chrome.canary.plist"), "<plist/>");
+        Files.AddFile(MachinePath.Combine(Library, "Caches/com.google.Chrome.canary/cache.db"), MB);
+
+        // Chrome goes, Canary stays installed: Canary's preferences and caches stay
+        var leftovers = LeftoverService.ForUninstall("com.google.Chrome", chrome);
+        Assert.Contains(leftovers.Items, item => item.Path.EndsWith("com.google.Chrome.plist", StringComparison.Ordinal));
+        Assert.DoesNotContain(leftovers.Items, item => item.Path.Contains("com.google.Chrome.canary", StringComparison.Ordinal));
+        Assert.Contains(LeftoverService.ForBundle("com.google.Chrome").Items, item => item.Path.Contains("com.google.Chrome.canary", StringComparison.Ordinal));
+
+        // a second copy of the same app is installed: its data is shared, nothing goes with this one
+        var copy = MachinePath.Combine(Machine.Paths[KnownFolder.UserApplications]!, "Google Chrome.app");
+        Files.AddText(MachinePath.Combine(copy, "Contents/Info.plist"), DemoMachine.InfoPlist("com.google.Chrome", "Google Chrome", "133.0", "Google Chrome"));
+        Assert.Empty(LeftoverService.ForUninstall("com.google.Chrome", chrome).Items);
     }
 
     [AvaloniaFact]

@@ -60,7 +60,7 @@ public static class ScheduledTaskOutput
             var enabled = !(state.Contains("disabled", StringComparison.Ordinal) || state.Contains("deaktiviert", StringComparison.Ordinal)
                             || status.Contains("disabled", StringComparison.Ordinal) || status.Contains("deaktiviert", StringComparison.Ordinal)
                             || state.Contains("dsactiv", StringComparison.Ordinal));
-            var row = new Row(path, Field(1), Field(2), Field(3), enabled, Field(5));
+            var row = new Row(path, Field(1), NotEmpty(Field(2)), Field(3), enabled, NotEmpty(Field(5)));
             var existing = tasks.FindIndex(task => task.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
             if (existing < 0)
             {
@@ -84,6 +84,9 @@ public static class ScheduledTaskOutput
     }
 
     /// <summary>Only the ASCII letters, lower case ("Auszuführende Aufgabe" → "auszufhrendeaufgabe", also when the umlaut arrived mangled).</summary>
+    /// <summary>The localized "no value" of schtasks ("N/A", "Nicht zutreffend", "Non applicable", "Sans objet") is no value.</summary>
+    internal static string NotEmpty(string field) => Fold(field) is "na" or "nichtzutreffend" or "nonapplicable" or "sansobjet" ? "" : field;
+
     internal static string Fold(string text)
     {
         var folded = new StringBuilder(text.Length);

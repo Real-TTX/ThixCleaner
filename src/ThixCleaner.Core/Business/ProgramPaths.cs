@@ -112,8 +112,33 @@ public static partial class ProgramPaths
         return program.Length == 0 ? TargetState.Unknown : StateOf(program);
     }
 
-    /// <summary>Whether a file or folder of the machine is there – <see cref="TargetState.Missing"/> only when that is certain (see the class).</summary>
+    /// <summary>
+    /// Whether a file or folder of the machine is there – <see cref="TargetState.Missing"/> only when that is certain (see the class). A plain
+    /// %ProgramFiles% or %CommonProgramFiles% is ambiguous (a 32-bit program reads it as "Program Files (x86)"): missing only when it is missing in
+    /// both views.
+    /// </summary>
     public static TargetState StateOf(string path)
+    {
+        var state = StateOfExpanded(path);
+        if (state != TargetState.Missing || !AmbiguousProgramFiles().IsMatch(path))
+        {
+            return state;
+        }
+
+        var x86 = AmbiguousProgramFiles().Replace(path, match => $"%{match.Groups[1].Value}ProgramFiles(x86)%");
+        return StateOfExpanded(x86) switch
+        {
+            TargetState.Present => TargetState.Present,
+            TargetState.Missing => TargetState.Missing,
+            _ => TargetState.Unknown,
+        };
+    }
+
+    /// <summary>A plain %ProgramFiles% / %CommonProgramFiles% (not the (x86) or W6432 forms).</summary>
+    [GeneratedRegex("%(Common)?ProgramFiles%", RegexOptions.IgnoreCase)]
+    private static partial Regex AmbiguousProgramFiles();
+
+    private static TargetState StateOfExpanded(string path)
     {
         if (Expand(path.Trim()) is not { Length: >= 3 } expanded || expanded.IndexOfAny(InvalidCharacters) >= 0)
         {

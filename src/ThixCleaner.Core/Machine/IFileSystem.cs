@@ -51,11 +51,14 @@ public sealed record DriveSpace(string Root, string Label, long TotalBytes, long
 ///    link moves or deletes the link, not its target;
 ///  - enumeration is lazy (an entry at a time) and cancellable;
 ///  - a folder that cannot be read is reported (onError), not thrown, while enumerating;
-///  - "in use" is an <see cref="IOException"/>, "not allowed" an <see cref="UnauthorizedAccessException"/>.
+///  - "in use" is an <see cref="IOException"/>, "not allowed" an <see cref="UnauthorizedAccessException"/>;
+///  - a place that may not even be looked at (a path below a folder of another account, macOS's privacy protection) is not "nothing":
+///    <see cref="Info"/>, <see cref="FileExists"/> and <see cref="FolderExists"/> throw <see cref="UnauthorizedAccessException"/> for it
+///    (<see cref="FileSystemExtensions.TryInfo"/> answers without throwing).
 /// </summary>
 public interface IFileSystem
 {
-    /// <summary>The entry at the path (a link is described itself), or null when there is nothing.</summary>
+    /// <summary>The entry at the path (a link is described itself), or null when there is nothing. Throws <see cref="UnauthorizedAccessException"/> when the place may not be looked at.</summary>
     FileEntry? Info(string path);
 
     bool FileExists(string path);
@@ -109,4 +112,36 @@ public interface IFileSystem
 
     /// <summary>The fixed and removable drives / volumes with their size and free space.</summary>
     IReadOnlyList<DriveSpace> Drives();
+
+    /// <summary>
+    /// Where the path really is, with every link, subst drive, short name and alias on the way resolved (null when it cannot be resolved). The
+    /// default (an implementation without links) is the path itself.
+    /// </summary>
+    string? FinalPath(string path) => path;
+}
+
+/// <summary>The questions about a place that never throw for missing rights.</summary>
+public static class FileSystemExtensions
+{
+    /// <summary>The entry at the path or null; <paramref name="denied"/> when the place may not be looked at (then it is not "missing").</summary>
+    public static FileEntry? TryInfo(this IFileSystem files, string path, out bool denied)
+    {
+        denied = false;
+        try
+        {
+            return files.Info(path);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            denied = true;
+            return null;
+        }
+    }
+
+    /// <summary>A real folder (false when missing, a file, a link – or when it may not be looked at).</summary>
+    public static bool IsFolder(this IFileSystem files, string path) => files.TryInfo(path, out _) is { Kind: FileEntryKind.Folder };
+
+    /// <summary>A real folder, or a place that may not be looked at (it may be one: the reader reports it as unreadable).</summary>
+    public static bool IsFolderOrDenied(this IFileSystem files, string path) =>
+        files.TryInfo(path, out var denied) is { Kind: FileEntryKind.Folder } || denied;
 }

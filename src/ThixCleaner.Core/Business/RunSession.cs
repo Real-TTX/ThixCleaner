@@ -31,6 +31,7 @@ public sealed class RunSession
     private readonly List<RunItem> _items = [];
     private readonly HashSet<Guid> _unsaved = [];
     private readonly HashSet<string> _checkedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _createdFolders = [];
     private readonly RunStart _start;
     private readonly RemovalRules _rules;
     private readonly bool _persist;
@@ -74,6 +75,9 @@ public sealed class RunSession
 
     public bool IsCompleted => _completed;
 
+    /// <summary>The helper's items as they happen (&lt;job&gt;.partial.json): a helper that dies half way still tells what it did.</summary>
+    internal string? PartialFile { get; init; }
+
     /// <summary>The exclusions this session honours.</summary>
     public RemovalRules Rules => _rules;
 
@@ -100,15 +104,15 @@ public sealed class RunSession
         options ??= new ItemOptions();
         EnsureOpen();
         var item = NewItem(options.Kind ?? RunItemKind.File, path, options);
-        if (SafetyGuard.Check(path, root, _rules, _checkedFolders) is { } refusal)
+        if (Check(path, root) is { } refusal)
         {
             return Add(Skipped(item, refusal));
         }
 
-        var entry = Machine.Files.Info(path);
+        var entry = InfoOf(path, out var noAccess);
         if (entry is null)
         {
-            return Add(Skipped(item, "Nicht mehr vorhanden."));
+            return Add(Skipped(item, noAccess ? NoAccess : "Nicht mehr vorhanden."));
         }
 
         if (entry.IsFolder)
@@ -116,7 +120,7 @@ public sealed class RunSession
             return RemoveFolder(path, root, options);
         }
 
-        var (backUp, note, skip) = Decide(entry.Length, options.Recreatable);
+        var (backUp, note, skip, _) = Decide(entry.Length, options.Recreatable);
         if (skip is not null)
         {
             return Add(Skipped(item with { Bytes = entry.Length, FileCount = 1 }, skip));
@@ -128,7 +132,7 @@ public sealed class RunSession
             if (backUp)
             {
                 var target = MachinePath.Combine(BackupFolder, relative);
-                Machine.Files.CreateFolder(MachinePath.GetParent(target)!);
+                CreateBackupFolder(MachinePath.GetParent(target)!);
                 Machine.Files.MoveFile(path, target);
             }
             else
@@ -164,15 +168,15 @@ public sealed class RunSession
         options ??= new ItemOptions();
         EnsureOpen();
         var item = NewItem(options.Kind ?? RunItemKind.Folder, path, options);
-        if (SafetyGuard.Check(path, root, _rules, _checkedFolders) is { } refusal)
+        if (Check(path, root) is { } refusal)
         {
             return Add(Skipped(item, refusal));
         }
 
-        var entry = Machine.Files.Info(path);
+        var entry = InfoOf(path, out var noAccess);
         if (entry is null)
         {
-            return Add(Skipped(item, "Nicht mehr vorhanden."));
+            return Add(Skipped(item, noAccess ? NoAccess : "Nicht mehr vorhanden."));
         }
 
         if (!entry.IsFolder)
@@ -202,7 +206,8 @@ public sealed class RunSession
 
         var unreadable = 0;
         var candidates = FileRules.Matches(rule, root, (_, _) => unreadable++, cancellationToken);
-        return RemoveTree(item, root, root, candidates, removeTop: false, rule.RemoveEmptyFolders, options, () => unreadable, cancellationToken);
+        var folderCutoff = rule.MinAge is { } age ? AppClock.UtcNow - age : (DateTimeOffset?)null;
+        return RemoveTree(item, root, root, candidates, removeTop: false, rule.RemoveEmptyFolders, options, () => unreadable, cancellationToken, folderCutoff);
     }
 
     /// <summary>Every root of a cleaner's rule: one item each (<see cref="RemoveRuleMatches"/>).</summary>
@@ -221,17 +226,17 @@ public sealed class RunSession
         options ??= new ItemOptions();
         EnsureOpen();
         var item = NewItem(options.Kind ?? RunItemKind.DatabaseRows, path, options);
-        if (SafetyGuard.Check(path, root, _rules, _checkedFolders) is { } refusal)
+        if (Check(path, root) is { } refusal)
         {
             return Add(Skipped(item, refusal));
         }
 
-        if (Machine.Files.Info(path) is not { Kind: FileEntryKind.File } entry)
+        if (InfoOf(path, out var noAccess) is not { Kind: FileEntryKind.File } entry)
         {
-            return Add(Skipped(item, "Nicht mehr vorhanden."));
+            return Add(Skipped(item, noAccess ? NoAccess : "Nicht mehr vorhanden."));
         }
 
-        var (backUp, note, skip) = Decide(entry.Length, recreatable: false);
+        var (backUp, note, skip, _) = Decide(entry.Length, recreatable: false);
         if (skip is not null)
         {
             return Add(Skipped(item, skip));
@@ -243,7 +248,7 @@ public sealed class RunSession
             try
             {
                 var target = MachinePath.Combine(BackupFolder, relative);
-                Machine.Files.CreateFolder(MachinePath.GetParent(target)!);
+                CreateBackupFolder(MachinePath.GetParent(target)!);
                 Machine.Files.CopyFile(path, target);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -253,9 +258,11 @@ public sealed class RunSession
             }
         }
 
+        // the copy lies in the backup (its bytes count there); the database itself stays, so nothing of it counts as removed space
         return Add(item with
         {
             Outcome = RunItemOutcome.Removed,
+            Bytes = backUp ? entry.Length : 0,
             BackedUp = backUp,
             Revertible = backUp,
             BackupPath = backUp ? relative : "",
@@ -276,13 +283,22 @@ public sealed class RunSession
             return Add(Skipped(item, refusal));
         }
 
-        var before = Machine.Registry.GetValue(key, valueName);
+        RegistryValue? before;
+        try
+        {
+            before = Machine.Registry.GetValue(key, valueName);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return Add(Skipped(item, ReasonOf(exception)));
+        }
+
         if (before is null)
         {
             return Add(Skipped(item, "Nicht mehr vorhanden."));
         }
 
-        var (backUp, note, skip) = Decide(before.ByteSize, recreatable: false);
+        var (backUp, note, skip, _) = Decide(before.ByteSize, recreatable: false);
         if (skip is not null)
         {
             return Add(Skipped(item, skip));
@@ -313,9 +329,18 @@ public sealed class RunSession
             return Add(Skipped(item, refusal));
         }
 
-        var before = Machine.Registry.GetValue(key, value.Name);
+        RegistryValue? before;
+        try
+        {
+            before = Machine.Registry.GetValue(key, value.Name);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return Add(Skipped(item, ReasonOf(exception)));
+        }
+
         var size = before?.ByteSize ?? value.ByteSize;
-        var (backUp, note, skip) = Decide(size, recreatable: false);
+        var (backUp, note, skip, _) = Decide(size, recreatable: false);
         if (skip is not null)
         {
             return Add(Skipped(item, skip));
@@ -346,30 +371,61 @@ public sealed class RunSession
             return Add(Skipped(item, refusal));
         }
 
-        var snapshot = RegistrySnapshots.Take(Machine.Registry, key);
+        RegistryKeySnapshot? snapshot;
+        try
+        {
+            snapshot = RegistrySnapshots.Take(Machine.Registry, key);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return Add(Skipped(item, ReasonOf(exception)));
+        }
+
         if (snapshot is null)
         {
             return Add(Skipped(item, "Nicht mehr vorhanden."));
         }
 
-        var (backUp, note, skip) = Decide(snapshot.ByteSize, recreatable: false);
+        var (backUp, note, skip, _) = Decide(snapshot.ByteSize, recreatable: false);
         if (skip is not null)
         {
             return Add(Skipped(item, skip));
         }
 
+        var data = new RegistryItemData { Key = snapshot.Key, KeyBefore = snapshot };
         try
         {
             Machine.Registry.DeleteKey(key);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
         {
+            // deleting a tree is not atomic: when a protected sub key stopped it half way, what went is in the snapshot and must stay revertible
+            if (!IsUnchanged(key, snapshot))
+            {
+                return Add(RegistryDone(item, backUp, snapshot.ByteSize, data with { Partial = true },
+                    $"Teilweise entfernt – ein Unterschlüssel ist geschützt ({ReasonOf(exception)}). Der Schlüssel davor ist in der Sicherung und in registry.reg."));
+            }
+
             Refund(backUp, snapshot.ByteSize);
             return Add(Skipped(item, ReasonOf(exception)));
         }
 
-        return Add(RegistryDone(item, backUp, snapshot.ByteSize, new RegistryItemData { Key = snapshot.Key, KeyBefore = snapshot },
+        return Add(RegistryDone(item, backUp, snapshot.ByteSize, data,
             options.Message ?? note ?? $"Entfernt mit {GermanText.Count(snapshot.ValueCount, "Wert", "Werten")} (in der Sicherung und in registry.reg)."));
+    }
+
+    /// <summary>Whether the key is still exactly as its snapshot (after a delete that failed).</summary>
+    private static bool IsUnchanged(string key, RegistryKeySnapshot snapshot)
+    {
+        try
+        {
+            return RegistrySnapshots.Take(Machine.Registry, key) is { } now && RegistrySnapshots.Count(now) == RegistrySnapshots.Count(snapshot);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // what cannot be read cannot be compared: keep the snapshot with the item
+            return false;
+        }
     }
 
     // ---- Commands, own items, protocol ----------------------------------------------------------------------------
@@ -462,19 +518,54 @@ public sealed class RunSession
 
         _completed = true;
         var items = Items;
+        var finished = AppClock.Stamp();
+        Run = Closed(Run, items, finished, outcome, _retentionDays);
+        if (summary is not null)
+        {
+            Run = Run with { Summary = summary };
+        }
+
+        Log($"Ende: {Run.Summary}");
+        WriteJournal();
+        if (_persist)
+        {
+            try
+            {
+                Save(SyncState.Pending);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException exception)
+            {
+                // the journal holds the run; the next start closes it from there
+                Infrastructure.Log.Error($"The run {RunId} could not be saved", exception);
+            }
+            finally
+            {
+                BackupService.Finished(this);
+            }
+        }
+
+        return Run;
+    }
+
+    /// <summary>
+    /// The run closed with its items: counts, bytes (a database copy is in the backup but frees nothing), backup state (commands left out), expiry,
+    /// outcome and summary. <see cref="BackupService.CloseInterruptedRuns"/> closes an interrupted run the same way.
+    /// </summary>
+    internal static CleanRun Closed(CleanRun run, IReadOnlyList<RunItem> items, DateTimeOffset finished, RunOutcome? outcome, int retentionDays,
+        DateTimeOffset? expiryBase = null)
+    {
         var removed = items.Where(item => item.Outcome == RunItemOutcome.Removed).ToList();
         var countable = removed.Where(item => item.Kind != RunItemKind.Command).ToList();
         var skipped = items.Count(item => item.Outcome == RunItemOutcome.Skipped);
         var failed = items.Count(item => item.Outcome == RunItemOutcome.Failed);
-        var removedBytes = removed.Sum(item => item.Bytes);
+        var removedBytes = removed.Where(item => item.Kind != RunItemKind.DatabaseRows).Sum(item => item.Bytes);
         var backedUpBytes = removed.Where(item => item.BackedUp).Sum(item => item.Bytes);
         var anyBackup = removed.Any(item => item.BackedUp);
         var state = countable.Count == 0 ? (anyBackup ? BackupState.Backed : BackupState.None)
             : countable.All(item => item.BackedUp) ? BackupState.Backed
             : countable.Any(item => item.BackedUp) ? BackupState.Partial
             : BackupState.None;
-        var finished = AppClock.Stamp();
-        Run = Run with
+        var closed = run with
         {
             FinishedAt = finished,
             ItemCount = items.Count,
@@ -483,20 +574,11 @@ public sealed class RunSession
             RemovedBytes = removedBytes,
             BackedUpBytes = backedUpBytes,
             BackupState = state,
-            BackupExpiresAt = anyBackup ? finished.AddDays(_retentionDays) : null,
+            BackupExpiresAt = anyBackup ? (expiryBase ?? finished).AddDays(retentionDays) : null,
             Outcome = outcome ?? (failed > 0 ? RunOutcome.CompletedWithErrors : RunOutcome.Completed),
             UpdateDate = finished,
         };
-        Run = Run with { Summary = summary ?? SummaryOf(Run, removed.Count) };
-        Log($"Ende: {Run.Summary}");
-        WriteJournal();
-        if (_persist)
-        {
-            Save(SyncState.Pending);
-            BackupService.Finished(this);
-        }
-
-        return Run;
+        return closed with { Summary = SummaryOf(closed, removed.Count) };
     }
 
     // ---- The elevated helper --------------------------------------------------------------------------------------
@@ -507,7 +589,10 @@ public sealed class RunSession
         var run = new CleanRun { Id = job.RunId, StartedAt = AppClock.Stamp(), Outcome = RunOutcome.Running };
         var start = new RunStart(RunKind.Clean) { AllowWithoutBackup = job.AllowWithoutBackup, ExcludePatterns = job.ExcludePatterns };
         return new RunSession(run, job.BackupFolder, start, job.Mode, job.BackupBudget, retentionDays: 0,
-            new RemovalRules(job.Exclusions, job.ExcludePatterns), persist: false, job.RecreatableWithoutBackup);
+            new RemovalRules(job.Exclusions, job.ExcludePatterns), persist: false, job.RecreatableWithoutBackup)
+        {
+            PartialFile = ElevationService.PartialFileOf(job),
+        };
     }
 
     /// <summary>The job for the elevated helper, with this session's backup folder, mode, budget and exclusions.</summary>
@@ -546,36 +631,41 @@ public sealed class RunSession
     /// the limit: re-creatable things go without a backup first; others only when the person chose "Ohne Sicherung fortfahren" (never under
     /// the policy RequireBackup), else they stay.
     /// </summary>
-    private (bool BackUp, string? Note, string? Skip) Decide(long bytes, bool recreatable)
+    private Decision Decide(long bytes, bool recreatable)
     {
-        if (Mode == BackupMode.None)
+        // the policy RequireBackup holds whatever a job or a session was started with
+        var required = AccessPolicy.IsBackupRequired;
+        var mode = required ? BackupMode.All : Mode;
+        if (mode == BackupMode.None)
         {
-            return (false, "Ohne Sicherung entfernt (Einstellung „Nichts sichern“).", null);
+            return new Decision(false, "Ohne Sicherung entfernt (Einstellung „Nichts sichern“).", null);
         }
 
-        if (Mode == BackupMode.Important && recreatable)
+        if (mode == BackupMode.Important && recreatable)
         {
-            return (false, "Ohne Sicherung entfernt – entsteht von selbst neu.", null);
+            return new Decision(false, "Ohne Sicherung entfernt – entsteht von selbst neu.", null);
         }
 
-        if (recreatable && _recreatableWithoutBackup && !AccessPolicy.IsBackupRequired)
+        if (recreatable && _recreatableWithoutBackup && !required)
         {
-            return (false, "Ohne Sicherung entfernt – entsteht von selbst neu (Platz der Sicherung).", null);
+            return new Decision(false, "Ohne Sicherung entfernt – entsteht von selbst neu (Platz der Sicherung).", null);
         }
 
-        if (Interlocked.Add(ref _budget, -bytes) >= 0)
+        if (TryReserve(bytes))
         {
-            return (true, null, null);
+            return new Decision(true, null, null);
         }
 
-        Interlocked.Add(ref _budget, bytes);
-        if (!AccessPolicy.IsBackupRequired && (recreatable || _start.AllowWithoutBackup))
+        if (!required && (recreatable || _start.AllowWithoutBackup))
         {
-            return (false, "Ohne Sicherung entfernt – die Grenze der Sicherung war erreicht.", null);
+            return new Decision(false, "Ohne Sicherung entfernt – die Grenze der Sicherung war erreicht.", null, OverLimit: true);
         }
 
-        return (false, null, $"Nicht entfernt: die Sicherung hätte die Grenze von {GermanText.Size(_limit)} überschritten.");
+        return new Decision(false, null, $"Nicht entfernt: die Sicherung hätte die Grenze von {GermanText.Size(_limit)} überschritten.");
     }
+
+    /// <summary>The backup decision: back it up, the note when not, the reason to skip it, and whether it was the limit (not the mode).</summary>
+    private readonly record struct Decision(bool BackUp, string? Note, string? Skip, bool OverLimit = false);
 
     private void Refund(bool backedUp, long bytes)
     {
@@ -585,9 +675,17 @@ public sealed class RunSession
         }
     }
 
-    /// <summary>The removal of a tree, file by file: collect (safety per entry), decide the backup for all of it, move or delete, empty folders.</summary>
+    /// <summary>
+    /// The removal of a tree, file by file: collect (safety per entry), decide the backup, record the item BEFORE the first move (a crash in the
+    /// middle leaves an item that points to what is in the backup – <see cref="BackupService.CloseInterruptedRuns"/> counts it again), move or
+    /// delete, then the empty folders. When the whole tree does not fit into what is left of the backup and the person chose "Ohne Sicherung
+    /// fortfahren", the files go into the backup one by one while the budget lasts and only the rest goes without one (a second item says so) –
+    /// the same split <see cref="BackupService.Plan"/> showed (unless <see cref="ItemOptions.KeepWhole"/>: an app bundle is never split).
+    /// For a rule (<paramref name="removeTop"/> false) only the folders this run emptied go, and only when they are older than
+    /// <paramref name="folderCutoff"/>; every folder that goes is in the backup, so a revert makes it again.
+    /// </summary>
     private RunItem RemoveTree(RunItem item, string top, string root, IEnumerable<FileEntry> candidates, bool removeTop, bool removeEmptyFolders,
-        ItemOptions options, Func<int> unreadable, CancellationToken cancellationToken)
+        ItemOptions options, Func<int> unreadable, CancellationToken cancellationToken, DateTimeOffset? folderCutoff = null)
     {
         var matches = new List<FileEntry>();
         var folders = new List<FileEntry>();
@@ -603,7 +701,7 @@ public sealed class RunSession
                     continue;
                 }
 
-                if (SafetyGuard.Check(entry.Path, root, _rules, _checkedFolders) is { } refusal)
+                if (Check(entry.Path, root) is { } refusal)
                 {
                     refused++;
                     firstRefusal ??= refusal;
@@ -620,24 +718,60 @@ public sealed class RunSession
         }
 
         var total = matches.Sum(entry => entry.Length);
-        var (backUp, note, skip) = Decide(total, options.Recreatable);
-        if (skip is not null)
+        var decision = Decide(total, options.Recreatable);
+        if (decision.Skip is not null)
         {
-            return Add(Skipped(item with { Bytes = total, FileCount = matches.Count }, skip));
+            return Add(Skipped(item with { Bytes = total, FileCount = matches.Count }, decision.Skip));
         }
 
+        // over the limit with "Ohne Sicherung fortfahren": back up what still fits, file by file, only the rest goes without a backup
+        var intoBackupSet = new HashSet<FileEntry>();
+        if (decision.OverLimit && !options.Recreatable && !options.KeepWhole)
+        {
+            foreach (var entry in matches.Where(entry => TryReserve(entry.Length)))
+            {
+                intoBackupSet.Add(entry);
+            }
+        }
+
+        var split = intoBackupSet.Count > 0;
+        var backUp = decision.BackUp || split;
         var name = MachinePath.GetFileName(top);
         var relativeBase = $"items/{item.Id:N}/{name}";
         var backupBase = MachinePath.Combine(BackupFolder, relativeBase);
-        long bytes = 0;
-        int files = 0, inUse = 0, denied = 0;
+        var emptied = removeTop ? null : FolderTimes(matches, top);
+        var moved = new List<(FileEntry Entry, string Target)>();
+        long bytes = 0, directBytes = 0;
+        int files = 0, directFiles = 0, inUse = 0, denied = 0, foldersRemoved = 0;
         var cancelled = false;
+        RunItem? pending = null;
+        RunItem? direct = null;
+        if (matches.Count > 0 || removeTop)
+        {
+            // in the database (and the journal of the helper) before anything moves: a crash in the middle loses nothing
+            pending = Add(item with
+            {
+                Outcome = RunItemOutcome.Removed,
+                BackedUp = backUp,
+                Revertible = backUp,
+                BackupPath = backUp ? relativeBase : "",
+                Message = PendingMessage,
+            }, log: false);
+        }
+
+        if (split)
+        {
+            direct = Add(NewItem(item.Kind, top, options) with { Outcome = RunItemOutcome.Removed, Message = PendingMessage }, log: false);
+        }
+
+        var backupMade = false;
         if (backUp && removeTop)
         {
-            // the empty folders of a removed folder go into the backup too (a revert makes them again)
-            foreach (var folder in folders.Where(folder => SafetyGuard.Check(folder.Path, root, _rules, _checkedFolders) is null))
+            // the folder itself and its empty folders go into the backup too (a revert makes them again)
+            backupMade = TryCreateBackupFolder(backupBase);
+            foreach (var folder in folders.Where(folder => Check(folder.Path, root) is null))
             {
-                TryCreateFolder(MachinePath.Combine(backupBase, MachinePath.Relative(folder.Path, top)));
+                TryCreateBackupFolder(MachinePath.Combine(backupBase, MachinePath.Relative(folder.Path, top)));
             }
         }
 
@@ -649,24 +783,47 @@ public sealed class RunSession
                 break;
             }
 
+            if (IsElevatedJob && Check(entry.Path, root) is not null)
+            {
+                // the helper checks again right before it acts (a folder swapped for a link meanwhile)
+                refused++;
+                continue;
+            }
+
+            var intoBackup = decision.BackUp || split && intoBackupSet.Contains(entry);
             try
             {
-                if (backUp)
+                if (intoBackup)
                 {
                     var target = MachinePath.Combine(backupBase, MachinePath.Relative(entry.Path, top));
-                    Machine.Files.CreateFolder(MachinePath.GetParent(target)!);
+                    CreateBackupFolder(MachinePath.GetParent(target)!);
                     Machine.Files.MoveFile(entry.Path, target);
+                    bytes += entry.Length;
+                    files++;
+                    if (options.KeepWhole)
+                    {
+                        moved.Add((entry, target));
+                    }
                 }
                 else
                 {
                     Machine.Files.DeleteFile(entry.Path);
+                    if (split)
+                    {
+                        directBytes += entry.Length;
+                        directFiles++;
+                    }
+                    else
+                    {
+                        bytes += entry.Length;
+                        files++;
+                    }
                 }
 
-                bytes += entry.Length;
-                files++;
-                if (files % ReportEvery == 0)
+                if ((files + directFiles) % ReportEvery == 0)
                 {
-                    Report(entry.Path, files, bytes);
+                    Report(entry.Path, files + directFiles, bytes + directBytes);
+                    SaveProgress(pending, bytes, files, direct, directBytes, directFiles);
                 }
             }
             catch (IOException)
@@ -679,19 +836,57 @@ public sealed class RunSession
             }
         }
 
-        Refund(backUp, total - bytes);
-        var topRemoved = false;
-        if (!cancelled && (removeEmptyFolders || removeTop))
+        var keptWhole = false;
+        if (options.KeepWhole && moved.Count > 0 && (inUse > 0 || denied > 0 || cancelled))
         {
-            topRemoved = RemoveEmptyFolders(top, root, removeTop, folders);
+            // never half an app: what moved goes back, the bundle stays whole where it was
+            foreach (var (entry, target) in Enumerable.Reverse(moved))
+            {
+                try
+                {
+                    Machine.Files.MoveFile(target, entry.Path);
+                    bytes -= entry.Length;
+                    files--;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Infrastructure.Log.Warning($"{entry.Path} could not go back from the backup: {exception.Message}");
+                }
+            }
+
+            keptWhole = files == 0;
         }
 
-        Report(top, files, bytes);
-        var done = files > 0 || topRemoved;
+        // what was reserved and did not go into the backup (in use, denied, cancelled) is free again
+        Refund(backUp, (split ? intoBackupSet.Sum(entry => entry.Length) : decision.BackUp ? total : 0) - bytes);
+
+        var topRemoved = false;
+        if (keptWhole)
+        {
+            // nothing of it went: no folder of it goes either
+        }
+        else if (!cancelled && removeTop)
+        {
+            topRemoved = RemoveEmptyFolders(folders.Select(folder => folder.Path), top, root, includeTop: true, backUp ? backupBase : null, out foldersRemoved);
+        }
+        else if (!cancelled && removeEmptyFolders && emptied is not null)
+        {
+            // a rule: only the folders this run emptied, and only when they are older than the rule's age (a program's fresh working folder stays)
+            var old = emptied.Where(pair => folderCutoff is not { } cutoff || pair.Value is { } created && created <= cutoff).Select(pair => pair.Key);
+            RemoveEmptyFolders(old, top, root, includeTop: false, backUp ? backupBase : null, out foldersRemoved);
+        }
+
+        Report(top, files + directFiles, bytes + directBytes);
+        var done = files > 0 || topRemoved || foldersRemoved > 0;
         var notes = new List<string>();
         if (done)
         {
-            notes.Add(options.Message ?? note ?? "In der Sicherung.");
+            notes.Add(options.Message ?? (split ? null : decision.Note) ?? (backUp ? "In der Sicherung." : "Entfernt."));
+        }
+
+        if (!removeTop && foldersRemoved > 0)
+        {
+            notes.Add($"{GermanText.Count(foldersRemoved, "leerer Ordner", "leere Ordner")} entfernt.");
         }
 
         if (inUse > 0)
@@ -699,9 +894,19 @@ public sealed class RunSession
             notes.Add($"{GermanText.Count(inUse, "Datei", "Dateien")} in Verwendung übersprungen.");
         }
 
-        if (denied > 0 || unreadable() > 0)
+        if (denied > 0 && Machine.IsMacOS && MachinePath.GetExtension(top).Equals(".app", StringComparison.OrdinalIgnoreCase))
+        {
+            // macOS's App Management protects the contents of an app even from root: the person must allow it, a password does not help
+            notes.Add("macOS hat das Ändern der App blockiert – ThixCleaner braucht „App-Verwaltung“ (Systemeinstellungen › Datenschutz & Sicherheit › App-Verwaltung).");
+        }
+        else if (denied > 0 || unreadable() > 0)
         {
             notes.Add("Teile brauchen Administratorrechte und wurden übersprungen.");
+        }
+
+        if (keptWhole)
+        {
+            notes.Add("Nichts davon entfernt – eine App wird nur ganz entfernt.");
         }
 
         if (refused > 0)
@@ -709,21 +914,47 @@ public sealed class RunSession
             notes.Add($"{GermanText.Count(refused, "Datei", "Dateien")} geschützt oder ausgenommen ({firstRefusal})");
         }
 
+        if (direct is not null && directFiles > 0)
+        {
+            notes.Add($"{GermanText.Count(directFiles, "Datei", "Dateien")} ({GermanText.Size(directBytes)}) passten nicht mehr in die Sicherung und gingen ohne sie.");
+        }
+
         if (!done && matches.Count == 0 && refused == 0 && notes.Count == 0)
         {
             notes.Add("Nichts zu entfernen.");
         }
 
-        var result = Add(item with
+        // the backed-up part is revertible as long as something is in the backup: the files, or the folder itself (an empty folder)
+        var inBackup = backUp && (files > 0 || foldersRemoved > 0 || topRemoved && backupMade);
+        var final = item with
         {
             Outcome = done ? RunItemOutcome.Removed : RunItemOutcome.Skipped,
             Bytes = bytes,
             FileCount = files,
-            BackedUp = backUp && done,
-            Revertible = backUp && done,
-            BackupPath = backUp && done ? relativeBase : "",
+            BackedUp = inBackup,
+            Revertible = inBackup,
+            BackupPath = inBackup ? relativeBase : "",
             Message = string.Join(" ", notes) + (cancelled ? " Abgebrochen." : ""),
-        });
+        };
+        if (backUp && done && !inBackup)
+        {
+            final = final with { Message = final.Message + " Die Sicherung des Ordners ließ sich nicht anlegen – ohne Sicherung." };
+        }
+
+        var result = pending is null ? Add(final) : Replace(final);
+        if (direct is not null)
+        {
+            Replace(direct with
+            {
+                Outcome = directFiles > 0 ? RunItemOutcome.Removed : RunItemOutcome.Skipped,
+                Bytes = directBytes,
+                FileCount = directFiles,
+                Message = directFiles > 0
+                    ? "Ohne Sicherung entfernt – die Grenze der Sicherung war erreicht (der Rest dieses Ordners ist in der Sicherung)."
+                    : "In Verwendung übersprungen.",
+            });
+        }
+
         if (cancelled)
         {
             throw new OperationCanceledException(cancellationToken);
@@ -732,43 +963,212 @@ public sealed class RunSession
         return result;
     }
 
-    /// <summary>Removes the empty folders below <paramref name="top"/> (deepest first), the top itself only when asked; true when the top went.</summary>
-    private bool RemoveEmptyFolders(string top, string root, bool includeTop, List<FileEntry> knownFolders)
+    /// <summary>The text of an item recorded before its files move; <see cref="BackupService.CloseInterruptedRuns"/> finds it after a crash.</summary>
+    internal const string PendingMessage = "Wird entfernt …";
+
+    /// <summary>The folders a rule's files lie in (up to the root, which stays) with the time they were made – read before anything moves.</summary>
+    private static Dictionary<string, DateTimeOffset?> FolderTimes(IEnumerable<FileEntry> files, string top)
     {
-        // a removed folder listed its folders already; the matches of a rule are files only: list the folders now
-        var folders = knownFolders.Count > 0
-            ? knownFolders.Select(folder => folder.Path).ToList()
-            : Machine.Files.Enumerate(top, recursive: true).Where(entry => entry.IsFolder).Select(entry => entry.Path).ToList();
-        foreach (var folder in folders.OrderByDescending(path => path.Length))
+        var folders = new Dictionary<string, DateTimeOffset?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
         {
-            if (SafetyGuard.Check(folder, root, _rules, _checkedFolders) is null)
+            for (var folder = MachinePath.GetParent(file.Path); folder is not null && MachinePath.IsInside(folder, top); folder = MachinePath.GetParent(folder))
             {
-                Machine.Files.DeleteEmptyFolder(folder);
+                if (folders.ContainsKey(folder))
+                {
+                    break;
+                }
+
+                FileEntry? entry;
+                try
+                {
+                    entry = Machine.Files.Info(folder);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    entry = null;
+                }
+
+                // a folder is as old as the newer of its creation and the time it was written before this run
+                folders[folder] = entry is { Kind: FileEntryKind.Folder } ? FileRules.AgeTime(entry) : null;
             }
         }
 
-        return includeTop && SafetyGuard.Check(top, root, _rules, _checkedFolders) is null && Machine.Files.DeleteEmptyFolder(top);
+        return folders;
     }
 
-    private static void TryCreateFolder(string path)
+    /// <summary>
+    /// Removes the empty folders among <paramref name="candidates"/> (deepest first), the top itself only when asked; each one that goes is made in
+    /// the backup (<paramref name="backupBase"/>) so a revert makes it again. True when the top went.
+    /// </summary>
+    private bool RemoveEmptyFolders(IEnumerable<string> candidates, string top, string root, bool includeTop, string? backupBase, out int removed)
+    {
+        removed = 0;
+        foreach (var folder in candidates.OrderByDescending(path => path.Length))
+        {
+            if (Check(folder, root) is not null || !Machine.Files.DeleteEmptyFolder(folder))
+            {
+                continue;
+            }
+
+            removed++;
+            if (backupBase is not null)
+            {
+                TryCreateBackupFolder(MachinePath.Combine(backupBase, MachinePath.Relative(folder, top)));
+            }
+        }
+
+        return includeTop && Check(top, root) is null && Machine.Files.DeleteEmptyFolder(top);
+    }
+
+    /// <summary>The safety check of this session (the helper never trusts what it learned before: no remembered folders there).</summary>
+    private string? Check(string path, string root) => SafetyGuard.Check(path, root, _rules, IsElevatedJob ? null : _checkedFolders);
+
+    /// <summary>Takes <paramref name="bytes"/> from the budget when they still fit.</summary>
+    private bool TryReserve(long bytes)
+    {
+        if (Interlocked.Add(ref _budget, -bytes) >= 0)
+        {
+            return true;
+        }
+
+        Interlocked.Add(ref _budget, bytes);
+        return false;
+    }
+
+    /// <summary>The bytes and files moved so far into the items recorded before the moves (database at once).</summary>
+    private void SaveProgress(RunItem? pending, long bytes, int files, RunItem? direct, long directBytes, int directFiles)
+    {
+        if (pending is not null)
+        {
+            Update(pending with { Bytes = bytes, FileCount = files });
+        }
+
+        if (direct is not null)
+        {
+            Update(direct with { Bytes = directBytes, FileCount = directFiles });
+        }
+
+        if (_persist)
+        {
+            SaveItems();
+        }
+        else
+        {
+            AppendPartial();
+        }
+    }
+
+    /// <summary>A folder in the backup (with every missing folder above it): the helper remembers what it made and checks no link is on the way.</summary>
+    private void CreateBackupFolder(string path)
+    {
+        if (!IsElevatedJob)
+        {
+            Machine.Files.CreateFolder(path);
+            return;
+        }
+
+        var missing = new Stack<string>();
+        for (var folder = path; folder is not null && MachinePath.IsInside(folder, BackupFolder); folder = MachinePath.GetParent(folder))
+        {
+            var entry = Machine.Files.Info(folder);
+            if (entry is { Kind: FileEntryKind.Folder })
+            {
+                break;
+            }
+
+            if (entry is not null)
+            {
+                // a link (or a file) where the backup needs a folder: the helper never writes through it
+                throw new UnauthorizedAccessException($"{folder} is no folder of the backup.");
+            }
+
+            missing.Push(folder);
+        }
+
+        EnsureNoLinkInBackup(path);
+        Machine.Files.CreateFolder(path);
+        lock (_gate)
+        {
+            _createdFolders.AddRange(missing);
+        }
+
+        EnsureNoLinkInBackup(path);
+    }
+
+    /// <summary>The helper writes only into real folders of the backup: no link between the backup folder and <paramref name="path"/>.</summary>
+    private void EnsureNoLinkInBackup(string path)
+    {
+        for (var folder = MachinePath.GetParent(path); folder is not null && MachinePath.IsAtOrInside(folder, BackupFolder); folder = MachinePath.GetParent(folder))
+        {
+            if (Machine.Files.Info(folder) is { Kind: not FileEntryKind.Folder })
+            {
+                throw new UnauthorizedAccessException($"{folder} is no folder of the backup.");
+            }
+        }
+    }
+
+    private bool TryCreateBackupFolder(string path)
     {
         try
         {
-            Machine.Files.CreateFolder(path);
+            CreateBackupFolder(path);
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            return false;
+        }
+    }
+
+    /// <summary>The folders the helper made in the backup (macOS gives exactly these back to the user, nothing else).</summary>
+    internal IReadOnlyList<string> CreatedFolders
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _createdFolders];
+            }
         }
     }
 
     private string? RootRefusal(string root)
     {
-        if (Machine.Files.Info(root) is { Kind: FileEntryKind.Link })
+        FileEntry? entry;
+        try
+        {
+            entry = Machine.Files.Info(root);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return NoAccess;
+        }
+
+        if (entry is { Kind: FileEntryKind.Link })
         {
             return $"„{root}“ ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.";
         }
 
         return SafetyGuard.ExclusionOf(root, _rules) is { } exclusion ? $"Ausgenommen ({exclusion})." : null;
+    }
+
+    /// <summary>The reason of a place that cannot even be looked at (missing rights, or macOS's full disk access).</summary>
+    internal const string NoAccess = "Kein Zugriff – Administratorrechte oder (macOS) „Festplattenvollzugriff“ nötig.";
+
+    /// <summary>The entry at the path; a place that may not be looked at is <paramref name="denied"/>.</summary>
+    private static FileEntry? InfoOf(string path, out bool denied)
+    {
+        denied = false;
+        try
+        {
+            return Machine.Files.Info(path);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            denied = true;
+            return null;
+        }
     }
 
     private static string? RegistryRefusal(string key, string valueName, bool isKey)
@@ -852,16 +1252,51 @@ public sealed class RunSession
             Log(LineOf(item));
         }
 
-        if (_persist)
+        Persist(journal);
+        return item;
+    }
+
+    /// <summary>The final state of an item recorded before its work (<see cref="RemoveTree"/>): replaced, written into the protocol and the database.</summary>
+    private RunItem Replace(RunItem item)
+    {
+        var updated = Update(item);
+        Log(LineOf(updated));
+        Persist(journal: false);
+        return updated;
+    }
+
+    /// <summary>The unsaved items go into the database (the helper: into its partial result), the journal when it is due.</summary>
+    private void Persist(bool journal)
+    {
+        if (!_persist)
         {
-            SaveItems();
-            if (journal)
-            {
-                WriteJournal();
-            }
+            AppendPartial();
+            return;
         }
 
-        return item;
+        SaveItems();
+        if (journal)
+        {
+            WriteJournal();
+        }
+    }
+
+    /// <summary>The helper's items so far, next to its job (read when it ends without a result).</summary>
+    private void AppendPartial()
+    {
+        if (PartialFile is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Machine.Files.WriteAllText(PartialFile, JsonSerializer.Serialize(Items, JournalJson));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Infrastructure.Log.Warning($"The partial result of the helper could not be written: {exception.Message}");
+        }
     }
 
     private void Report(string location, int files, long bytes) => _start.Progress?.Report(new RunProgress(location, files, bytes));
@@ -884,9 +1319,25 @@ public sealed class RunSession
             _unsaved.Clear();
         }
 
-        if (unsaved.Count > 0)
+        if (unsaved.Count == 0)
+        {
+            return;
+        }
+
+        try
         {
             CleanerStore.SaveItems(unsaved);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException exception)
+        {
+            // a full disk or a locked database: the items stay in memory (saved again later) and go into the journal now
+            Infrastructure.Log.Warning($"The items of run {RunId} could not be saved: {exception.Message}");
+            lock (_gate)
+            {
+                _unsaved.UnionWith(unsaved.Select(item => item.Id));
+            }
+
+            WriteJournal();
         }
     }
 
@@ -952,7 +1403,7 @@ public sealed class RunSession
 
         if (keys.Count + values.Count > 0)
         {
-            Machine.Files.WriteAllText(MachinePath.Combine(backupFolder, "registry.reg"), RegistrySnapshots.ToRegFile(keys, values));
+            Machine.Files.WriteAllBytes(MachinePath.Combine(backupFolder, "registry.reg"), RegistrySnapshots.RegFileBytes(RegistrySnapshots.ToRegFile(keys, values)));
         }
     }
 

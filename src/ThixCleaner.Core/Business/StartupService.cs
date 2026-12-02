@@ -172,7 +172,7 @@ public static partial class StartupService
     /// <summary>The pre-check of "Löschen" for the confirmation (Endgültig under "Nichts sichern").</summary>
     public static BackupPlan PlanDelete(StartupEntry entry)
     {
-        var bytes = entry.FilePath is { } file && Machine.Files.Info(file) is { } info ? Math.Max(1, info.Length) : 256;
+        var bytes = entry.FilePath is { } file && Machine.Files.TryInfo(file, out _) is { } info ? Math.Max(1, info.Length) : 256;
         return BackupService.Plan([new BackupNeed(bytes)]);
     }
 
@@ -202,12 +202,12 @@ public static partial class StartupService
                 : null;
         }
 
-        if (entry.FilePath is { } file && Machine.Files.Info(file) is not null)
+        if (entry.FilePath is { } file && Machine.Files.TryInfo(file, out _) is not null)
         {
             return file;
         }
 
-        return entry.ProgramPath is { } program && Machine.Files.Info(program) is not null ? program : null;
+        return entry.ProgramPath is { } program && Machine.Files.TryInfo(program, out _) is not null ? program : null;
     }
 
     // ---- Windows: reading -----------------------------------------------------------------------------------------
@@ -218,7 +218,18 @@ public static partial class StartupService
         var entries = new List<StartupEntry>();
         foreach (var place in RunPlaces)
         {
-            foreach (var value in Machine.Registry.Values(place.Key))
+            IReadOnlyList<RegistryValue> values;
+            try
+            {
+                values = Machine.Registry.Values(place.Key);
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+            {
+                notes.Add($"Der Autostart-Schlüssel {place.Key} ließ sich nicht lesen: {exception.Message}");
+                continue;
+            }
+
+            foreach (var value in values)
             {
                 if (RunEntry(place, value, publishers) is { } entry)
                 {
@@ -261,8 +272,12 @@ public static partial class StartupService
         var program = WindowsCommand.ProgramPath(command);
         var exists = ProgramExists(program);
         var approved = place.ApprovedKey is { } key ? Machine.Registry.GetValue(key, value.Name) : null;
+        // ThixCleaner's own autostart: switched in the settings (Task Manager's "off" would keep it from coming back from there)
+        var own = place.Scope == InstallScope.User && place.Source == StartupSource.Run && value.Name.Equals(AutostartService.ValueName, StringComparison.OrdinalIgnoreCase);
         return new StartupEntry
         {
+            IsReadOnly = own,
+            ReadOnlyReason = own ? OwnEntryReason : "",
             Id = $"{place.Source}|{place.Key}|{value.Name}",
             Name = name,
             Command = command,
@@ -279,10 +294,14 @@ public static partial class StartupService
             DisabledAt = DisabledAtOf(approved),
             Impact = Estimate(name, program, exists),
             RequiresAdmin = place.Scope == InstallScope.AllUsers,
-            CanToggle = place.ApprovedKey is not null,
-            CanDelete = true,
+            CanToggle = place.ApprovedKey is not null && !own,
+            CanDelete = !own,
         };
     }
+
+    /// <summary>Why ThixCleaner's own autostart is only shown here (the schedule and "Bei der Anmeldung" need it).</summary>
+    internal const string OwnEntryReason =
+        "Der Autostart von ThixCleaner – ein- und ausschalten unter Einstellungen › Allgemein (Zeitpläne und „Bei der Anmeldung“ brauchen ihn).";
 
     private static StartupEntry FolderEntry(FolderPlace place, string file, IReadOnlyList<(string Folder, string Publisher)> publishers)
     {
@@ -442,6 +461,11 @@ public static partial class StartupService
         {
             session.Skip(entry.Name, exception.Message, new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.StartupEntry });
         }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
+        }
 
         // what happened is recorded: the run is completed even when the token was cancelled meanwhile
         var items = session.Items;
@@ -527,7 +551,17 @@ public static partial class StartupService
         }
     }
 
-    private static bool? ProgramExists(string? program) => program is null ? null : Machine.Files.Info(program) is not null;
+    private static bool? ProgramExists(string? program)
+    {
+        if (program is null)
+        {
+            return null;
+        }
+
+        // a program in a place that may not be looked at (another account's profile) is unknown, never "missing"
+        var entry = Machine.Files.TryInfo(program, out var denied);
+        return denied ? null : entry is not null;
+    }
 
     private static DateTimeOffset? DisabledAtOf(RegistryValue? approved)
     {
@@ -572,7 +606,7 @@ public static partial class StartupService
         }
 
         var size = program is null ? 0
-            : Machine.Files.Info(program) is { } info ? info.IsFolder ? Machine.Files.SizeOf(program) : info.Length
+            : Machine.Files.TryInfo(program, out _) is { } info ? info.IsFolder ? Machine.Files.SizeOf(program) : info.Length
             : 0;
         return size >= 50 * 1024 * 1024 ? StartupImpact.High : size >= 5 * 1024 * 1024 ? StartupImpact.Medium : StartupImpact.Low;
     }

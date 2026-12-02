@@ -58,7 +58,14 @@ internal static class Program
                 Machine.UseDemo(demoMachine);
             }
 
-            return CleanCommand.Run(args, output);
+            // Ctrl+C ends the run as "Abgebrochen" with what it did (exit code 3), never in the middle of a file
+            using var cancel = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, press) =>
+            {
+                press.Cancel = true;
+                cancel.Cancel();
+            };
+            return CleanCommand.Run(args, output, cancel.Token);
         }
 
         // The snapshots draw the windows headless: no screen, no tray, no shortcut, no single-instance check.

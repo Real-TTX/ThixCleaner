@@ -4,6 +4,7 @@ using System.Text.Json;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
+using ThixCleaner.Core.Platform.Windows;
 
 namespace ThixCleaner.Core.Business;
 
@@ -16,8 +17,10 @@ namespace ThixCleaner.Core.Business;
 /// (<see cref="RunElevatedAsync"/>). A declined prompt skips every operation with "Administratorrechte abgelehnt".
 ///
 /// The helper trusts nothing it reads: the hash in its arguments must match the job file (no swap after the prompt), the backup folder must lie in
-/// a folder "backups", every path still passes <see cref="SafetyGuard"/>, a rule's root must be one the helper resolves itself, and a command must
-/// be one of <see cref="AllowedCommands"/>.
+/// a folder "backups", every path still passes <see cref="SafetyGuard"/> (checked again right before each move, nothing remembered), a rule is the
+/// catalog's own rule of an administrator cleaner with a root the helper resolves itself, a registry key must be one of the places the features
+/// change (<see cref="IsJobRegistryKey"/>), and a command is one of <see cref="AllowedCommands"/> – a fixed program with fixed arguments.
+/// The helper writes its items as they happen (&lt;job&gt;.partial.json) and stops between operations when &lt;job&gt;.cancel appears.
 /// </summary>
 public static class ElevationService
 {
@@ -25,8 +28,19 @@ public static class ElevationService
 
     private static readonly JsonSerializerOptions JobJson = CleanerStore.ReadableJson;
 
-    /// <summary>The programs a job may run with administrator rights (file names without extension).</summary>
-    public static IReadOnlyList<string> AllowedCommands { get; } = ["ipconfig", "dscacheutil", "killall", "launchctl", "winget"];
+    /// <summary>The commands a job may run with administrator rights: the program (its file name) with exactly these arguments, and where it lies.</summary>
+    public static IReadOnlyList<(string Name, string[] Arguments, Func<string> Program)> AllowedCommands { get; } =
+    [
+        ("ipconfig", ["/flushdns"], () => Machine.Paths[KnownFolder.System] is { } system ? MachinePath.Combine(system, "ipconfig.exe") : "ipconfig"),
+        ("dscacheutil", ["-flushcache"], () => "/usr/bin/dscacheutil"),
+        ("killall", ["-HUP", "mDNSResponder"], () => "/usr/bin/killall"),
+    ];
+
+    /// <summary>The keys below which the helper changes the registry (HKLM, both views): what the registry fix, the startup and the programs change.</summary>
+    private static readonly string[] JobRegistryPlaces =
+    [
+        "Run", "RunOnce", "App Paths", "Uninstall", "SharedDLLs", @"Explorer\StartupApproved",
+    ];
 
     /// <summary>Tests: the program the elevated run starts (default: this program).</summary>
     internal static string? ProgramPathForTests { get; set; }
@@ -45,30 +59,43 @@ public static class ElevationService
     /// </summary>
     public static async Task<ElevationResult> RunElevatedAsync(RunSession session, ElevationJob job, CancellationToken cancellationToken = default)
     {
+        // a cancel asks the helper to stop between operations; what it did until then is merged first, then the cancel goes on
         var result = await RunJobAsync(job, cancellationToken).ConfigureAwait(false);
         if (result.Completed)
         {
             session.Merge(result.Items);
             session.Log($"Mit Administratorrechten: {GermanText.Count(result.Items.Count, "Element", "Elemente")}.");
+            cancellationToken.ThrowIfCancellationRequested();
             return result;
         }
 
+        // the helper ended without a result: what it recorded as it went is in the run (counted from the backup), only the rest counts as failed
+        session.Merge(BackupService.RecountPending(session.BackupFolder, result.Items));
         var reason = result.Declined ? "Administratorrechte abgelehnt." : $"Mit Administratorrechten fehlgeschlagen: {result.Error}";
-        foreach (var operation in job.Operations)
+        foreach (var operation in job.Operations.Where(operation => !result.Items.Any(item => Covers(item, operation))))
         {
             session.Skip(LocationOf(operation), reason, new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return result;
     }
 
-    /// <summary>Writes the job into the backup folder (jobs/), starts the helper elevated and reads its result.</summary>
+    /// <summary>
+    /// Writes the job into the backup folder (jobs/), starts the helper elevated and reads its result – when it ended without one, the items it wrote as
+    /// it went (&lt;job&gt;.partial.json). A cancel writes &lt;job&gt;.cancel and waits for the helper to stop.
+    /// </summary>
     internal static async Task<ElevationResult> RunJobAsync(ElevationJob job, CancellationToken cancellationToken)
     {
-        var jobFile = MachinePath.Combine(job.BackupFolder, "jobs", $"{job.JobId:N}.json");
+        var jobFile = JobFileOf(job);
         var json = JsonSerializer.Serialize(job, JobJson);
         Machine.Files.WriteAllText(jobFile, json);
-        var started = await Machine.Commands.RunElevatedAsync(ProgramPath, [JobArgument, jobFile, HashOf(json)], cancellationToken).ConfigureAwait(false);
+        ProcessResult started;
+        using (cancellationToken.Register(() => TryWrite(CancelFileOf(jobFile), "cancel")))
+        {
+            started = await Machine.Commands.RunElevatedAsync(ProgramPath, [JobArgument, jobFile, HashOf(json)], cancellationToken).ConfigureAwait(false);
+        }
+
         if (started.ExitCode == ICommandRunner.DeclinedExitCode)
         {
             return new ElevationResult { JobId = job.JobId, Declined = true, Error = "Administratorrechte abgelehnt." };
@@ -83,7 +110,46 @@ public static class ElevationService
         var error = result?.Error is { Length: > 0 } written ? written
             : started.Message.Length > 0 ? started.Message
             : "Der Hilfsprozess mit Administratorrechten hat kein Ergebnis geschrieben.";
-        return new ElevationResult { JobId = job.JobId, Error = error };
+        return new ElevationResult { JobId = job.JobId, Error = error, Items = result?.Items is { Count: > 0 } items ? items : ReadPartial(jobFile) };
+    }
+
+    /// <summary>The items a helper wrote as it went (&lt;job&gt;.partial.json) – the record of a helper that ended without its result.</summary>
+    internal static List<RunItem> ReadPartial(string jobFile)
+    {
+        var partial = PartialFileOf(jobFile);
+        try
+        {
+            return Machine.Files.FileExists(partial) ? JsonSerializer.Deserialize<List<RunItem>>(Machine.Files.ReadAllText(partial), CleanerStore.Json) ?? [] : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warning($"The partial result of the elevated job could not be read: {exception.Message}");
+            return [];
+        }
+    }
+
+    internal static string JobFileOf(ElevationJob job) => MachinePath.Combine(job.BackupFolder, "jobs", $"{job.JobId:N}.json");
+
+    internal static string PartialFileOf(ElevationJob job) => PartialFileOf(JobFileOf(job));
+
+    private static string PartialFileOf(string jobFile) => jobFile[..^".json".Length] + ".partial.json";
+
+    private static string CancelFileOf(string jobFile) => jobFile[..^".json".Length] + ".cancel";
+
+    /// <summary>Whether an item of the helper is what an operation did (so a half-done job does not count it as failed too).</summary>
+    private static bool Covers(RunItem item, JobOperation operation) =>
+        item.CleanerId == operation.CleanerId && string.Equals(item.Location, LocationOf(operation), StringComparison.OrdinalIgnoreCase);
+
+    private static void TryWrite(string path, string text)
+    {
+        try
+        {
+            Machine.Files.WriteAllText(path, text);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"{path} could not be written: {exception.Message}");
+        }
     }
 
     /// <summary>
@@ -92,6 +158,18 @@ public static class ElevationService
     /// </summary>
     public static int ExecuteJobFile(string jobFile, string expectedHash)
     {
+        // the helper never follows a junction a user made: the redirection guard of the system (Windows 11) and its own checks of every path
+        RedirectionGuard.Enable();
+        if (Machine.IsThisComputer)
+        {
+            PhysicalFileSystem.VerifyEveryPath = true;
+        }
+        if (!MachinePath.IsRooted(jobFile) || MachinePath.HasRelativeSegments(jobFile) || !jobFile.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Error($"The elevated job {jobFile} is no job file.");
+            return 1;
+        }
+
         var resultFile = ResultFileOf(jobFile);
         ElevationResult result;
         try
@@ -104,12 +182,13 @@ public static class ElevationService
 
             var job = JsonSerializer.Deserialize<ElevationJob>(json, CleanerStore.Json) ?? throw new BusinessException("Der Auftrag ist leer.");
             EnsureValid(job, jobFile);
-            result = Execute(job);
+            result = Execute(job, CancelFileOf(jobFile));
         }
-        catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception)
         {
+            // whatever happened, the helper leaves a result (with what it wrote as it went)
             Log.Error("The elevated job failed", exception);
-            result = new ElevationResult { Error = exception.Message };
+            result = new ElevationResult { Error = exception.Message, Items = ReadPartial(jobFile) };
         }
 
         try
@@ -124,25 +203,61 @@ public static class ElevationService
         }
     }
 
-    /// <summary>Executes the operations of a checked job through a session of its own (in the helper; tests in-process).</summary>
-    internal static ElevationResult Execute(ElevationJob job)
+    /// <summary>
+    /// Executes the operations of a checked job through a session of its own (in the helper; tests in-process). It stops between operations when
+    /// <paramref name="cancelFile"/> appears; on macOS exactly the folders it made go back to the user, whatever happens.
+    /// </summary>
+    internal static ElevationResult Execute(ElevationJob job, string? cancelFile = null)
     {
         var session = RunSession.ForJob(job);
         var restored = new List<RunItem>();
-        foreach (var operation in job.Operations)
+        try
         {
-            try
+            foreach (var operation in job.Operations)
             {
-                Execute(session, operation, restored);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BusinessException or ArgumentException)
-            {
-                session.Skip(LocationOf(operation), exception.Message, new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
+                if (cancelFile is not null && Machine.Files.FileExists(cancelFile))
+                {
+                    session.Skip(LocationOf(operation), "Abgebrochen.", new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
+                    continue;
+                }
+
+                try
+                {
+                    Execute(session, operation, restored);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BusinessException or ArgumentException)
+                {
+                    session.Skip(LocationOf(operation), exception.Message, new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
+                }
             }
         }
+        finally
+        {
+            GiveBackToOwner(job, session.CreatedFolders);
+        }
 
-        GiveBackToOwner(job);
         return new ElevationResult { JobId = job.JobId, Completed = true, Items = [.. session.Items, .. restored] };
+    }
+
+    /// <summary>
+    /// The places the helper changes the registry in: HKLM below CurrentVersion's Run, RunOnce, App Paths, Uninstall, SharedDLLs and
+    /// Explorer\StartupApproved (both views) – what the registry fix, the startup manager and the programs change. Nothing else, whatever a job says.
+    /// </summary>
+    public static bool IsJobRegistryKey(string key)
+    {
+        string normalized;
+        try
+        {
+            normalized = RegistryPath.Normalize(key);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        return new[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion" }
+            .SelectMany(version => JobRegistryPlaces.Select(place => version + "\\" + place))
+            .Any(place => RegistryPath.IsAtOrInside(normalized, place));
     }
 
     private static void Execute(RunSession session, JobOperation operation, List<RunItem> restored)
@@ -154,44 +269,67 @@ public static class ElevationService
                 session.RemoveFile(operation.Path, operation.Root, options);
                 break;
             case JobOperationKind.RemoveFolder:
-                session.RemoveFolder(operation.Path, operation.Root, options);
+                session.RemoveFolder(operation.Path, operation.Root, options with { KeepWhole = operation.ItemKind == RunItemKind.Program });
                 break;
             case JobOperationKind.RemoveRuleMatches:
-                var rule = operation.Rule ?? throw new BusinessException("Dem Auftrag fehlt die Regel.");
-                if (rule.Folder is not null || !FileRules.Roots(rule).Any(root => MachinePath.AreEqual(root, operation.Root)))
+                // the rule is the catalog's own rule of an administrator cleaner, never what the job says
+                var cleaner = CleanerCatalog.ById(operation.CleanerId);
+                var rule = cleaner is { RequiresAdmin: true }
+                    ? cleaner.Rules.FirstOrDefault(candidate => candidate.Folder is null && FileRules.Roots(candidate).Any(root => MachinePath.AreEqual(root, operation.Root)))
+                    : null;
+                if (rule is null)
                 {
-                    throw new BusinessException($"„{operation.Root}“ ist kein Ordner dieser Regel.");
+                    throw new BusinessException($"„{operation.Root}“ ist kein Ordner einer Regel, die Administratorrechte braucht.");
                 }
 
-                session.RemoveRuleMatches(rule, operation.Root, options);
+                session.RemoveRuleMatches(rule, operation.Root, options with { Recreatable = cleaner!.Recreatable });
                 break;
             case JobOperationKind.RemoveRegistryValue:
+                EnsureJobRegistryKey(operation.Key);
                 session.RemoveRegistryValue(operation.Key, operation.ValueName, options);
                 break;
             case JobOperationKind.RemoveRegistryKey:
+                EnsureJobRegistryKey(operation.Key);
                 session.RemoveRegistryKey(operation.Key, options);
                 break;
             case JobOperationKind.SetRegistryValue:
+                // the helper only switches startup entries (StartupApproved, like Task Manager)
+                if (!RegistryPath.Normalize(operation.Key).Contains(@"\Explorer\StartupApproved\", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new BusinessException($"„{operation.Key}“ ändert der Hilfsprozess nicht.");
+                }
+
+                EnsureJobRegistryKey(operation.Key);
                 session.SetRegistryValue(operation.Key, operation.Value ?? throw new BusinessException("Dem Auftrag fehlt der Wert."), options);
                 break;
             case JobOperationKind.RunCommand:
-                if (!AllowedCommands.Contains(NameOf(operation.Program), StringComparer.OrdinalIgnoreCase))
+                var allowed = AllowedCommands.FirstOrDefault(command => command.Name.Equals(NameOf(operation.Program), StringComparison.OrdinalIgnoreCase)
+                                                                        && command.Arguments.SequenceEqual(operation.Arguments, StringComparer.Ordinal));
+                if (allowed.Name is null)
                 {
                     throw new BusinessException($"„{operation.Program}“ darf nicht mit Administratorrechten laufen.");
                 }
 
-                var result = Machine.Commands.RunAsync(operation.Program, operation.Arguments).GetAwaiter().GetResult();
+                var result = Machine.Commands.RunAsync(allowed.Program(), allowed.Arguments).GetAwaiter().GetResult();
                 session.RecordCommand(operation.Description, result, options);
                 break;
             case JobOperationKind.Restore:
                 foreach (var item in operation.Items)
                 {
-                    restored.Add(RevertService.RevertItem(item, session.BackupFolder).Item);
+                    restored.Add(RevertService.RevertItem(item, session.BackupFolder, elevated: true).Item);
                 }
 
                 break;
             default:
                 throw new BusinessException("Diesen Auftrag gibt es nicht.");
+        }
+    }
+
+    private static void EnsureJobRegistryKey(string key)
+    {
+        if (!IsJobRegistryKey(key))
+        {
+            throw new BusinessException($"„{key}“ ändert der Hilfsprozess nicht.");
         }
     }
 
@@ -212,16 +350,25 @@ public static class ElevationService
         }
     }
 
-    /// <summary>macOS: the folders the helper (root) created in the backup belong to the user again, so the user's ThixCleaner can release them.</summary>
-    private static void GiveBackToOwner(ElevationJob job)
+    /// <summary>
+    /// macOS: the folders the helper (root) made in the backup belong to the user again, so the user's ThixCleaner can release them – exactly those,
+    /// one by one, never following a link (chown -h), never recursively: what root moved there keeps its owner (and its setuid bit), and a hard
+    /// link a process of the user planted in the backup is never handed over.
+    /// </summary>
+    private static void GiveBackToOwner(ElevationJob job, IReadOnlyList<string> createdFolders)
     {
-        if (!Machine.IsMacOS || job.OwnerUserId is not { } owner || !Machine.Files.FolderExists(MachinePath.Combine(job.BackupFolder, "items")))
+        if (!Machine.IsMacOS || job.OwnerUserId is not { } owner)
         {
             return;
         }
 
-        Machine.Commands.RunAsync("/usr/sbin/chown", ["-R", owner.ToString(System.Globalization.CultureInfo.InvariantCulture), MachinePath.Combine(job.BackupFolder, "items")])
-            .GetAwaiter().GetResult();
+        var folders = createdFolders.Where(folder => Machine.Files.Info(folder) is { Kind: FileEntryKind.Folder }).ToList();
+        if (folders.Count == 0)
+        {
+            return;
+        }
+
+        Machine.Commands.RunAsync("/usr/sbin/chown", ["-h", owner.ToString(System.Globalization.CultureInfo.InvariantCulture), .. folders]).GetAwaiter().GetResult();
     }
 
     private static ElevationResult? ReadResult(string resultFile)

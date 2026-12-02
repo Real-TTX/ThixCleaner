@@ -31,7 +31,7 @@ public static class CleanService
                         needs.Add(new BackupNeed(location.DatabaseBytes));
                         break;
                     case ScanLocationKind.Files or ScanLocationKind.Entry when location.Bytes > 0:
-                        needs.Add(new BackupNeed(location.Bytes, finding.Cleaner.Recreatable, canBackUp));
+                        needs.Add(new BackupNeed(location.Bytes, finding.Cleaner.Recreatable, canBackUp, Divisible: location.Kind == ScanLocationKind.Files));
                         break;
                 }
             }
@@ -123,6 +123,11 @@ public static class CleanService
         catch (OperationCanceledException)
         {
             outcome = RunOutcome.Cancelled;
+        }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
         }
 
         var run = session.Complete(outcome);

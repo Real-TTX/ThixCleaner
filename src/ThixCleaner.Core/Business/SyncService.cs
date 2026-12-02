@@ -247,6 +247,20 @@ public static class SyncService
         _loop = null;
     }
 
+    /// <summary>A change here wakes the loop (debounced: many saves in a row are one round); changes from the cloud do not.</summary>
+    private static readonly Timer KickTimer = new(_ => Kick());
+
+    static SyncService()
+    {
+        DataEvents.Changed += (_, change) =>
+        {
+            if (!change.IsRemote)
+            {
+                KickTimer.Change(300, Timeout.Infinite);
+            }
+        };
+    }
+
     /// <summary>Something changed here (or the network is back): sync now instead of waiting.</summary>
     public static void Kick()
     {
@@ -297,6 +311,13 @@ public static class SyncService
     /// <summary>Keeps the sign-in (the token protected, the account in the settings), marks everything for upload and starts the loop.</summary>
     private static Task CompleteSignInAsync(string url, DeviceLoginResponse login)
     {
+        if (!IsUsableLogin(login))
+        {
+            // nothing of it is stored: a line break in the token or the user name would be a second command of "security -i" on a Mac
+            SetStatus(new SyncStatus(CloudState.Off, NotConnected));
+            throw new BusinessException("Die MatCloud hat eine ungültige Anmeldung geschickt.", nameof(CloudSettings.ServerUrl));
+        }
+
         var protectedToken = TokenStore.Save(AccountKey(url, login.Account.UserName), login.Token);
         SettingsService.UpdateCloud(_ => new CloudSettings
         {
@@ -332,6 +353,13 @@ public static class SyncService
                 kickToken = _kick.Token;
             }
 
+            if (AccessPolicy.IsCloudDisabled)
+            {
+                // the policy came while the program runs: nothing leaves the computer any more
+                SetStatus(new SyncStatus(CloudState.Off, "Durch Richtlinie deaktiviert"));
+                return;
+            }
+
             var cloud = SettingsService.Get().Cloud;
             var token = ReadToken(cloud);
             if (!cloud.IsConnected || token is null)
@@ -344,11 +372,12 @@ public static class SyncService
             {
                 using var client = CloudClient.Create(cloud.ServerUrl, token);
                 SetStatus(_status with { State = CloudState.Syncing, Message = "Synchronisiere …" });
-                await RoundAsync(client, stopToken);
+                var stuck = await RoundAsync(client, stopToken);
                 SetStatus(new SyncStatus(CloudState.Online, "Synchronisiert", DateTimeOffset.Now));
                 delay = TimeSpan.FromSeconds(2);
 
-                if (CleanerStore.Pending(1).Count > 0)
+                // more to push right away – unless the last push made no progress (then the long poll waits as usual)
+                if (!stuck && CleanerStore.Pending(1).Count > 0)
                 {
                     continue;
                 }
@@ -411,43 +440,46 @@ public static class SyncService
     /// pull the account's changes -> push local changes. Pulling first is how two writers of the same row meet: a row that changed here and
     /// elsewhere is decided by UpdatedAt (CleanerSyncItems) before this computer could overwrite the newer one.
     /// </summary>
-    private static async Task RoundAsync(CloudClient client, CancellationToken cancellationToken)
+    /// <summary>One round; true when the push made no progress (what is pending stays pending).</summary>
+    private static async Task<bool> RoundAsync(CloudClient client, CancellationToken cancellationToken)
     {
+        if (AccessPolicy.IsCloudDisabled)
+        {
+            return true;
+        }
+
         await PullAsync(client, cancellationToken);
-        await PushAsync(client, cancellationToken);
+        return await PushAsync(client, cancellationToken);
     }
 
-    private static async Task PushAsync(CloudClient client, CancellationToken cancellationToken)
+    /// <summary>
+    /// Pushes what is pending, batch after batch. A round that changes nothing (the cloud refused every row and none became synced) ends the push:
+    /// a refused row never spins the loop against the cloud. True when it stopped without progress.
+    /// </summary>
+    private static async Task<bool> PushAsync(CloudClient client, CancellationToken cancellationToken)
     {
+        IReadOnlyList<PendingRow>? previous = null;
         for (var round = 0; round < 100; round++)
         {
+            if (AccessPolicy.IsCloudDisabled)
+            {
+                return true;
+            }
+
             var pending = CleanerStore.Pending(SyncContract.MaxBatchSize);
             if (pending.Count == 0)
             {
-                return;
+                return false;
             }
 
-            // the body of one push stays well below the limit of the cloud
-            var batch = new List<(PendingRow Row, SyncItemDto Item)>();
-            long bytes = 0;
-            foreach (var row in pending)
+            if (previous is not null && pending.SequenceEqual(previous))
             {
-                var item = CleanerSyncItems.ToItem(row);
-                if (item is null)
-                {
-                    MarkLocalOnly(row);
-                    continue;
-                }
-
-                bytes += item.Data?.Length ?? 0;
-                if (batch.Count > 0 && bytes > SyncContract.MaxPushBytes / 4)
-                {
-                    break;
-                }
-
-                batch.Add((row, item));
+                Log.Warning($"Sync: {pending.Count} rows stay pending – the cloud did not take them");
+                return true;
             }
 
+            previous = pending;
+            var batch = TakeBatch(pending);
             if (batch.Count == 0)
             {
                 continue;
@@ -470,11 +502,43 @@ public static class SyncService
                     catch (CloudException single) when (single.StatusCode == System.Net.HttpStatusCode.BadRequest)
                     {
                         Log.Warning($"The cloud refused {entry.Row.Kind} {entry.Row.Id}: {single.Message}");
-                        MarkLocalOnly(entry.Row);
+                        // only what was sent: a change or a delete made meanwhile still goes up
+                        CleanerStore.SetLocalOnlyIfUnchanged(entry.Row);
                     }
                 }
             }
         }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The items of a push (the body stays well below the limit of the cloud). A row without data (deleted since it was listed) is only made
+    /// local when it is still live – a tombstone that appeared meanwhile stays pending and goes up as a delete.
+    /// </summary>
+    internal static List<(PendingRow Row, SyncItemDto Item)> TakeBatch(IReadOnlyList<PendingRow> pending)
+    {
+        var batch = new List<(PendingRow Row, SyncItemDto Item)>();
+        long bytes = 0;
+        foreach (var row in pending)
+        {
+            var item = CleanerSyncItems.ToItem(row);
+            if (item is null)
+            {
+                CleanerStore.SetLiveRowLocalOnly(row.Kind, row.Id);
+                continue;
+            }
+
+            bytes += item.Data?.Length ?? 0;
+            if (batch.Count > 0 && bytes > SyncContract.MaxPushBytes / 4)
+            {
+                break;
+            }
+
+            batch.Add((row, item));
+        }
+
+        return batch;
     }
 
     private static void ApplyPushResults(SyncPushResponse response, List<(PendingRow Row, SyncItemDto Item)> batch)
@@ -499,7 +563,6 @@ public static class SyncService
         }
     }
 
-    private static void MarkLocalOnly(PendingRow row) => CleanerStore.SetSyncState(row.Kind, row.Id, SyncState.LocalOnly);
 
     /// <summary>Applies everything above the last revision.</summary>
     private static async Task PullAsync(CloudClient client, CancellationToken cancellationToken)
@@ -545,6 +608,11 @@ public static class SyncService
         cloud.IsConnected ? TokenStore.Read(AccountKey(cloud.ServerUrl, cloud.UserName), cloud.ProtectedToken) : null;
 
     private static string AccountKey(string serverUrl, string userName) => $"{userName}@{serverUrl}";
+
+    /// <summary>A sign-in the cloud sent that can be kept: a token, and neither it nor the user name holds a control character.</summary>
+    private static bool IsUsableLogin(DeviceLoginResponse login) =>
+        !string.IsNullOrEmpty(login.Token) && !TokenStore.HasControlCharacters(login.Token) &&
+        login.Account?.UserName is { } userName && !TokenStore.HasControlCharacters(userName);
 
     private static void SetStatus(SyncStatus status)
     {

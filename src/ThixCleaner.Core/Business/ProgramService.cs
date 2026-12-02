@@ -83,7 +83,7 @@ public static class ProgramService
             return [];
         }
 
-        return [.. LeftoverService.ForBundle(program.BundleId).Items.Select(item => new ProgramLeftover(item.Path, item.Root, item.IsFolder, item.Bytes))];
+        return [.. LeftoverService.ForUninstall(program.BundleId, program.BundlePath).Items.Select(item => new ProgramLeftover(item.Path, item.Root, item.IsFolder, item.Bytes))];
     }
 
     // ---- Removing -------------------------------------------------------------------------------------------------
@@ -100,7 +100,7 @@ public static class ProgramService
         }
 
         var bundle = program.SizeBytes ?? Machine.Files.SizeOf(program.BundlePath);
-        return BackupService.Plan([new BackupNeed(Math.Max(1, bundle)), .. LeftoversOf(program).Select(leftover => new BackupNeed(Math.Max(1, leftover.Bytes)))]);
+        return BackupService.Plan([new BackupNeed(Math.Max(1, bundle)), .. LeftoversOf(program).Select(leftover => new BackupNeed(Math.Max(1, leftover.Bytes), Divisible: leftover.IsFolder))]);
     }
 
     /// <summary>The pre-check of "Eintrag entfernen" (a registry key: revertible unless "Nichts sichern").</summary>
@@ -160,6 +160,11 @@ public static class ProgramService
             session.Complete(RunOutcome.Cancelled, $"Programme: Eintrag „{current.Name}“ – abgebrochen");
             throw;
         }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
+        }
 
         var done = session.Items.Any(item => item.Outcome == RunItemOutcome.Removed);
         var run = session.Complete(summary: done ? $"Programme: Eintrag „{current.Name}“ entfernt" : $"Programme: Eintrag „{current.Name}“ nicht entfernt");
@@ -201,11 +206,25 @@ public static class ProgramService
     {
         var programs = new List<InstalledProgram>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // the drives are asked once for all entries (a drive that is not ready makes its programs "unknown", never "orphaned")
+        using var drives = ProgramPaths.RememberDrives();
         foreach (var (key, scope, is32Bit) in UninstallKeys)
         {
-            foreach (var name in Machine.Registry.SubKeyNames(key))
+            foreach (var name in SafeSubKeyNames(key))
             {
-                if (WindowsProgram(key, scope, is32Bit, name) is { } program && seen.Add($"{program.Name}|{program.Version}|{program.Scope}"))
+                InstalledProgram? program;
+                try
+                {
+                    program = WindowsProgram(key, scope, is32Bit, name);
+                }
+                catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+                {
+                    // one entry a security or management agent closed to this user never hides the other programs
+                    Log.Warning($"The uninstall entry {key}\\{name} could not be read: {exception.Message}");
+                    continue;
+                }
+
+                if (program is not null && seen.Add($"{program.Name}|{program.Version}|{program.Scope}"))
                 {
                     programs.Add(program);
                 }
@@ -214,6 +233,27 @@ public static class ProgramService
 
         return programs;
     }
+
+    private static IReadOnlyList<string> SafeSubKeyNames(string key)
+    {
+        try
+        {
+            return Machine.Registry.SubKeyNames(key);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            Log.Warning($"The uninstall entries of {key} could not be read: {exception.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>A path's state for "orphaned": present, certainly missing (ProgramPaths' careful rule), or unknown (a drive that is not ready, locked …).</summary>
+    private static bool? Exists(TargetState state) => state switch
+    {
+        TargetState.Present => true,
+        TargetState.Missing => false,
+        _ => null,
+    };
 
     private static InstalledProgram? WindowsProgram(string root, InstallScope scope, bool is32Bit, string keyName)
     {
@@ -235,12 +275,13 @@ public static class ProgramService
         var quiet = Text("QuietUninstallString");
         var command = uninstall.Length > 0 ? uninstall : quiet;
         var (uninstaller, _) = WindowsCommand.Split(WindowsCommand.Expand(command));
+        // "missing" is certain or nothing (ProgramPaths): a program on a drive that is not ready or locked is not orphaned
         bool? uninstallerExists = command.Length == 0 ? false
             : WindowsCommand.IsSystemProgram(uninstaller) || !MachinePath.IsWindowsStyle(uninstaller) ? null
-            : Machine.Files.FileExists(uninstaller);
+            : Exists(ProgramPaths.StateOfCommand(command, out _));
         var location = Text("InstallLocation").Trim('"');
         var expandedLocation = ExpandedPath(location);
-        bool? locationExists = expandedLocation is null ? null : Machine.Files.FolderExists(expandedLocation);
+        bool? locationExists = expandedLocation is null ? null : Exists(ProgramPaths.StateOf(expandedLocation));
         var orphaned = uninstallerExists == false && locationExists != true;
         var self = keyName.Equals("ThixCleaner", StringComparison.OrdinalIgnoreCase) || name.Equals("ThixCleaner", StringComparison.OrdinalIgnoreCase);
         var noRemove = Number("NoRemove") == 1;
@@ -297,6 +338,11 @@ public static class ProgramService
             catch (OperationCanceledException)
             {
                 session.Complete(RunOutcome.Cancelled, $"Programme: „{program.Name}“ – abgebrochen");
+                throw;
+            }
+            catch (Exception exception)
+            {
+                BackupService.Abort(session, exception);
                 throw;
             }
 
@@ -439,11 +485,10 @@ public static class ProgramService
             throw new BusinessException($"„{program.Name}“ läuft noch – bitte zuerst beenden.");
         }
 
-        var leftovers = LeftoversOf(program);
         var root = MachinePath.GetParent(program.BundlePath)!;
         var data = JsonSerializer.Serialize(new { program.Name, program.BundleId, program.Version }, CleanerStore.Json);
         var message = StartupService.WithBackup("Deinstalliert – die App liegt in der Sicherung, „Rückgängig machen“ im Verlauf holt sie zurück.");
-        var options = new ItemOptions { CleanerId = AppCleanerId, Kind = RunItemKind.Program, Message = message, Data = data };
+        var options = new ItemOptions { CleanerId = AppCleanerId, Kind = RunItemKind.Program, Message = message, Data = data, KeepWhole = true };
         var asAdmin = Machine.Paths[KnownFolder.Applications] is { } applications && MachinePath.IsInside(program.BundlePath, applications);
         var session = BackupService.BeginRun(new RunStart(RunKind.Programs) { Plan = plan, AllowWithoutBackup = allowWithoutBackup });
         var removed = false;
@@ -456,7 +501,8 @@ public static class ProgramService
 
             // the leftovers go only with the app: a bundle that stayed (declined, over the limit, in use) keeps its data
             removed = !Machine.Files.FolderExists(program.BundlePath);
-            foreach (var leftover in removed ? leftovers : [])
+            // asked again now: the removal never trusts the list from before the confirmation
+            foreach (var leftover in removed ? LeftoversOf(program) : [])
             {
                 var leftoverOptions = new ItemOptions { CleanerId = LeftoverCleanerId, Message = StartupService.WithBackup($"Rest von „{program.Name}“ – in der Sicherung.") };
                 var item = leftover.IsFolder
@@ -468,6 +514,11 @@ public static class ProgramService
         catch (OperationCanceledException)
         {
             session.Complete(RunOutcome.Cancelled, $"Programme: „{program.Name}“ – abgebrochen");
+            throw;
+        }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
             throw;
         }
 

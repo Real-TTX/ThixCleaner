@@ -19,6 +19,7 @@ public static class BackupService
 
     private static readonly object Gate = new();
     private static readonly HashSet<Guid> ActiveRuns = [];
+    private static readonly HashSet<Guid> RevertingRuns = [];
 
     /// <summary>
     /// The pre-check of a run: with the backup mode and the limit, what goes into the backup, what goes without (by the mode; re-creatable things
@@ -42,12 +43,29 @@ public static class BackupService
         var backup = wantedBytes;
         if (wantedBytes > limit)
         {
-            recreatableOver = AccessPolicy.IsBackupRequired ? 0 : wanted.Where(need => need.Recreatable).Sum(need => need.Bytes);
-            backup = wantedBytes - recreatableOver;
-            if (backup > limit)
+            // re-creatable things go without a backup first; the rest fills the limit in the order of the run, as RunSession decides it: a need that
+            // no longer fits goes whole without a backup – only many files (a folder, a rule) are backed up one by one while the limit lasts
+            var required = AccessPolicy.IsBackupRequired;
+            recreatableOver = required ? 0 : wanted.Where(need => need.Recreatable).Sum(need => need.Bytes);
+            backup = 0;
+            var left = limit;
+            foreach (var need in wanted.Where(need => required || !need.Recreatable))
             {
-                over = backup - limit;
-                backup = limit;
+                if (need.Bytes <= left)
+                {
+                    backup += need.Bytes;
+                    left -= need.Bytes;
+                }
+                else if (need.Divisible)
+                {
+                    backup += left;
+                    over += need.Bytes - left;
+                    left = 0;
+                }
+                else
+                {
+                    over += need.Bytes;
+                }
             }
         }
 
@@ -98,6 +116,12 @@ public static class BackupService
             ActiveRuns.Add(run.Id);
         }
 
+        if (Machine.IsThisComputer)
+        {
+            // other ThixCleaner processes (the tray, the window, "--clean") see the run is alive
+            RunLock.Take(run.Id, folder);
+        }
+
         CleanerStore.Save(run, SyncState.LocalOnly);
         var session = new RunSession(run, folder, start, AccessGuard.EffectiveBackupMode, settings.BackupMaxBytes, settings.BackupRetentionDays,
             RemovalRules.Current(start.ExcludePatterns), persist: true);
@@ -129,9 +153,92 @@ public static class BackupService
         }
     }
 
+    /// <summary>Whether the run is still in progress – in this process or in another ThixCleaner process (its lock is held there).</summary>
+    public static bool IsActive(CleanRun run) =>
+        IsActive(run.Id) || Machine.IsThisComputer && FolderOf(run) is { } folder && RunLock.IsHeldElsewhere(run.Id, folder);
+
+    /// <summary>Whether any run is in progress now – in this process or in another ThixCleaner process (one clean at a time).</summary>
+    public static bool IsAnyRunActive()
+    {
+        lock (Gate)
+        {
+            if (ActiveRuns.Count > 0)
+            {
+                return true;
+            }
+        }
+
+        return LocalRuns().Any(run => run.Outcome == RunOutcome.Running && IsActive(run));
+    }
+
+    /// <summary>A revert of the run is in progress (pruning and deleting leave its backup alone); dispose when it is done.</summary>
+    public static IDisposable BeginRevert(Guid runId)
+    {
+        lock (Gate)
+        {
+            if (!RevertingRuns.Add(runId))
+            {
+                throw new BusinessException("Dieser Lauf wird gerade wiederhergestellt.");
+            }
+        }
+
+        return new RevertGate(runId);
+    }
+
+    /// <summary>
+    /// A feature's run ended by an error nobody expected (a full disk, a locked database): the protocol says so and the run is completed with
+    /// errors – never left "running" (not revertible, its journal unwritten) until the program starts again. The caller rethrows.
+    /// </summary>
+    public static void Abort(RunSession session, Exception exception)
+    {
+        if (session.IsCompleted)
+        {
+            return;
+        }
+
+        Infrastructure.Log.Error($"Run {session.RunId} ended by an error", exception);
+        session.Log($"Fehler: {exception.Message.Trim()}");
+        try
+        {
+            session.Complete(RunOutcome.CompletedWithErrors);
+        }
+        catch (Exception completing) when (completing is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Infrastructure.Log.Error($"Run {session.RunId} could not be completed", completing);
+        }
+    }
+
+    /// <summary>Whether a revert of the run is in progress.</summary>
+    public static bool IsReverting(Guid runId)
+    {
+        lock (Gate)
+        {
+            return RevertingRuns.Contains(runId);
+        }
+    }
+
+    /// <summary>
+    /// What ThixCleaner does with its backups when it starts: runs another start ended in the middle of are closed (and can be reverted at once),
+    /// and expired backups are released – not only after the next run. A failure is logged, never thrown.
+    /// </summary>
+    public static void Housekeeping()
+    {
+        try
+        {
+            CloseInterruptedRuns();
+            Prune();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Infrastructure.Log.Warning($"The backups could not be tidied up: {exception.Message}");
+        }
+    }
+
     /// <summary>
     /// Releases backups: expired ones (BackupRetentionDays), then the oldest while all together exceed BackupMaxBytes (<paramref name="keep"/>
-    /// stays: the run that just ended), and the folders whose protocol is older than <see cref="ProtocolRetentionDays"/> days.
+    /// stays: the run that just ended), and the folders whose protocol is older than <see cref="ProtocolRetentionDays"/> days. A run in progress
+    /// (here or in another process) or being reverted is never touched; a backup that cannot be deleted completely is no longer counted as a
+    /// backup (its run is not revertible any more) and never makes a newer one go in its place.
     /// </summary>
     public static PruneResult Prune(Guid? keep = null)
     {
@@ -139,11 +246,15 @@ public static class BackupService
         var now = AppClock.UtcNow;
         var expired = 0;
         long released = 0;
-        var candidates = LocalRuns().Where(run => run.HasBackup && run.Id != keep && !IsActive(run.Id)).OrderBy(run => run.StartedAt).ToList();
+        var candidates = LocalRuns().Where(run => run.HasBackup && run.Id != keep && !IsActive(run) && !IsReverting(run.Id)).OrderBy(run => run.StartedAt).ToList();
         foreach (var run in candidates.Where(run => run.BackupExpiresAt is { } expiry && expiry <= now).ToList())
         {
-            released += Release(run, BackupState.Expired);
-            expired++;
+            if (Release(run, BackupState.Expired))
+            {
+                released += run.BackedUpBytes;
+                expired++;
+            }
+
             candidates.Remove(run);
         }
 
@@ -155,10 +266,14 @@ public static class BackupService
                 break;
             }
 
-            var bytes = Release(run, BackupState.Expired);
-            released += bytes;
-            total -= bytes;
-            expired++;
+            // a release that failed half way still took the run out of the count (it is no backup any more): no newer one goes for it
+            if (Release(run, BackupState.Expired))
+            {
+                released += run.BackedUpBytes;
+                expired++;
+            }
+
+            total -= run.BackedUpBytes;
         }
 
         var removedFolders = RemoveOldFolders(settings, now);
@@ -175,12 +290,22 @@ public static class BackupService
     {
         var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
         AccessGuard.EnsureBackupAvailable(run);
-        if (IsActive(runId))
+        if (IsActive(run))
         {
             throw new BusinessException("Dieser Lauf ist noch nicht fertig.");
         }
 
-        Release(run, BackupState.Deleted);
+        if (IsReverting(runId))
+        {
+            throw new BusinessException("Dieser Lauf wird gerade wiederhergestellt.");
+        }
+
+        if (!Release(run, BackupState.Deleted))
+        {
+            throw new BusinessException("Die Sicherung ließ sich nicht vollständig löschen (eine Datei ist geöffnet oder gesperrt) – " +
+                                        "der Lauf kann nicht mehr zurückgenommen werden; der Rest wird beim nächsten Aufräumen gelöscht.");
+        }
+
         return CleanerStore.Find<CleanRun>(runId) ?? run;
     }
 
@@ -198,28 +323,139 @@ public static class BackupService
         }
     }
 
-    /// <summary>Runs the program ended in the middle of (outcome Running, not in progress here) are closed as cancelled.</summary>
+    /// <summary>
+    /// Runs a program ended in the middle of (outcome Running, in progress neither here nor in another process) are closed as cancelled: an item that
+    /// was recorded before its files moved is counted again from what lies in the backup, the helper's results that never came back are taken in,
+    /// and the backup describes itself again (journal.json, registry.reg, the end of the protocol).
+    /// </summary>
     public static void CloseInterruptedRuns()
     {
-        foreach (var run in LocalRuns().Where(run => run.Outcome == RunOutcome.Running && !IsActive(run.Id)))
+        foreach (var run in LocalRuns().Where(run => run.Outcome == RunOutcome.Running && !IsActive(run)))
         {
+            var folder = FolderOf(run);
             var items = CleanerStore.LoadItems(run.Id);
-            var removed = items.Where(item => item.Outcome == RunItemOutcome.Removed).ToList();
-            var backedUp = removed.Where(item => item.BackedUp).Sum(item => item.Bytes);
-            var closed = run with
+            if (folder is not null)
             {
-                Outcome = RunOutcome.Cancelled,
-                FinishedAt = run.UpdateDate,
-                ItemCount = items.Count,
-                RemovedBytes = removed.Sum(item => item.Bytes),
-                BackedUpBytes = backedUp,
-                BackupState = removed.Count == 0 ? BackupState.None : removed.All(item => item.BackedUp) ? BackupState.Backed : backedUp > 0 ? BackupState.Partial : BackupState.None,
-                BackupExpiresAt = backedUp > 0 ? run.StartedAt.AddDays(SettingsService.Get().BackupRetentionDays) : null,
-                Summary = $"Unterbrochen – {GermanText.Count(removed.Count, "Element", "Elemente")} entfernt",
+                items = RecountPending(folder, [.. items, .. OrphanedJobItems(folder, items)]);
+                CleanerStore.SaveItems(items);
+            }
+
+            var finished = items.Count > 0 ? items.Max(item => item.UpdateDate) : run.StartedAt;
+            var closed = RunSession.Closed(run, items, finished, RunOutcome.Cancelled, SettingsService.Get().BackupRetentionDays, expiryBase: run.StartedAt);
+            closed = closed with
+            {
+                Summary = $"Unterbrochen – {GermanText.Count(items.Count(item => item.Outcome == RunItemOutcome.Removed), "Element", "Elemente")} entfernt",
                 UpdateDate = AppClock.Stamp(),
             };
             CleanerStore.Save(closed);
+            if (folder is not null)
+            {
+                WriteJournal(folder, closed, items);
+            }
+
             DataEvents.Raise(EntityKind.Run, run.Id);
+        }
+    }
+
+    /// <summary>An item recorded before its files moved (the program ended in the middle): its bytes and files are what lies in the backup now.</summary>
+    internal static List<RunItem> RecountPending(string folder, List<RunItem> items)
+    {
+        var result = new List<RunItem>();
+        foreach (var item in items)
+        {
+            if (item.Outcome != RunItemOutcome.Removed || item.Message != RunSession.PendingMessage)
+            {
+                result.Add(item);
+                continue;
+            }
+
+            var backup = item.BackupPath.Length > 0 ? MachinePath.Combine(folder, item.BackupPath) : null;
+            var entry = backup is null ? null : SafeInfo(backup);
+            var files = entry switch
+            {
+                { Kind: FileEntryKind.Folder } => Machine.Files.Enumerate(backup!, recursive: true).Where(file => !file.IsFolder).ToList(),
+                null => [],
+                _ => [entry],
+            };
+            if (item.BackedUp && files.Count == 0 && entry is null)
+            {
+                result.Add(item with { Outcome = RunItemOutcome.Skipped, BackedUp = false, Revertible = false, BackupPath = "", Message = "Unterbrochen – nichts entfernt." });
+                continue;
+            }
+
+            result.Add(item with
+            {
+                Bytes = item.BackedUp ? files.Sum(file => file.Length) : item.Bytes,
+                FileCount = item.BackedUp ? files.Count : item.FileCount,
+                Message = item.BackedUp
+                    ? $"Unterbrochen – {GermanText.Count(files.Count, "Datei", "Dateien")} liegen in der Sicherung."
+                    : "Unterbrochen – ohne Sicherung entfernt (mindestens so viel).",
+                UpdateDate = AppClock.Stamp(),
+            });
+        }
+
+        return result;
+    }
+
+    /// <summary>The items of elevated jobs whose result never came back (the program ended while the helper ran).</summary>
+    private static IEnumerable<RunItem> OrphanedJobItems(string folder, List<RunItem> known)
+    {
+        var jobs = MachinePath.Combine(folder, "jobs");
+        if (SafeInfo(jobs) is not { Kind: FileEntryKind.Folder })
+        {
+            return [];
+        }
+
+        var found = new List<RunItem>();
+        foreach (var file in Machine.Files.List(jobs).Where(file => file.IsFile && file.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                                                                    && !file.Name.Contains(".result.", StringComparison.OrdinalIgnoreCase)
+                                                                    && !file.Name.Contains(".partial.", StringComparison.OrdinalIgnoreCase)))
+        {
+            var result = MachinePath.Combine(jobs, file.Name[..^".json".Length] + ".result.json");
+            var items = Machine.Files.FileExists(result) ? ReadResultItems(result) : ElevationService.ReadPartial(file.Path);
+            found.AddRange(items.Where(item => known.All(existing => existing.Id != item.Id) && found.All(existing => existing.Id != item.Id)));
+        }
+
+        return found;
+    }
+
+    private static List<RunItem> ReadResultItems(string file)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ElevationResult>(Machine.Files.ReadAllText(file), CleanerStore.Json)?.Items ?? [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>journal.json, registry.reg and the end of the protocol of a closed run (the backup describes itself).</summary>
+    private static void WriteJournal(string folder, CleanRun run, List<RunItem> items)
+    {
+        try
+        {
+            Machine.Files.WriteAllText(MachinePath.Combine(folder, "journal.json"),
+                JsonSerializer.Serialize(new BackupJournal { Run = run, Items = items }, CleanerStore.ReadableJson));
+            RunSession.WriteRegistryFile(folder, items);
+            Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"), $"{GermanText.Stamp(AppClock.Now)}  Ende: {run.Summary}{Environment.NewLine}");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Infrastructure.Log.Warning($"The journal of the interrupted run {run.Id} could not be written: {exception.Message}");
+        }
+    }
+
+    private static FileEntry? SafeInfo(string path)
+    {
+        try
+        {
+            return Machine.Files.Info(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
@@ -230,6 +466,8 @@ public static class BackupService
         {
             ActiveRuns.Remove(session.RunId);
         }
+
+        RunLock.Release(session.RunId);
 
         DataEvents.Raise(EntityKind.Run, session.RunId);
         try
@@ -266,33 +504,26 @@ public static class BackupService
     /// <summary>The runs of this device.</summary>
     internal static List<CleanRun> LocalRuns() => CleanerStore.Load<CleanRun>().Where(run => !run.IsRemote).ToList();
 
-    /// <summary>Deletes the items and registry.reg of a run's backup (journal and protocol stay); returns the bytes released.</summary>
-    private static long Release(CleanRun run, BackupState state)
+    /// <summary>
+    /// Deletes the items and registry.reg of a run's backup (journal and protocol stay). The run stops being a backup BEFORE anything is deleted, so
+    /// a half-deleted backup never claims to be complete; what could not be deleted is tried again by the next pruning (<see cref="RemoveOldFolders"/>).
+    /// True when everything went.
+    /// </summary>
+    private static bool Release(CleanRun run, BackupState state)
     {
         var folder = FolderOf(run);
-        if (folder is not null)
-        {
-            try
-            {
-                Machine.Files.DeleteFolder(MachinePath.Combine(folder, "items"));
-                Machine.Files.DeleteFile(MachinePath.Combine(folder, "registry.reg"));
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                Infrastructure.Log.Warning($"The backup of run {run.Id} could not be deleted completely: {exception.Message}");
-                return 0;
-            }
-        }
-
-        var now = AppClock.Stamp();
-        CleanerStore.Save(run with { BackupState = state, BackedUpBytes = 0, UpdateDate = now });
+        var fresh = CleanerStore.Find<CleanRun>(run.Id) ?? run;
+        CleanerStore.Save(fresh with { BackupState = state, BackedUpBytes = 0, UpdateDate = AppClock.Stamp() });
         CleanerStore.SetItemsNotRevertible(run.Id);
+        var complete = folder is null || DeleteBackupFiles(folder, run.Id);
         if (folder is not null)
         {
             try
             {
-                Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"),
-                    $"{GermanText.Stamp(AppClock.Now)}  Sicherung {(state == BackupState.Deleted ? "gelöscht" : "abgelaufen")} – {GermanText.Size(run.BackedUpBytes)} freigegeben.{Environment.NewLine}");
+                var what = state == BackupState.Deleted ? "gelöscht" : "abgelaufen";
+                Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"), complete
+                    ? $"{GermanText.Stamp(AppClock.Now)}  Sicherung {what} – {GermanText.Size(run.BackedUpBytes)} freigegeben.{Environment.NewLine}"
+                    : $"{GermanText.Stamp(AppClock.Now)}  Sicherung {what} – nicht alles ließ sich löschen (in Verwendung); der Rest wird später gelöscht.{Environment.NewLine}");
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -300,7 +531,39 @@ public static class BackupService
         }
 
         DataEvents.Raise(EntityKind.Run, run.Id);
-        return run.BackedUpBytes;
+        return complete;
+    }
+
+    /// <summary>items/ and registry.reg of a backup folder; false when something stayed.</summary>
+    private static bool DeleteBackupFiles(string folder, Guid runId)
+    {
+        try
+        {
+            Machine.Files.DeleteFolder(MachinePath.Combine(folder, "items"));
+            Machine.Files.DeleteFile(MachinePath.Combine(folder, "registry.reg"));
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Infrastructure.Log.Warning($"The backup of run {runId} could not be deleted completely: {exception.Message}");
+            return false;
+        }
+    }
+
+    private sealed class RevertGate(Guid runId) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                lock (Gate)
+                {
+                    RevertingRuns.Remove(runId);
+                }
+            }
+        }
     }
 
     /// <summary>Folders whose protocol is old (the run's backup is gone) and folders no run knows (older than the retention).</summary>
@@ -317,9 +580,16 @@ public static class BackupService
         foreach (var entry in Machine.Files.List(root).Where(entry => entry.IsFolder).ToList())
         {
             var known = runs.GetValueOrDefault(entry.Name);
-            if (known is not null && IsActive(known.Id))
+            if (known is not null && (IsActive(known) || IsReverting(known.Id)))
             {
                 continue;
+            }
+
+            if (known is { HasBackup: false, BackupState: BackupState.Expired or BackupState.Deleted }
+                && Machine.Files.FolderExists(MachinePath.Combine(entry.Path, "items")))
+            {
+                // the rest of a release that failed (a file was open): tried again
+                DeleteBackupFiles(entry.Path, known.Id);
             }
 
             var tooOld = known is null

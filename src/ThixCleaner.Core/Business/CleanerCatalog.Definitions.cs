@@ -17,6 +17,9 @@ public static partial class CleanerCatalog
 {
     private static readonly TimeSpan OneDay = TimeSpan.FromHours(24);
 
+    /// <summary>Explorer's Quick Access (the folders the person pinned): a jump list of its own that "Zuletzt verwendete Dokumente" leaves alone.</summary>
+    internal const string QuickAccessList = "f01b4d95cf55d32a.automaticDestinations-ms";
+
     /// <summary>The profile folders of a Chromium browser below its "User Data" ("Default", "Profile 1" …; ";" separates two patterns).</summary>
     private const string ChromiumProfiles = "Default;Profile *";
 
@@ -120,6 +123,9 @@ public static partial class CleanerCatalog
                 FileRule.Below(KnownFolder.LocalAppData, "D3DSCache", removeEmptyFolders: true),
                 FileRule.Below(KnownFolder.LocalAppData, "NVIDIA/DXCache"),
                 FileRule.Below(KnownFolder.LocalAppData, "NVIDIA/GLCache", removeEmptyFolders: true),
+                // current NVIDIA drivers keep them in LocalLow, per driver version
+                FileRule.Below(KnownFolder.LocalLowAppData, "NVIDIA/PerDriverVersion/DXCache"),
+                FileRule.Below(KnownFolder.LocalLowAppData, "NVIDIA/PerDriverVersion/GLCache", removeEmptyFolders: true),
                 FileRule.Below(KnownFolder.LocalAppData, "AMD/DxCache"),
                 FileRule.Below(KnownFolder.LocalAppData, "AMD/DxcCache"),
             ],
@@ -205,13 +211,15 @@ public static partial class CleanerCatalog
             Category = Category.Privacy,
             Group = "Windows",
             Name = "Zuletzt verwendete Dokumente",
-            Description = "Die Liste der zuletzt geöffneten Dateien und die Sprunglisten der Taskleiste. Die Dateien selbst bleiben.",
+            Description = "Die Liste der zuletzt geöffneten Dateien und die Sprunglisten der Taskleiste – auch die dort angehefteten Einträge. " +
+                          "Der Schnellzugriff im Explorer (seine angehefteten Ordner) bleibt, die Dateien selbst bleiben.",
             Platform = OsPlatform.Windows,
             Risk = Risk.Caution,
             Rules =
             [
                 FileRule.Below(KnownFolder.Recent, "", "*.lnk", recursive: false),
-                FileRule.Below(KnownFolder.Recent, "AutomaticDestinations", "*.automaticDestinations-ms"),
+                // f01b4d95cf55d32a: Explorer's Quick Access with the folders the person pinned – never a "recent" list
+                FileRule.Below(KnownFolder.Recent, "AutomaticDestinations", "*.automaticDestinations-ms") with { ExcludePattern = QuickAccessList },
                 FileRule.Below(KnownFolder.Recent, "CustomDestinations", "*.customDestinations-ms"),
             ],
         },
@@ -310,10 +318,16 @@ public static partial class CleanerCatalog
             Category = Category.Privacy,
             Group = "macOS",
             Name = "Zuletzt benutzte Objekte",
-            Description = "Die Listen der zuletzt benutzten Dokumente, Apps und Server im Apple-Menü und in den Apps. Die Dateien selbst bleiben.",
+            Description = "Die Listen der zuletzt benutzten Dokumente, Apps und Server im Apple-Menü und in den Apps. Die Dateien selbst bleiben, " +
+                          "die Favoriten der Seitenleiste des Finders auch.",
             Platform = OsPlatform.MacOS,
             Risk = Risk.Caution,
-            Rules = [FileRule.Below(KnownFolder.ApplicationSupport, "com.apple.sharedfilelist", "*.sfl*")],
+            Rules =
+            [
+                // only the recent lists: FavoriteItems, FavoriteVolumes, FavoriteServers, ProjectsItems (the Finder's sidebar) and iCloudItems stay
+                FileRule.Below(KnownFolder.ApplicationSupport, "com.apple.sharedfilelist", "com.apple.LSSharedFileList.Recent*.sfl*", recursive: false),
+                FileRule.Below(KnownFolder.ApplicationSupport, "com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments", "*.sfl*"),
+            ],
         },
         new()
         {
@@ -639,6 +653,8 @@ public static partial class CleanerCatalog
             [
                 FileRule.Below(KnownFolder.LocalAppData, "Spotify/Storage", platform: OsPlatform.Windows),
                 FileRule.Below(KnownFolder.LocalAppData, "Spotify/Data", platform: OsPlatform.Windows),
+                // Spotify from the Microsoft Store
+                FileRule.Below(KnownFolder.LocalAppData, "Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Data", platform: OsPlatform.Windows),
                 FileRule.Below(KnownFolder.LibraryCaches, "com.spotify.client", platform: OsPlatform.MacOS),
             ],
         },
@@ -705,8 +721,10 @@ public static partial class CleanerCatalog
         Dev("dev.yarn", "Yarn", "Cache", "Der Paket-Cache von Yarn (klassisch und Berry).",
         [
             FileRule.Below(KnownFolder.LocalAppData, "Yarn/Cache", platform: OsPlatform.Windows),
+            // Yarn Berry's global cache: %LOCALAPPDATA%\Yarn\Berry\cache on Windows, ~/.yarn/berry/cache elsewhere
+            FileRule.Below(KnownFolder.LocalAppData, "Yarn/Berry/cache", platform: OsPlatform.Windows),
             FileRule.Below(KnownFolder.LibraryCaches, "Yarn", platform: OsPlatform.MacOS),
-            FileRule.Below(KnownFolder.Home, ".yarn/berry/cache"),
+            FileRule.Below(KnownFolder.Home, ".yarn/berry/cache", platform: OsPlatform.MacOS),
         ]),
         Dev("dev.vscode", "Visual Studio Code", "Caches und Protokolle", "Zwischenspeicher, übersetzte Erweiterungen und Protokolle von VS Code. Einstellungen und Erweiterungen bleiben.",
         [

@@ -25,7 +25,7 @@ public static partial class SoftwareUpdateService
     /// <summary>The tools this system uses for updates, and whether they are there (only looked up, nothing runs).</summary>
     public static IReadOnlyList<UpdateToolState> Tools() => Machine.IsWindows
         ? [StateOf(UpdateTool.Winget, Machine.Commands.Find("winget"))]
-        : [StateOf(UpdateTool.Homebrew, FindBrew()), StateOf(UpdateTool.AppStore, Machine.Commands.Find("mas"))];
+        : [StateOf(UpdateTool.Homebrew, FindBrew()), StateOf(UpdateTool.AppStore, FindMas())];
 
     /// <summary>The last "Nach Updates suchen" on this machine (null: never).</summary>
     public static UpdateCheck? LastCheck()
@@ -118,6 +118,12 @@ public static partial class SoftwareUpdateService
             session.Complete(RunOutcome.Cancelled, $"Software-Updates: {GermanText.Count(updated.Count, "Programm", "Programme")} aktualisiert – abgebrochen");
             throw;
         }
+        catch (Exception exception)
+        {
+            Forget(updated);
+            BackupService.Abort(session, exception);
+            throw;
+        }
 
         Forget(updated);
         var summary = updated.Count == chosen.Count
@@ -164,7 +170,7 @@ public static partial class SoftwareUpdateService
             case UpdateTool.Homebrew:
                 return (FindBrew() ?? "brew", program.IsCask ? ["upgrade", "--cask", program.Id] : ["upgrade", program.Id]);
             default:
-                return ("mas", ["upgrade", program.Id]);
+                return (FindMas() ?? "mas", ["upgrade", program.Id]);
         }
     }
 
@@ -218,13 +224,13 @@ public static partial class SoftwareUpdateService
 
     private static async Task<UpdateToolState> CheckMasAsync(List<OutdatedProgram> programs, CancellationToken cancellationToken)
     {
-        var path = Machine.Commands.Find("mas");
+        var path = FindMas();
         if (path is null)
         {
             return StateOf(UpdateTool.AppStore, null);
         }
 
-        var result = await Machine.Commands.RunAsync("mas", ["outdated"], cancellationToken: cancellationToken).ConfigureAwait(false);
+        var result = await Machine.Commands.RunAsync(path ?? "mas", ["outdated"], cancellationToken: cancellationToken).ConfigureAwait(false);
         programs.AddRange(MasOutput.Parse(result.Output));
         return result.Succeeded
             ? StateOf(UpdateTool.AppStore, path)
@@ -232,9 +238,14 @@ public static partial class SoftwareUpdateService
     }
 
     /// <summary>brew is often not in the PATH of an app of the Dock: its usual places too (Apple silicon, Intel).</summary>
-    private static string? FindBrew() =>
-        Machine.Commands.Find("brew") is { } brew ? brew
-        : Machine.IsThisComputer ? new[] { "/opt/homebrew/bin/brew", "/usr/local/bin/brew" }.Select(Machine.Commands.Find).FirstOrDefault(path => path is not null)
+    private static string? FindBrew() => FindHomebrewTool("brew");
+
+    /// <summary>mas is installed with Homebrew ("brew install mas"): found where brew is, not only in the PATH of the Dock.</summary>
+    private static string? FindMas() => FindHomebrewTool("mas");
+
+    private static string? FindHomebrewTool(string name) =>
+        Machine.Commands.Find(name) is { } found ? found
+        : Machine.IsThisComputer ? new[] { $"/opt/homebrew/bin/{name}", $"/usr/local/bin/{name}" }.Select(Machine.Commands.Find).FirstOrDefault(path => path is not null)
         : null;
 
     private static UpdateToolState StateOf(UpdateTool tool, string? path) => new()

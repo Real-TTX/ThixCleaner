@@ -44,9 +44,11 @@ public static class DuplicateService
         }
 
         var normalized = new List<string>();
+        var reals = new List<string>();
+        static bool Overlap(string first, string second) => MachinePath.IsAtOrInside(first, second) || MachinePath.IsInside(second, first);
         foreach (var folder in folders)
         {
-            if (SafetyGuard.CheckChosenFolder(folder) is { } refusal)
+            if (SafetyGuard.CheckChosenRoot(folder) is { } refusal)
             {
                 throw new BusinessException($"„{folder}“: {refusal}", "folders");
             }
@@ -62,14 +64,18 @@ public static class DuplicateService
                     throw new BusinessException($"„{folder}“ ist eine Datei, kein Ordner.", "folders");
             }
 
-            if (normalized.FirstOrDefault(other => MachinePath.IsAtOrInside(path, other) || MachinePath.IsInside(other, path)) is { } overlap)
+            // two spellings of one place (a link, a subst drive, a share of this computer) are one folder: compared where they really are
+            var real = Machine.Files.FinalPath(path) ?? path;
+            if (normalized.Select((other, index) => (other, Real: reals[index]))
+                    .FirstOrDefault(other => Overlap(path, other.other) || Overlap(real, other.Real)) is { other: { } overlap } found)
             {
-                throw new BusinessException(MachinePath.AreEqual(overlap, path)
-                    ? $"„{folder}“ steht zweimal in der Liste."
+                throw new BusinessException(MachinePath.AreEqual(overlap, path) || MachinePath.AreEqual(found.Real, real)
+                    ? $"„{folder}“ steht zweimal in der Liste (auch über eine Verknüpfung ist es derselbe Ordner)."
                     : $"„{folder}“ und „{overlap}“ liegen ineinander – ein Ordner genügt.", "folders");
             }
 
             normalized.Add(path);
+            reals.Add(real);
         }
 
         var criteria = search.Criteria;
@@ -235,6 +241,13 @@ public static class DuplicateService
             foreach (var (file, group) in chosen)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (MacPackages.RefusalOf(file.Path) is { } package)
+                {
+                    // a file of a Photos library or an app is never "a copy" to remove (an older result): the package stays whole
+                    session.Skip(file.Path, package, options);
+                    continue;
+                }
+
                 if (ChangedSinceSearch(file) is { } change)
                 {
                     session.Skip(file.Path, change, options);
@@ -254,6 +267,11 @@ public static class DuplicateService
         catch (OperationCanceledException)
         {
             return new FileRemovalResult(session.Complete(RunOutcome.Cancelled), session.Items);
+        }
+        catch (Exception exception)
+        {
+            BackupService.Abort(session, exception);
+            throw;
         }
 
         return new FileRemovalResult(session.Complete(), session.Items);
@@ -327,7 +345,7 @@ public static class DuplicateService
                     if (entry.IsFolder)
                     {
                         // ThixCleaner's data, Program Files, the system: never searched
-                        if (SafetyGuard.CheckChosenFolder(entry.Path) is null)
+                        if (SafetyGuard.CheckChosenFolder(entry.Path) is null && !MacPackages.IsPackage(entry.Path))
                         {
                             pending.Push(entry.Path);
                         }
@@ -499,8 +517,16 @@ public static class DuplicateService
     };
 
     /// <summary>Another file of the group that is not chosen is still there, unchanged.</summary>
-    private static bool AnotherCopyStays(DuplicateGroup group, IReadOnlySet<string> selection, DuplicateFile file) =>
-        group.Files.Any(other => !ReferenceEquals(other, file) && !selection.Contains(other.Path) && ChangedSinceSearch(other) is null);
+    /// <summary>
+    /// Another copy of the group stays: not chosen, unchanged – and really another file (not the same file under another spelling: where both
+    /// really are must differ; what cannot be resolved is never taken as another copy).
+    /// </summary>
+    private static bool AnotherCopyStays(DuplicateGroup group, IReadOnlySet<string> selection, DuplicateFile file)
+    {
+        var real = Machine.Files.FinalPath(file.Path);
+        return real is not null && group.Files.Any(other => !ReferenceEquals(other, file) && !selection.Contains(other.Path) && ChangedSinceSearch(other) is null
+                                                            && Machine.Files.FinalPath(other.Path) is { } otherReal && !MachinePath.AreEqual(otherReal, real));
+    }
 
     private static DuplicateResult Keep(DuplicateResult result, Func<DuplicateFile, bool> keep) => result with
     {

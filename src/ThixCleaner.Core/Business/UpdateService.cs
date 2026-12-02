@@ -67,9 +67,85 @@ public static class UpdateService
     public static string ReleasePageUrl(string channel) =>
         $"https://github.com/{AppInfo.Repository}/releases/tag/{ReleaseTag(channel)}";
 
-    /// <summary>A Mac app only updates itself as an app bundle (not when started with "dotnet run").</summary>
+    /// <summary>
+    /// A Mac app only updates itself as an installed app bundle (not when started with "dotnet run", not from the disk image or App Translocation:
+    /// there the swap of the bundle always fails and the old version would download and restart again and again).
+    /// </summary>
     public static bool CanUpdate => !AppInfo.IsLocalBuild && !AccessPolicy.AreUpdatesDisabled &&
-                                    (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && MacAppBundle.Current is not null));
+                                    (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && MacAppBundle.Current is { } bundle && MacAppBundle.IsInstalledLocation(bundle)));
+
+    /// <summary>A version that failed to install is not installed automatically again before this time is over (or a newer one comes).</summary>
+    public static readonly TimeSpan RetryFailedAfter = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// The full auto update does not install this version again: it was installed before and ThixCleaner still runs the old build (the setup or the
+    /// swap of the bundle failed – no right to write the program folder, a locked file – and the old version started again). Without this the old
+    /// version would download and fail again a minute after every start. It tries again with a newer version or after <see cref="RetryFailedAfter"/>;
+    /// "Update installieren" in the settings always installs. A build that runs the version it installed forgets the attempt.
+    /// </summary>
+    public static bool FailedBefore(UpdateManifest manifest)
+    {
+        if (ReadAttempt() is not { } attempt)
+        {
+            return false;
+        }
+
+        if (AppInfo.BuildNumber >= attempt.BuildNumber || !string.Equals(attempt.Channel, AppInfo.Channel, StringComparison.OrdinalIgnoreCase))
+        {
+            // the update worked (or this is another installation now): nothing to remember
+            ForgetAttempt();
+            return false;
+        }
+
+        return manifest.BuildNumber <= attempt.BuildNumber && AppClock.UtcNow - attempt.Started < RetryFailedAfter;
+    }
+
+    private static string AttemptMarker => Path.Combine(AppPaths.UpdateDirectory, "update-attempt");
+
+    /// <summary>The installation of this version starts now: the file says which build and when ("&lt;channel&gt; &lt;build&gt; &lt;UTC time&gt;").</summary>
+    internal static void RememberAttempt(UpdateManifest manifest)
+    {
+        Directory.CreateDirectory(AppPaths.UpdateDirectory);
+        File.WriteAllText(AttemptMarker, string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{manifest.Channel} {manifest.BuildNumber} {AppClock.UtcNow:O}"));
+    }
+
+    private static (string Channel, int BuildNumber, DateTimeOffset Started)? ReadAttempt()
+    {
+        try
+        {
+            if (!File.Exists(AttemptMarker))
+            {
+                return null;
+            }
+
+            var parts = File.ReadAllText(AttemptMarker).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 3 && int.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var build) &&
+                DateTimeOffset.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var started))
+            {
+                return (parts[0], build, started);
+            }
+
+            ForgetAttempt(); // not ours or broken: never a reason to stop updating
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static void ForgetAttempt()
+    {
+        try
+        {
+            File.Delete(AttemptMarker);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"The marker of the last update could not be removed: {exception.Message}");
+        }
+    }
 
     public static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
@@ -173,6 +249,9 @@ public static class UpdateService
         {
             ShowWindowAfterUpdate();
         }
+
+        // when the old version comes back, the full auto update knows this one failed (FailedBefore)
+        RememberAttempt(manifest);
 
         if (OperatingSystem.IsMacOS())
         {

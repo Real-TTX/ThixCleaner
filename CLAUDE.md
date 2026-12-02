@@ -117,7 +117,7 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
   Machine/               namespace ThixCleaner.Core.Machines (plural: a namespace "Machine" would hide the class Machine in ThixCleaner.Core.*):
                          Machine (static: Files, Registry, Processes, Commands, Paths, Platform, IsElevated, ComputerName, IsDemo, BackupFolder;
                          UseThisComputer / UseDemo / Use) + MachineContext (ThisComputer, InMemory), OsPlatform, MachinePath + Wildcard (paths of
-                         both systems), IFileSystem + FileEntry + DriveSpace (PhysicalFileSystem, MemoryFileSystem), IRegistry + RegistryValue +
+                         both systems), IFileSystem + FileEntry + DriveSpace (PhysicalFileSystem + VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
                          RegistryPath + RegistrySnapshots (WindowsRegistry, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
                          .History; DemoBuilder, DemoHistory, DemoBrowserData: real SQLite cookie/history databases; one seed file per area:
@@ -141,7 +141,7 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
                          DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
                          (+ CloudSettings, ThemeChoice), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
-  Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService,
+  Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService, MacPackages,
                          FileRules, HistoryService, HistoryActions (the protocol as lines with the errors marked, "Protokoll exportieren…" through
                          Machine.Files and never into a protected tree, "Alle Sicherungen löschen"), ProfileService, ExclusionService,
                          CookieKeepService, SettingsService, SyncService (+ CleanerSyncItems: the items of the general sync; runs as summaries),
@@ -183,8 +183,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          ClientUpdateDate, SyncState + the audit columns; tombstones for the cloud; RunItem with real columns, local only; Json and
                          ReadableJson), GermanText (sizes, counts, dates of the business layer's texts), SettingsStore, TokenStore (DPAPI /
                          Keychain), CloudClient, ProcessRunner, AppPaths (data, cleaner.db, settings.json, backups/, updates/, logs/), AppInfo
-                         (version, channel, CloudAppId), AppClock, Log, ProblemReports
-  Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Mac/ObjC, Mac/MacTrash
+                         (version, channel, CloudAppId), AppClock, Log, ProblemReports, RunLock (running.lock: a run alive in another process)
+  Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper), Mac/ObjC, Mac/MacTrash
 src/ThixCleaner          (Avalonia app)
   App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
                          Program handles --elevated-job, --clean and --health-check before Avalonia

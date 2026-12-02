@@ -366,6 +366,33 @@ internal static class CleanerStore
         }
     }
 
+    /// <summary>A live row stays here only (the cloud cannot take it) – a row deleted meanwhile is a tombstone that must still go up.</summary>
+    public static void SetLiveRowLocalOnly(EntityKind kind, Guid id)
+    {
+        lock (Gate)
+        {
+            using var command = NewCommand($"UPDATE {EntityKinds.Table(kind)} SET SyncState = 2 WHERE SyncId = $id AND UpdateState <> 0");
+            command.Parameters.AddWithValue("$id", Key(id));
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>The row the cloud refused stays here only – unless it changed since it was sent (a newer edit, a delete: that goes up).</summary>
+    public static void SetLocalOnlyIfUnchanged(PendingRow sent)
+    {
+        lock (Gate)
+        {
+            using var command = NewCommand($"""
+                UPDATE {EntityKinds.Table(sent.Kind)} SET SyncState = 2
+                WHERE SyncId = $id AND SyncState = 1 AND ClientUpdateDate <= $sent AND (UpdateState <> 0 OR $sentDeleted = 1)
+                """);
+            command.Parameters.AddWithValue("$id", Key(sent.Id));
+            command.Parameters.AddWithValue("$sent", ToMilliseconds(sent.ClientUpdateDate));
+            command.Parameters.AddWithValue("$sentDeleted", sent.IsDeleted ? 1 : 0);
+            command.ExecuteNonQuery();
+        }
+    }
+
     public static void SetSyncState(EntityKind kind, Guid id, SyncState state)
     {
         lock (Gate)

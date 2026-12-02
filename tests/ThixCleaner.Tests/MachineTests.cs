@@ -207,6 +207,55 @@ public sealed class MachineTests : IDisposable
     }
 
     [Fact]
+    public void The_helper_moves_and_deletes_through_checked_handles_and_a_folder_swapped_for_a_link_leads_nowhere()
+    {
+        var temp = UseSandbox();
+        var outside = Path.Combine(_data.Sandbox, "Geschützt");
+        Write(Path.Combine(outside, "secret.dll"), "geheim", DateTime.UtcNow.AddDays(-30));
+        var work = Path.Combine(temp, "Work");
+        Write(Path.Combine(work, "a.tmp"), "A", DateTime.UtcNow.AddDays(-30));
+        Write(Path.Combine(work, "b.tmp"), "B", DateTime.UtcNow.AddDays(-30));
+        Write(Path.Combine(temp, "c.tmp"), "C", DateTime.UtcNow.AddDays(-30));
+        Directory.CreateDirectory(Path.Combine(temp, "Empty"));
+        var backup = Path.Combine(_data.Sandbox, "backup-items");
+        Directory.CreateDirectory(backup);
+        Assert.Equal(Path.GetFullPath(work), Machine.Files.FinalPath(work));
+
+        PhysicalFileSystem.VerifyEveryPath = true;
+        try
+        {
+            // through the handles: moved, deleted, an empty folder removed
+            Machine.Files.MoveFile(Path.Combine(work, "a.tmp"), Path.Combine(backup, "a.tmp"));
+            Assert.Equal("A", File.ReadAllText(Path.Combine(backup, "a.tmp")));
+            Assert.False(File.Exists(Path.Combine(work, "a.tmp")));
+            Machine.Files.DeleteFile(Path.Combine(temp, "c.tmp"));
+            Assert.False(File.Exists(Path.Combine(temp, "c.tmp")));
+            Assert.True(Machine.Files.DeleteEmptyFolder(Path.Combine(temp, "Empty")));
+            Assert.False(Machine.Files.DeleteEmptyFolder(work));
+
+            // after the check, another program swaps the folder for a link to a protected place: nothing goes through it
+            Directory.Move(work, work + "-alt");
+            Links.CreateFolderLink(work, outside);
+            Assert.NotEqual(Path.GetFullPath(work), Machine.Files.FinalPath(work));
+            Assert.ThrowsAny<Exception>(() => Machine.Files.MoveFile(Path.Combine(work, "secret.dll"), Path.Combine(backup, "secret.dll")));
+            Assert.ThrowsAny<Exception>(() => Machine.Files.DeleteFile(Path.Combine(work, "secret.dll")));
+            Assert.True(File.Exists(Path.Combine(outside, "secret.dll")));
+            Assert.False(File.Exists(Path.Combine(backup, "secret.dll")));
+
+            // the target folder swapped for a link: nothing is written through it either
+            var target = Path.Combine(_data.Sandbox, "target");
+            Links.CreateFolderLink(target, outside);
+            Assert.ThrowsAny<Exception>(() => Machine.Files.MoveFile(Path.Combine(work + "-alt", "b.tmp"), Path.Combine(target, "b.tmp")));
+            Assert.False(File.Exists(Path.Combine(outside, "b.tmp")));
+            Assert.True(File.Exists(Path.Combine(work + "-alt", "b.tmp")));
+        }
+        finally
+        {
+            PhysicalFileSystem.VerifyEveryPath = false;
+        }
+    }
+
+    [Fact]
     public void The_registry_in_memory_takes_a_snapshot_writes_it_back_and_writes_a_reg_file()
     {
         var registry = new MemoryRegistry();
@@ -341,6 +390,7 @@ public sealed class MachineTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
         File.SetLastWriteTimeUtc(path, writtenUtc);
+        File.SetCreationTimeUtc(path, writtenUtc);
     }
 }
 

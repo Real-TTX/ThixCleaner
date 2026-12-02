@@ -23,8 +23,12 @@ public enum BrowserCloseMode
     Ask,
 }
 
-/// <summary>Something a run will remove, for the pre-check before the confirmation: its size, whether it comes back by itself, whether it can go into a backup at all.</summary>
-public sealed record BackupNeed(long Bytes, bool Recreatable = false, bool CanBackUp = true);
+/// <summary>
+/// Something a run will remove, for the pre-check before the confirmation: its size, whether it comes back by itself, whether it can go into a
+/// backup at all, and whether it is many files (a folder, the matches of a rule) that the run backs up one by one while the limit lasts
+/// (<see cref="Divisible"/>) – a single file or an app bundle goes into the backup whole or not at all.
+/// </summary>
+public sealed record BackupNeed(long Bytes, bool Recreatable = false, bool CanBackUp = true, bool Divisible = false);
 
 /// <summary>
 /// The pre-check of a run (<see cref="Business.BackupService.Plan"/>), shown before the person confirms: how much goes into the backup, how much is
@@ -102,6 +106,9 @@ public sealed record ItemOptions
     /// <summary>JSON the feature keeps with the item (a startup entry, the name of a program).</summary>
     public string? Data { get; init; }
 
+    /// <summary>A folder that goes into the backup whole or not at all (an app bundle: half of it in the backup would be a broken app).</summary>
+    public bool KeepWhole { get; init; }
+
     public static ItemOptions For(string cleanerId, bool recreatable = false) => new() { CleanerId = cleanerId, Recreatable = recreatable };
 }
 
@@ -141,4 +148,7 @@ public sealed record RegistryItemData
     public Machines.RegistryValue? After { get; init; }
 
     public Machines.RegistryKeySnapshot? KeyBefore { get; init; }
+
+    /// <summary>The key was deleted only in part (a protected sub key stopped it): the revert writes the snapshot back over what is left.</summary>
+    public bool Partial { get; init; }
 }

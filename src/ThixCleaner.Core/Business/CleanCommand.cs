@@ -70,7 +70,28 @@ public static class CleanCommand
         }
 
         output.WriteLine($"ThixCleaner reinigt {Machine.ComputerName} mit dem Profil „{profile.Name}“ …");
-        var result = CleanService.RunProfileAsync(profile, RunTrigger.CommandLine, quiet: true, cancellationToken).GetAwaiter().GetResult();
+        CleanResult result;
+        try
+        {
+            // runs another start ended in the middle of are closed, expired backups released – before the new run
+            BackupService.Housekeeping();
+            if (BackupService.IsAnyRunActive())
+            {
+                // one clean at a time: the window or the tray is cleaning now
+                output.WriteLine("ThixCleaner reinigt gerade (im Fenster oder im Hintergrund) – bitte später noch einmal.");
+                return 1;
+            }
+
+            result = CleanService.RunProfileAsync(profile, RunTrigger.CommandLine, quiet: true, cancellationToken).GetAwaiter().GetResult();
+        }
+        catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // the profile was found: what fails now is an error of the clean (1), not of the arguments (2)
+            Log.Error("The clean of the command line failed", exception);
+            output.WriteLine($"Fehler: {exception.Message}");
+            return 1;
+        }
+
         var run = result.Run;
         output.WriteLine(run.Summary);
         if (run.HasBackup && run.BackupExpiresAt is { } expiry)

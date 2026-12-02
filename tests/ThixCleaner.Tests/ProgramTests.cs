@@ -23,7 +23,13 @@ public sealed class ProgramTests : IDisposable
 
     private readonly TestData _data = new();
 
-    public ProgramTests() => Machine.Use(MachineContext.InMemory(OsPlatform.Windows));
+    public ProgramTests()
+    {
+        Machine.Use(MachineContext.InMemory(OsPlatform.Windows));
+        // "missing" is certain only on a fixed drive of the machine (ProgramPaths)
+        Files.AddDrive(new DriveSpace(@"C:\", "Windows", 500L * 1024 * 1024 * 1024, 100L * 1024 * 1024 * 1024));
+        Files.AddFolder(Machine.Paths[KnownFolder.LocalAppData]!);
+    }
 
     public void Dispose() => _data.Dispose();
 
@@ -88,7 +94,7 @@ public sealed class ProgramTests : IDisposable
         Assert.True(item is { Kind: RunItemKind.Program, CleanerId: ProgramService.EntryCleanerId, Revertible: true, BackedUp: true });
         Assert.Equal(RunKind.Programs, removed.Run.Kind);
         Assert.Equal("Programme: Eintrag „OldTool 2.1“ entfernt", removed.Run.Summary);
-        var reg = Files.ReadAllText(MachinePath.Combine(BackupService.FolderOf(removed.Run)!, "registry.reg"));
+        var reg = TestData.ReadRegFile(MachinePath.Combine(BackupService.FolderOf(removed.Run)!, "registry.reg"));
         Assert.Contains(@"[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\OldTool_is1]", reg, StringComparison.Ordinal);
         Assert.Empty(await ProgramService.ListAsync());
 

@@ -208,7 +208,7 @@ public sealed class SoftwareUpdateTests : IDisposable
         var calls = Commands.Calls.Where(call => call.Arguments.FirstOrDefault() == "upgrade").Select(call => call.CommandLine).ToList();
         Assert.Contains("/opt/homebrew/bin/brew upgrade git", calls);
         Assert.Contains("/opt/homebrew/bin/brew upgrade --cask firefox", calls);
-        Assert.Contains("mas upgrade 497799835", calls);
+        Assert.Contains("/opt/homebrew/bin/mas upgrade 497799835", calls); // mas is found where Homebrew put it, not only in the PATH
         Assert.DoesNotContain(calls, call => call.Contains("python", StringComparison.Ordinal));
         Assert.Equal(["python@3.12"], SoftwareUpdateService.LastKnownOutdated().Select(program => program.Id));
         await Assert.ThrowsAsync<BusinessException>(() => SoftwareUpdateService.UpdateAsync(SoftwareUpdateService.LastKnownOutdated()));
