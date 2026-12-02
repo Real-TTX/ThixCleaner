@@ -51,6 +51,7 @@ internal sealed class TrayIcon : IDisposable
         _tray = new MatTray(app, _menu, Mark());
         _tray.MenuOpening += (_, _) => Update();
         DataEvents.Changed += OnDataChanged;
+        BackupService.WorkEnded += OnWorkEnded;
         _watch.Tick += (_, _) => _ = WatchAsync();
         _watch.Start();
     }
@@ -100,6 +101,7 @@ internal sealed class TrayIcon : IDisposable
         _disposed = true;
         _watch.Stop();
         DataEvents.Changed -= OnDataChanged;
+        BackupService.WorkEnded -= OnWorkEnded;
         _tray.Dispose();
     }
 
@@ -137,7 +139,23 @@ internal sealed class TrayIcon : IDisposable
     /// </summary>
     private void OnDataChanged(object? sender, DataChange change)
     {
-        if (change.Kind != EntityKind.Run || change.IsRemote || Interlocked.Exchange(ref _refreshPosted, 1) == 1)
+        if (change.Kind == EntityKind.Run && !change.IsRemote)
+        {
+            PostRefresh();
+        }
+    }
+
+    /// <summary>
+    /// This process gave the lock of runs and reverts back: a revert, a pruning or a deletion of backups on another thread raised its last change while it
+    /// still held the lock, so the refresh of that change may have shown "Ein Lauf ist im Gange" – the menu is ready again at once, not only at the next
+    /// look of <see cref="WatchAsync"/>.
+    /// </summary>
+    private void OnWorkEnded(object? sender, EventArgs arguments) => PostRefresh();
+
+    /// <summary>One refresh on the UI thread for any number of changes before it runs.</summary>
+    private void PostRefresh()
+    {
+        if (Interlocked.Exchange(ref _refreshPosted, 1) == 1)
         {
             return;
         }

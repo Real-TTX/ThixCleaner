@@ -96,6 +96,8 @@ public static class CleanService
             .Select(pair => pair.Finding)
             .ToList();
         var spared = SparedPatterns(scan, findings);
+        // read before the run begins: between BeginRun and the try below nothing may fail (the run would stay active and keep its lock)
+        var keeps = CookieKeepService.List();
         var session = BackupService.BeginRun(new RunStart(RunKind.Clean, options.Trigger)
         {
             ProfileName = scan.ProfileName,
@@ -104,7 +106,6 @@ public static class CleanService
             ExcludePatterns = [.. scan.ExcludePatterns, .. spared],
             Progress = options.Progress,
         });
-        var keeps = CookieKeepService.List();
         var jobs = new List<JobOperation>();
         RunOutcome? outcome = null;
         try

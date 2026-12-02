@@ -619,6 +619,45 @@ public sealed class CleanTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_failure_before_a_run_has_its_session_leaves_no_run_in_progress_and_no_lock_behind()
+    {
+        // a database that fails as a clean begins (a table gone – what a locked or damaged database answers): after the analysis, before any file
+        Machine.UseDemo(OsPlatform.Windows);
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        var files = Machine.Files.Enumerate(temp).Where(entry => entry.IsFile).Select(entry => entry.Path).ToList();
+        var scan = ScanOf("win.system.temp");
+        Assert.True(scan.TotalBytes > 0);
+        Assert.Empty(HistoryService.Runs(new RunQuery()).Runs); // the database is there with every table
+        void Drop(EntityKind kind)
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = AppPaths.DatabaseFile, Pooling = false }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"DROP TABLE {EntityKinds.Table(kind)}";
+            command.ExecuteNonQuery();
+        }
+
+        void NothingInProgress()
+        {
+            Assert.Empty(HistoryService.Runs(new RunQuery()).Runs);
+            Assert.False(BackupService.HasActiveRuns); // an update would wait for it forever
+            Assert.False(WorkLock.Current.IsHeld); // every run, revert and pruning of every process would be refused until a restart
+            Assert.False(BackupService.IsAnyRunActive()); // the schedule would wait for ever, "--clean" would end "busy"
+            Assert.All(files, file => Assert.True(Machine.Files.FileExists(file), file));
+        }
+
+        // the kept cookies of the clean
+        Drop(EntityKind.CookieKeep);
+        await Assert.ThrowsAsync<SqliteException>(() => CleanService.CleanAsync(scan));
+        NothingInProgress();
+
+        // the exclusions every run reads as it begins
+        Drop(EntityKind.Exclusion);
+        Assert.Throws<SqliteException>(() => BackupService.BeginRun(new RunStart(RunKind.Clean)));
+        NothingInProgress();
+    }
+
     /// <summary>
     /// "dotnet ThixCleaner.dll &lt;argument&gt;" as a process of its own: THIXCLEANER_DEMO (the demo computer of this system) and THIXCLEANER_DATA_DIR
     /// (<paramref name="folder"/>); its exit code and what it wrote. Killed after a minute.
@@ -1157,6 +1196,80 @@ public sealed class CleanUiTests
         tray.Dispose();
         BackupService.BeginRun(new RunStart(RunKind.Duplicates)).Complete();
         Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task The_menu_the_tray_shows_is_ready_again_when_a_revert_or_a_release_of_backups_on_another_thread_ends()
+    {
+        using var data = new TestData();
+        var temp = Machine.Paths[KnownFolder.UserTemp]!;
+        var files = (MemoryFileSystem)Machine.Files;
+        CleanRun CleanAt(DateTimeOffset at, string name)
+        {
+            AppClock.Pin(at);
+            files.AddFile(MachinePath.Combine(temp, name), 1024);
+            var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+            session.RemoveFile(MachinePath.Combine(temp, name), temp);
+            return session.Complete();
+        }
+
+        // a clean of yesterday, and one of ten days ago whose backup expired (not released yet)
+        var now = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
+        var recent = CleanAt(now.AddDays(-1), "recent.tmp");
+        CleanAt(now.AddDays(-10), "old.tmp");
+        AppClock.Pin(now);
+        using var tray = new Tray.TrayIcon(App.Instance);
+        List<NativeMenuItem> Shown() => [.. tray.ShownMenu.Items.OfType<NativeMenuItem>()];
+        string ShownState() => Shown()[1].Header ?? "";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Bereit", ShownState());
+
+        // the work on another thread is held at its first change of data – it still holds the lock of runs and reverts then, so the refresh of that
+        // change rightly shows "Ein Lauf ist im Gange"; nobody opens the menu or waits for the tray's watch of 30 seconds
+        var uiThread = Environment.CurrentManagedThreadId;
+        var holdNext = 0;
+        using var reached = new SemaphoreSlim(0);
+        using var goOn = new SemaphoreSlim(0);
+        void HoldFirstChange(object? sender, DataChange change)
+        {
+            if (Environment.CurrentManagedThreadId != uiThread && change.Kind == EntityKind.Run && Interlocked.Exchange(ref holdNext, 0) == 1)
+            {
+                reached.Release();
+                goOn.Wait(TimeSpan.FromSeconds(30));
+            }
+        }
+
+        async Task FollowsAsync<T>(Func<T> work)
+        {
+            Interlocked.Exchange(ref holdNext, 1);
+            var running = Task.Run(work);
+            Assert.True(await reached.WaitAsync(TimeSpan.FromSeconds(30)));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Ein Lauf ist im Gange", ShownState());
+            goOn.Release();
+            await running;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Bereit", ShownState());
+            Assert.True(Shown().Single(item => item.Header == "Jetzt reinigen").IsEnabled);
+        }
+
+        DataEvents.Changed += HoldFirstChange;
+        try
+        {
+            // a revert as Speicher, Duplikate and App-Reste do it (and the helper's part of every revert): on another thread
+            await FollowsAsync(() => RevertService.RevertRun(recent.Id));
+            Assert.True(files.FileExists(MachinePath.Combine(temp, "recent.tmp")));
+
+            // the release of expired backups every hour (and the housekeeping at the start)
+            await FollowsAsync(BackupService.PruneWhenIdle);
+            Assert.Equal(1, HistoryService.Runs(new RunQuery()).Runs.Count(run => run.BackupState == BackupState.Expired));
+        }
+        finally
+        {
+            DataEvents.Changed -= HoldFirstChange;
+            goOn.Release();
+            AppClock.Pin(null);
+        }
     }
 
     [AvaloniaFact]

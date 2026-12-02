@@ -304,7 +304,7 @@ its run). The app is not live yet: no migrations, schema version 1.
   admin rights, BackupMode: `EffectiveBackupMode`, `Ensure…`, `Can…`), `BackupService` (`Plan(needs)`, `BeginRun(RunStart)` →
   `RunSession`: `RemoveFile`, `RemoveFolder`, `RemoveRuleMatches`, `RemoveRule(cleaner, rule)`, `BackUpBeforeChange` (a database before
   SQL changes it), `RemoveRegistryValue`, `RemoveRegistryKey`, `SetRegistryValue`, `RecordCommand`, `RunCommandAsync`, `Record`, `Skip`,
-  `Update`, `Log`, `Complete`; `BeginRevert`, `SpaceForBackup`, `Prune`, `PruneWhenIdle`, `IsAnyRunActive` (a hint), `DeleteBackup`, `TotalBytes`, `FolderOf`,
+  `Update`, `Log`, `Complete`; `BeginRevert`, `SpaceForBackup`, `Prune`, `PruneWhenIdle`, `IsAnyRunActive` (a hint), `WorkEnded`, `DeleteBackup`, `TotalBytes`, `FolderOf`,
   `ReadJournal`, `CloseInterruptedRuns`), `RevertService`
   (`RevertRun`, `RevertItems`, `RevertElevatedAsync`, `CanRevert`, `FreeName`, `RegisterHandler(kind, …)` for a feature's own way back),
   `ElevationService` (`CreateJob(session, operations)`, `RunElevatedAsync(session, job)`, `ExecuteJobFile` = `--elevated-job`),
@@ -582,7 +582,9 @@ Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzten Lauf
 machen", `ConfirmDialog`), ThixCleaner öffnen, Beenden. While a run or a revert is in progress – also in another ThixCleaner process – the state line says
 "Ein Lauf ist im Gange" and "Jetzt reinigen" / "Letzten Lauf rückgängig machen" are disabled (chosen from a menu opened before, they say why in a
 notification). Windows shows the menu of the last refresh, so the tray refreshes itself when a run of its process begins or ends (`DataEvents`)
-and looks every 30 seconds for a run of another process (`TrayIcon.WatchAsync`): the state never lags behind and never stays "im Gange".
+and when its process gives the lock of runs and reverts back (`BackupService.WorkEnded`: a revert, a pruning or a deletion of backups on another
+thread raises its last change while it still holds the lock), and looks every 30 seconds for a run of another process (`TrayIcon.WatchAsync`): the
+state never lags behind and never stays "im Gange".
 Notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt" (+ "Rückgängig" – the undo of the run just told, like the
 "Rückgängig machen" of a page's result, without a question; a click opens the run in Verlauf).
 

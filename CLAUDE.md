@@ -86,8 +86,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   health check of both demos with speed and security and "Alles bereinigen", the schedule and smart cleaning (a scheduled run that cannot
   start is tried once per due moment; a due one waits while another run – also one of another process, its running.lock held – is in
   progress, "Bei der Anmeldung" too; expired backups released every hour, never under a run or a revert), the tray waits and says so – the
-  menu it shows follows a run of this or another process by itself and never stays disabled after it –, a run another process began during
-  the analysis wins the lock (the schedule waits quietly and runs at the next tick, `--clean` exit code 4, the tray and the window say so as a
+  menu it shows follows a run of this or another process by itself and never stays disabled after it, nor after a revert or a release of
+  backups on another thread –, a failure before a run has its session (the kept cookies, the exclusions) leaves no run in progress and no lock,
+  a run another process began during the analysis wins the lock (the schedule waits quietly and runs at the next tick, `--clean` exit code 4, the tray and the window say so as a
   note), a real second ThixCleaner process (`dotnet ThixCleaner.dll --clean` on the demo computer with a data folder of the test, after its
   health check named the demo) waits for the lock with exit code 4, the
   confirmation naming a full drive of the backup, the command line (an unexpected error to stderr and its log, exit code 1, never a problem
@@ -297,8 +298,9 @@ src/ThixCleaner          (Avalonia app)
                          profile: category › group › cleaner with check boxes, "Vorsicht", "Teilweise" / "Endgültig", the quiet revert mark with its
                          legend, admin hint, ShowFindings; AllIds, SelectedIds; scroll: false inside a page that scrolls)
   Tray/ Setup/ Dialogs/  TrayIcon (open, Zustand prüfen, Jetzt reinigen, Letzten Lauf rückgängig machen – after RunDetailView.RevertQuestion –,
-                         quit; "Ein Lauf ist im Gange" and both disabled while a run or a revert is in progress – refreshed by DataEvents and every 30 s
-                         by WatchAsync for another process, as Windows shows the menu of the last refresh; Confirm answers in tests),
+                         quit; "Ein Lauf ist im Gange" and both disabled while a run or a revert is in progress – refreshed by DataEvents, by
+                         BackupService.WorkEnded (its process gave the lock of runs and reverts back) and every 30 s by WatchAsync for another
+                         process, as Windows shows the menu of the last refresh; Confirm answers in tests),
                          ThixCleanerSetup, ConfirmDialog,
                          CleanConfirmSheet (the confirmation of a clean over a page), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)

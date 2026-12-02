@@ -149,6 +149,9 @@ public static class BackupService
     {
         CloseInterruptedRuns();
         var settings = SettingsService.Get();
+        // read before the run is made: once its row exists and it is active, nothing may fail before the session that completes it is there
+        var mode = AccessGuard.EffectiveBackupMode;
+        var rules = RemovalRules.Current(start.ExcludePatterns);
         var now = AppClock.Stamp();
         var run = new CleanRun
         {
@@ -210,21 +213,20 @@ public static class BackupService
             driveName = DiskAnalyzerService.LabelOf(space.Drive);
         }
 
-        var session = new RunSession(run, folder, start, AccessGuard.EffectiveBackupMode, budget, settings.BackupRetentionDays,
-            RemovalRules.Current(start.ExcludePatterns), persist: true)
+        var session = new RunSession(run, folder, start, mode, budget, settings.BackupRetentionDays, rules, persist: true)
         {
             FullDriveName = driveName,
             Work = work,
         };
         var profile = start.ProfileName.Length > 0 ? $", Profil „{start.ProfileName}“" : "";
-        var mode = session.Mode switch
+        var modeText = session.Mode switch
         {
             BackupMode.None => "nichts sichern",
             BackupMode.Important => "nur Wichtiges sichern",
             _ => "alles sichern",
         };
         var room = driveName is null ? "" : $"; auf „{driveName}“ ist nur Platz für {GermanText.Size(budget)}";
-        session.Log($"ThixCleaner {AppInfo.Version} auf {Machine.ComputerName}: {KindText(start.Kind)}{profile} – {mode} " +
+        session.Log($"ThixCleaner {AppInfo.Version} auf {Machine.ComputerName}: {KindText(start.Kind)}{profile} – {modeText} " +
                     $"(höchstens {GermanText.Size(settings.BackupMaxBytes)}, {settings.BackupRetentionDays} Tage{room}).");
         DataEvents.Raise(EntityKind.Run, run.Id);
         return session;
@@ -317,8 +319,15 @@ public static class BackupService
     /// </summary>
     internal static IDisposable Exclusive(string what) => TakeWork(what);
 
-    /// <summary>Takes the lock of runs and reverts, or <see cref="RunBusyException"/>.</summary>
-    private static IDisposable TakeWork(string what) => WorkLock.Current.TryTake(what) ?? throw new RunBusyException();
+    /// <summary>
+    /// This process gave the lock of runs and reverts back (a run completed, a revert, a pruning or a deletion of backups ended) – raised on that thread
+    /// once the lock is free. <see cref="IsAnyRunActive"/> counts a revert and the lock as "in progress", and their last change of data is raised while
+    /// they still hold it: whoever shows that state (the tray) looks again now instead of showing "in progress" until its next look.
+    /// </summary>
+    public static event EventHandler? WorkEnded;
+
+    /// <summary>Takes the lock of runs and reverts, or <see cref="RunBusyException"/>; disposed, it gives it back and raises <see cref="WorkEnded"/>.</summary>
+    private static IDisposable TakeWork(string what) => new Work(WorkLock.Current.TryTake(what) ?? throw new RunBusyException());
 
     /// <summary>
     /// A feature's run ended by an error nobody expected (a full disk, a locked database): the protocol says so and the run is completed with
@@ -785,6 +794,23 @@ public static class BackupService
         {
             Infrastructure.Log.Warning($"The backup of run {runId} could not be deleted completely: {exception.Message}");
             return false;
+        }
+    }
+
+    /// <summary>The lock of runs and reverts held by this process: given back once, then <see cref="WorkEnded"/>.</summary>
+    private sealed class Work(IDisposable held) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            held.Dispose();
+            WorkEnded?.Invoke(null, EventArgs.Empty);
         }
     }
 

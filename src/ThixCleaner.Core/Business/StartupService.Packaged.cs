@@ -190,7 +190,6 @@ public static partial class StartupService
         return Machine.IsThisComputer && OperatingSystem.IsWindows() ? Platform.Windows.PackageResources.Resolve(package.FullName, package.Name, text) : null;
     }
 
-    /// <summary>A name that can be one part of a registry key (no separator, no "." / "..").</summary>
     /// <summary>The beginning of a program's answer for the log (one line, at most 200 characters).</summary>
     private static string Shorten(string text)
     {
@@ -198,5 +197,6 @@ public static partial class StartupService
         return line.Length <= 200 ? line : line[..200] + " …";
     }
 
+    /// <summary>A name that can be one part of a registry key (no separator, no "." / "..").</summary>
     private static bool IsPlainName(string name) => name.Trim().Length > 0 && name.IndexOfAny(['\\', '/']) < 0 && name.Trim('.').Length > 0;
 }
