@@ -1,6 +1,7 @@
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using ThixCleaner.Core.Business;
+using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Pages;
@@ -370,6 +371,78 @@ public sealed class DiskTests : IDisposable
         Assert.Contains(page.Scan!.Files, file => file.Path == iso.Path);
         Assert.True(Machine.Files.FileExists(iso.Path));
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void An_item_that_needs_administrator_rights_comes_back_through_the_helper_after_the_question_of_Verlauf()
+    {
+        // a Mac in memory: Anna's film in a folder of root she may not write – removed as Anna, it can only go back with the rights of root
+        var (files, commands) = UseMacWithHelper();
+        var projects = MachinePath.Combine(Machine.Paths[KnownFolder.UserProfile]!, "Projekte");
+        var shared = MachinePath.Combine(projects, "Geteilt");
+        var film = MachinePath.Combine(shared, "film.mov");
+        files.AddFile(film, 50 * MB);
+        files.SetOwner(shared, new UnixOwner(UnixOwner.RootUserId, 0, Convert.ToInt32("755", 8)));
+        var page = new DiskPage();
+        var questions = new List<Confirmation>();
+        page.Confirm = question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(true);
+        };
+        var window = new Avalonia.Controls.Window { Content = page, Width = 1200, Height = 800 };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        page.ShowResult(DiskAnalyzerService.Scan(projects));
+        Run(page.RemoveAsync([film]));
+        Assert.False(files.FileExists(film));
+
+        // "Rückgängig machen": the question of Verlauf, then the helper puts it back (not "nicht – siehe Verlauf" any more)
+        Run(page.UndoAsync());
+        Assert.Equal(Confirmation.AdminRevert(1), Assert.Single(questions));
+        Assert.Contains(commands.Calls, call => call.Elevated);
+        Assert.True(files.FileExists(film));
+        Assert.Equal("Wiederhergestellt: 1 Element.", page.Message.Text);
+        Assert.Contains(page.Scan!.Files, file => file.Path == film);
+
+        // declined: it stays in the backup, and Verlauf can still bring it back
+        Run(page.RemoveAsync([film]));
+        page.Confirm = _ => Task.FromResult(false);
+        var elevatedStarts = commands.Calls.Count(call => call.Elevated);
+        Run(page.UndoAsync());
+        Assert.Equal(elevatedStarts, commands.Calls.Count(call => call.Elevated));
+        Assert.False(files.FileExists(film));
+        Assert.Contains("nicht – siehe Verlauf", page.Message.Text, StringComparison.Ordinal);
+        var run = HistoryService.LastRun(RunKind.DiskCleanup)!;
+        Assert.True(HistoryService.Items(run.Id).Single() is { Revertible: true, Message: RevertService.AdminNeeded });
+        window.Close();
+    }
+
+    /// <summary>
+    /// A Mac in memory with Anna (501) as its user whose elevated helper runs in this process with the rights of root (the person said yes to the
+    /// system's prompt).
+    /// </summary>
+    internal static (MemoryFileSystem Files, ScriptedCommandRunner Commands) UseMacWithHelper()
+    {
+        Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));
+        var files = (MemoryFileSystem)Machine.Files;
+        var commands = (ScriptedCommandRunner)Machine.Commands;
+        files.UserId = 501;
+        commands.Install("chown", "/usr/sbin/chown");
+        commands.Install("chmod", "/bin/chmod");
+        commands.Elevated = (_, arguments) =>
+        {
+            files.IsElevated = true;
+            try
+            {
+                return new ProcessResult(ElevationService.ExecuteJobFile(arguments[1], arguments[2]), "", "");
+            }
+            finally
+            {
+                files.IsElevated = false;
+            }
+        };
+        return (files, commands);
     }
 
     /// <summary>Waits for a task of the page, letting the dispatcher run (the page continues on the UI thread).</summary>

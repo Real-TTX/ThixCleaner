@@ -405,7 +405,7 @@ public sealed class StartupPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            CurrentMessage.Show(exception.Message, InfoSeverity.Error);
+            CurrentMessage.Show(exception);
         }
     }
 
@@ -432,7 +432,7 @@ public sealed class StartupPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            CurrentMessage.Show(exception.Message, InfoSeverity.Error);
+            CurrentMessage.Show(exception);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

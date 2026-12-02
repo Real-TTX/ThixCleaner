@@ -364,6 +364,169 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public async Task Runs_reverts_and_the_release_of_backups_are_one_at_a_time_across_ThixCleaner_processes()
+    {
+        // a run of yesterday with its backup, and one of eight days ago whose backup expired an hour ago (not released yet)
+        var now = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
+        CleanRun RunAt(DateTimeOffset at, string name)
+        {
+            AppClock.Pin(at);
+            Files.AddFile(MachinePath.Combine(Temp, name), 10 * MB);
+            var session = BackupService.BeginRun(new RunStart(RunKind.Clean));
+            session.RemoveFile(MachinePath.Combine(Temp, name), Temp);
+            return session.Complete();
+        }
+
+        var recent = RunAt(now.AddDays(-1), "recent.tmp");
+        var old = RunAt(now.AddDays(-8).AddHours(-1), "old.tmp");
+        AppClock.Pin(now);
+        BackupState StateOf(CleanRun run) => HistoryService.Get(run.Id)!.BackupState;
+        Assert.Equal((BackupState.Backed, BackupState.Backed), (StateOf(recent), StateOf(old)));
+
+        // another ThixCleaner process with the same data folder holds the lock (its run, its revert or its pruning)
+        var other = new WorkLock(AppPaths.DataDirectory);
+        var folders = Files.List(Machine.BackupFolder).Count();
+        using (var held = other.TryTake("Reinigung"))
+        {
+            Assert.NotNull(held);
+            Assert.True(WorkLock.Current.IsHeld);
+            Assert.Null(WorkLock.Current.TryTake("Reinigung"));
+            Assert.True(BackupService.IsAnyRunActive()); // the quick hint sees it too
+
+            // nothing begins: no run row, no backup folder, nothing goes back, nothing is released
+            var refused = Assert.Throws<RunBusyException>(() => BackupService.BeginRun(new RunStart(RunKind.Clean)));
+            Assert.Equal(RunBusyException.Text, refused.Message);
+            Assert.Equal(2, HistoryService.Runs(new RunQuery()).Total);
+            Assert.Equal(folders, Files.List(Machine.BackupFolder).Count());
+            Assert.False(BackupService.HasActiveRuns);
+            Assert.Throws<RunBusyException>(() => RevertService.RevertRun(recent.Id));
+            Assert.Throws<RunBusyException>(() => RevertService.RevertItems(recent.Id, [HistoryService.Items(recent.Id).Single().Id]));
+            await Assert.ThrowsAsync<RunBusyException>(() => RevertService.RevertElevatedAsync(recent.Id, [HistoryService.Items(recent.Id).Single().Id]));
+            Assert.False(Files.FileExists(MachinePath.Combine(Temp, "recent.tmp")));
+            Assert.Throws<RunBusyException>(() => BackupService.DeleteBackup(recent.Id));
+            Assert.Throws<RunBusyException>(() => HistoryActions.DeleteAllBackups());
+            Assert.Throws<RunBusyException>(() => BackupService.Prune());
+            Assert.Null(BackupService.PruneWhenIdle());
+            BackupService.Housekeeping(); // the start of the app or "--clean": nothing now
+            Assert.Equal((BackupState.Backed, BackupState.Backed), (StateOf(recent), StateOf(old)));
+        }
+
+        // its process ended: the lock is free again – the file stays and blocks nobody
+        Assert.True(File.Exists(other.LockFile));
+        Assert.Equal(Path.Combine(AppPaths.DataDirectory, WorkLock.FileName), WorkLock.Current.LockFile);
+        Assert.False(WorkLock.Current.IsHeld);
+        Assert.False(BackupService.IsAnyRunActive());
+        Assert.Equal(1, BackupService.Prune().ExpiredRuns);
+        Assert.Equal(BackupState.Expired, StateOf(old));
+
+        // the other way round: while a run of this process is in progress, the other process cannot begin – nor a second run or a revert here
+        Files.AddFile(MachinePath.Combine(Temp, "now.tmp"), MB);
+        var running = BackupService.BeginRun(new RunStart(RunKind.Duplicates));
+        Assert.Null(other.TryTake("--clean"));
+        Assert.True(other.IsHeld);
+        Assert.Throws<RunBusyException>(() => BackupService.BeginRun(new RunStart(RunKind.Clean)));
+        Assert.Throws<RunBusyException>(() => RevertService.RevertRun(recent.Id));
+        Assert.Throws<RunBusyException>(() => BackupService.DeleteBackup(recent.Id));
+        running.RemoveFile(MachinePath.Combine(Temp, "now.tmp"), Temp);
+        running.Complete(); // the run prunes under its own lock, then gives it back
+        Assert.False(other.IsHeld);
+
+        // a revert holds the lock the whole time – also while the system asks for the rights of the elevated helper
+        var commands = (ScriptedCommandRunner)Machine.Commands;
+        bool? otherCouldBeginDuringThePrompt = null;
+        commands.Elevated = (_, _) =>
+        {
+            using var during = other.TryTake("--clean");
+            otherCouldBeginDuringThePrompt = during is not null;
+            return new ProcessResult(ICommandRunner.DeclinedExitCode, "", "");
+        };
+        var item = HistoryService.Items(recent.Id).Single();
+        var declined = await RevertService.RevertElevatedAsync(recent.Id, [item.Id]);
+        Assert.False(otherCouldBeginDuringThePrompt);
+        Assert.Equal("Administratorrechte abgelehnt.", declined.Items.Single().Message);
+        Assert.False(BackupService.IsAnyRunActive());
+
+        // and when nothing else holds it, the revert goes
+        Assert.Equal(1, RevertService.RevertRun(recent.Id).Restored);
+        Assert.True(Files.FileExists(MachinePath.Combine(Temp, "recent.tmp")));
+        AppClock.Pin(null);
+    }
+
+    [Fact]
+    public async Task The_lock_of_a_real_other_process_refuses_a_run_and_goes_with_that_process_when_it_dies()
+    {
+        // a real process of its own holds work.lock of this data folder exclusively, as another ThixCleaner would: PowerShell on Windows (no sharing),
+        // perl's flock on macOS (what .NET takes there for FileShare.None) – it touches nothing but that file in the test's own folder
+        var lockFile = WorkLock.Current.LockFile;
+        Directory.CreateDirectory(Path.GetDirectoryName(lockFile)!);
+        File.WriteAllText(lockFile, "");
+        var start = OperatingSystem.IsWindows()
+            ? new System.Diagnostics.ProcessStartInfo("powershell")
+            {
+                ArgumentList =
+                {
+                    "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                    Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(
+                        $"$f = [System.IO.File]::Open('{lockFile.Replace("'", "''")}', 'OpenOrCreate', 'ReadWrite', 'None'); " +
+                        "[Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep -Seconds 120")),
+                },
+            }
+            : new System.Diagnostics.ProcessStartInfo("perl")
+            {
+                ArgumentList =
+                {
+                    "-e", "use Fcntl qw(:flock); open(my $f, '>>', $ARGV[0]) or die $!; flock($f, LOCK_EX) or die $!; $| = 1; print \"held\\n\"; sleep 120;",
+                    lockFile,
+                },
+            };
+        start.RedirectStandardOutput = true;
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        System.Diagnostics.Process holder;
+        try
+        {
+            holder = System.Diagnostics.Process.Start(start)!;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return; // no PowerShell / perl here: nothing to hold the lock with
+        }
+
+        using (holder)
+        {
+            try
+            {
+                Assert.Equal("held", await holder.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60)));
+                Assert.True(WorkLock.Current.IsHeld);
+                Assert.True(BackupService.IsAnyRunActive());
+                Assert.Throws<RunBusyException>(() => BackupService.BeginRun(new RunStart(RunKind.Clean)));
+                Assert.Throws<RunBusyException>(() => BackupService.Prune());
+
+                // the process dies without letting go itself: the system does it for it
+                holder.Kill(entireProcessTree: true);
+                await holder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            }
+            finally
+            {
+                if (!holder.HasExited)
+                {
+                    holder.Kill(entireProcessTree: true);
+                }
+            }
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (WorkLock.Current.IsHeld && watch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.False(WorkLock.Current.IsHeld);
+        BackupService.BeginRun(new RunStart(RunKind.Clean)).Complete();
+        Assert.Equal(1, HistoryService.Runs(new RunQuery()).Total);
+    }
+
+    [Fact]
     public void Registry_values_and_keys_are_snapshotted_written_into_registry_reg_and_written_back_by_the_revert()
     {
         const string run = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";

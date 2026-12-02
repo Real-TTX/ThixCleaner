@@ -282,7 +282,7 @@ public sealed class RegistryPage : UserControl, IPage
         catch (Exception exception)
         {
             _work = null;
-            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoBar.SeverityOf(exception));
             Show(Step.Start);
         }
     }
@@ -308,7 +308,7 @@ public sealed class RegistryPage : UserControl, IPage
         catch (Exception exception)
         {
             _work = null;
-            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoBar.SeverityOf(exception));
             Show(Step.Results);
         }
     }
@@ -365,7 +365,7 @@ public sealed class RegistryPage : UserControl, IPage
         catch (Exception exception)
         {
             _work = null;
-            _message.Show(ReviewSteps.MessageOf(exception), InfoSeverity.Error);
+            _message.Show(ReviewSteps.MessageOf(exception), InfoBar.SeverityOf(exception));
             Show(Step.Done);
         }
     }

@@ -130,31 +130,52 @@ public sealed class CleanPage : UserControl, IPage
         Done,
     }
 
-    /// <summary>The pictures: the tree with the result of an analysis, the confirmation, the result of a clean (the demo's clean of this morning).</summary>
-    public static IEnumerable<SnapshotScene> Scenes() =>
-    [
-        new("main-clean", window =>
-        {
-            window.Show(Section.Clean);
-            var page = window.CleanPage;
-            page.Choose([.. page._tree.SelectedIds, .. SceneExtras]);
-            page.ShowScan(ScanService.Scan(page.Request()));
-        }),
-        new("main-clean-confirm", window => _ = window.CleanPage.CleanAsync())
-        {
-            Leave = window => window.CleanPage.CloseConfirmation(),
-        },
-        new("main-clean-done", window =>
-        {
-            if (HistoryService.LastRun(RunKind.Clean) is { } run)
+    /// <summary>
+    /// The pictures: the tree with the result of an analysis, the confirmation – also when the drive of the backups is nearly full (for that picture
+    /// only) –, the result of a clean (the demo's clean of this morning).
+    /// </summary>
+    public static IEnumerable<SnapshotScene> Scenes()
+    {
+        // the drive of the backups nearly full for one picture only
+        IDisposable? fullDrive = null;
+        return
+        [
+            new("main-clean", window =>
             {
-                window.CleanPage.ShowDone(run);
-            }
-        })
-        {
-            Leave = window => window.CleanPage.Reset(),
-        },
-    ];
+                window.Show(Section.Clean);
+                var page = window.CleanPage;
+                page.Choose([.. page._tree.SelectedIds, .. SceneExtras]);
+                page.ShowScan(ScanService.Scan(page.Request()));
+            }),
+            new("main-clean-confirm", window => _ = window.CleanPage.CleanAsync())
+            {
+                Leave = window => window.CleanPage.CloseConfirmation(),
+            },
+            // the confirmation when the drive of the backups has no room: "Laufwerk der Sicherung voll", the drive named, "Ohne Sicherung fortfahren"
+            new("main-clean-confirm-drive-full", window =>
+            {
+                fullDrive = DemoMachine.NearlyFullBackupDrive();
+                _ = window.CleanPage.CleanAsync();
+            })
+            {
+                Leave = window =>
+                {
+                    window.CleanPage.CloseConfirmation();
+                    fullDrive?.Dispose();
+                },
+            },
+            new("main-clean-done", window =>
+            {
+                if (HistoryService.LastRun(RunKind.Clean) is { } run)
+                {
+                    window.CleanPage.ShowDone(run);
+                }
+            })
+            {
+                Leave = window => window.CleanPage.Reset(),
+            },
+        ];
+    }
 
     /// <summary>What the pictures choose besides the profile: cookies and history (a running browser shows), the DNS cache.</summary>
     private static readonly string[] SceneExtras =
@@ -240,7 +261,7 @@ public sealed class CleanPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
             SetMode(_scan is null ? Mode.Idle : Mode.Scanned);
         }
     }
@@ -302,7 +323,7 @@ public sealed class CleanPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
             SetMode(Mode.Scanned);
         }
     }
@@ -339,12 +360,8 @@ public sealed class CleanPage : UserControl, IPage
 
         try
         {
-            var result = RevertService.RevertRun(_done.Id);
-            if (result.NeedsAdmin.Count > 0)
-            {
-                result = await RevertService.RevertElevatedAsync(_done.Id, result.NeedsAdmin);
-            }
-
+            // as the user, what needs administrator rights through the helper (the system asks) – the result counts both
+            var result = await RunRevert.AllAsync(_done.Id);
             _message.Show(result.Failed == 0
                 ? $"Wiederhergestellt: {Texts.Count(result.Restored, "Element", "Elemente")}."
                 : $"{Texts.Count(result.Restored, "Element", "Elemente")} wiederhergestellt, {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf.",
@@ -353,7 +370,7 @@ public sealed class CleanPage : UserControl, IPage
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
     }
 

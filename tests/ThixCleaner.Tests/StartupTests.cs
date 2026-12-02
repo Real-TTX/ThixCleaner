@@ -758,6 +758,38 @@ public sealed class StartupTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_listing_of_the_packages_that_is_no_JSON_is_a_note_on_the_page_never_an_empty_list_without_a_word()
+    {
+        // PowerShell in the Constrained Language Mode refuses the script of the listing: an error (or nothing) instead of JSON
+        const string refusal = "Es kann keine Methode aufgerufen werden. Methodenaufrufe werden nur für Kerntypen in diesem Sprachmodus unterstützt.\r\n" +
+                               "In Zeile:7 Zeichen:1\r\n+ [regex]::Replace($json, '[^\\x00-\\x7F]', { param($match) '\\u{0:x4}' -f [int][char]$match.Value })";
+        foreach (var output in new[] { refusal, "" })
+        {
+            Machine.Use(MachineContext.InMemory(OsPlatform.Windows));
+            Registry.Seed(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", RegistryValue.String("Tool", @"C:\Tools\tool.exe"));
+            Commands.Answer("powershell", CommandLine.Join(AppPackages.ListArguments), output);
+            var list = await StartupService.ListAsync();
+            Assert.DoesNotContain(list.Entries, entry => entry.Source == StartupSource.PackagedApp);
+            Assert.Contains(StartupService.PackagesUnreadableNote, list.Notes);
+            Assert.NotEmpty(list.Entries); // the Run keys, the startup folders and the scheduled tasks stay
+        }
+
+        Assert.False(AppPackages.TryParse(refusal, out _));
+        Assert.False(AppPackages.TryParse("", out _));
+        Assert.True(AppPackages.TryParse("[]", out var none));
+        Assert.Empty(none); // a list without packages is a list, no note
+
+        var page = new StartupPage();
+        var window = new Avalonia.Controls.Window { Content = page, Width = 1200, Height = 800 };
+        window.Show();
+        await page.LoadAsync();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(page.Message.IsVisible);
+        Assert.Contains("App-Pakete konnten nicht gelesen werden", page.Message.Text, StringComparison.Ordinal);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task The_page_lists_filters_and_shows_the_detail_of_an_entry_and_disables_it()
     {
         Machine.UseDemo(OsPlatform.Windows);

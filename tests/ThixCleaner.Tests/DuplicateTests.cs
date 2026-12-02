@@ -280,6 +280,41 @@ public sealed class DuplicateTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void A_copy_that_needs_administrator_rights_comes_back_through_the_helper_after_the_question_of_Verlauf()
+    {
+        // a Mac in memory: two copies of Anna's film, one in a folder of root she may not write
+        var (files, commands) = DiskTests.UseMacWithHelper();
+        var projects = MachinePath.Combine(Machine.Paths[KnownFolder.UserProfile]!, "Projekte");
+        var shared = MachinePath.Combine(projects, "Geteilt");
+        var copy = MachinePath.Combine(shared, "film.mov");
+        files.AddFile(MachinePath.Combine(projects, "Schnitt", "film.mov"), 5 * MB, _now.AddDays(-3), contentSeed: "film");
+        files.AddFile(copy, 5 * MB, _now.AddDays(-1), contentSeed: "film");
+        files.SetOwner(shared, new UnixOwner(UnixOwner.RootUserId, 0, Convert.ToInt32("755", 8)));
+        var page = new DuplicatesPage();
+        var questions = new List<Confirmation>();
+        page.Confirm = question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(true);
+        };
+        var window = new Avalonia.Controls.Window { Content = page, Width = 1200, Height = 800 };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        page.ShowResult(DuplicateService.Search(new DuplicateSearch { Folders = [projects] }));
+        page.Toggle(copy, true);
+        DiskTests.Run(page.RemoveAsync());
+        Assert.False(files.FileExists(copy));
+
+        // "Rückgängig machen": the question of Verlauf, then the helper puts the copy back
+        DiskTests.Run(page.UndoAsync());
+        Assert.Equal(Confirmation.AdminRevert(1), Assert.Single(questions));
+        Assert.Contains(commands.Calls, call => call.Elevated);
+        Assert.True(files.FileExists(copy));
+        Assert.Equal("Wiederhergestellt: 1 Datei.", page.Message.Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void The_page_searches_shows_groups_with_check_boxes_and_refuses_the_last_copy()
     {
         Machine.UseDemo(OsPlatform.Windows);

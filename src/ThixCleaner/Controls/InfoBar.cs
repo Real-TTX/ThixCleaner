@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using MatDesktop;
+using ThixCleaner.Core.Models;
 
 namespace ThixCleaner.Controls;
 
@@ -40,8 +41,12 @@ public sealed class InfoBar : Border
     /// <summary>The message shown (tests).</summary>
     public string? Text => _text.Text;
 
+    /// <summary>How the message is shown (tests).</summary>
+    public InfoSeverity Severity { get; private set; }
+
     public void Show(string message, InfoSeverity severity)
     {
+        Severity = severity;
         var (state, icon) = severity switch
         {
             InfoSeverity.Success => ("Success", "check-circle"),
@@ -55,6 +60,15 @@ public sealed class InfoBar : Border
         _text.Text = message;
         IsVisible = true;
     }
+
+    /// <summary>
+    /// What the business layer refused, in its words: an error – but a run or revert that waits for another one in progress (<see cref="RunBusyException"/>)
+    /// is a note, nothing went wrong.
+    /// </summary>
+    public void Show(Exception exception) => Show(exception.Message, SeverityOf(exception));
+
+    /// <summary>How a refusal of the business layer is shown: <see cref="RunBusyException"/> as a warning, anything else as an error.</summary>
+    public static InfoSeverity SeverityOf(Exception exception) => exception is RunBusyException ? InfoSeverity.Warning : InfoSeverity.Error;
 
     public void Hide() => IsVisible = false;
 }

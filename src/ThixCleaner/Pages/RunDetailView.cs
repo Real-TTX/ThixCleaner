@@ -302,7 +302,7 @@ public sealed class RunDetailView : UserControl
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
     }
 
@@ -329,7 +329,7 @@ public sealed class RunDetailView : UserControl
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
     }
 
@@ -369,17 +369,9 @@ public sealed class RunDetailView : UserControl
         UpdateActions();
         try
         {
-            var result = revert();
+            // as the user, then – after its own question – what needs administrator rights (the way back of Speicher and Duplikate too)
+            var result = await RunRevert.RestOfAsync(revert(), Confirmation.ApproveAdminRevert(Confirm));
             var changed = result.Items.ToList();
-            if (result.NeedsAdmin.Count > 0 && await Confirm(new Confirmation("Administratorrechte nötig",
-                    $"{Texts.Count(result.NeedsAdmin.Count, "Element lässt", "Elemente lassen")} sich nur mit Administratorrechten zurücklegen. " +
-                    (OperatingSystem.IsMacOS() ? "macOS" : "Windows") + " fragt gleich nach.", "Mit Administratorrechten wiederherstellen")))
-            {
-                var elevated = await RevertService.RevertElevatedAsync(run.Id, result.NeedsAdmin);
-                changed = [.. changed.Where(item => !elevated.Items.Any(other => other.Id == item.Id)), .. elevated.Items];
-                result = new RevertResult(elevated.Run, changed);
-            }
-
             _run = HistoryService.Get(run.Id) ?? result.Run;
             _checked.Clear();
             ResetItemFilters();
@@ -390,7 +382,7 @@ public sealed class RunDetailView : UserControl
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
         finally
         {

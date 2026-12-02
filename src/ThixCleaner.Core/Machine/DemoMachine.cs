@@ -68,6 +68,38 @@ public static partial class DemoMachine
     /// <summary>"Duplikate": more duplicate files.</summary>
     static partial void SeedDuplicates(DemoBuilder demo);
 
+    /// <summary>What the drive of the backups keeps free in <see cref="NearlyFullBackupDrive"/>: 1,20 GB – 1 GB must stay free, so 200 MB fit.</summary>
+    public const long NearlyFullFreeBytes = 1229L * 1024 * 1024;
+
+    /// <summary>
+    /// For one picture (the free-space shortfall of a backup, docs/DESIGN.md › Retention): the drive of the backup folder of the demo computer is nearly
+    /// full (<see cref="NearlyFullFreeBytes"/>) until the returned scope is disposed – then it is as before. Nothing on another machine.
+    /// </summary>
+    public static IDisposable NearlyFullBackupDrive()
+    {
+        if (!Machine.IsDemo || Machine.Files is not MemoryFileSystem files || files.DriveOf(Machine.BackupFolder) is not { } drive)
+        {
+            return new DriveScope(null, null);
+        }
+
+        files.AddDrive(drive with { FreeBytes = Math.Min(drive.FreeBytes, NearlyFullFreeBytes) });
+        return new DriveScope(files, drive);
+    }
+
+    /// <summary>The drive as it was, given back once.</summary>
+    private sealed class DriveScope(MemoryFileSystem? files, DriveSpace? before) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (files is not null && before is not null && Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                files.AddDrive(before);
+            }
+        }
+    }
+
     /// <summary>The structure of a Windows recycle bin entry ($I file, version 2): size, deletion time, original path.</summary>
     public static byte[] RecycleBinInfo(string originalPath, long size, DateTimeOffset deleted)
     {

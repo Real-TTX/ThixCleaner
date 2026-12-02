@@ -121,7 +121,9 @@ public static class BackupService
 
     /// <summary>
     /// Opens a run: the row (outcome Running), the backup folder and the protocol. Runs the program ended in the middle of are closed as cancelled
-    /// first. Under the policy RequireBackup "Ohne Sicherung fortfahren" is refused.
+    /// first. Under the policy RequireBackup "Ohne Sicherung fortfahren" is refused. One run or revert at a time: the run takes the lock of runs and
+    /// reverts (<see cref="WorkLock"/>) here – atomically, whatever a caller looked at before – and holds it until it is complete; while another run,
+    /// revert or pruning of this or another ThixCleaner process holds it, <see cref="RunBusyException"/> (nothing was changed).
     /// </summary>
     public static RunSession BeginRun(RunStart start)
     {
@@ -130,6 +132,21 @@ public static class BackupService
             AccessGuard.EnsureRemovalWithoutBackupAllowed();
         }
 
+        var work = TakeWork(KindText(start.Kind));
+        try
+        {
+            return OpenRun(start, work);
+        }
+        catch
+        {
+            work.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The run of <see cref="BeginRun"/>, opened under its lock (the session gives the lock back when it completes).</summary>
+    private static RunSession OpenRun(RunStart start, IDisposable work)
+    {
         CloseInterruptedRuns();
         var settings = SettingsService.Get();
         var now = AppClock.Stamp();
@@ -197,6 +214,7 @@ public static class BackupService
             RemovalRules.Current(start.ExcludePatterns), persist: true)
         {
             FullDriveName = driveName,
+            Work = work,
         };
         var profile = start.ProfileName.Length > 0 ? $", Profil „{start.ProfileName}“" : "";
         var mode = session.Mode switch
@@ -231,40 +249,32 @@ public static class BackupService
     public static bool IsActive(CleanRun run) =>
         IsActive(run.Id) || Machine.IsThisComputer && FolderOf(run) is { } folder && RunLock.IsHeldElsewhere(run.Id, folder);
 
-    /// <summary>Whether any run is in progress now – in this process or in another ThixCleaner process (one clean at a time).</summary>
+    /// <summary>
+    /// A quick hint (the tray's state, the schedule, "--clean"): whether a run or a revert is in progress now – in this process, or in another ThixCleaner
+    /// process (the lock of runs and reverts or a run's running.lock is held there). Only a hint: what decides is the lock <see cref="BeginRun"/> and
+    /// <see cref="BeginRevert"/> take, which answers <see cref="RunBusyException"/>.
+    /// </summary>
     public static bool IsAnyRunActive()
     {
         lock (Gate)
         {
-            if (ActiveRuns.Count > 0)
+            if (ActiveRuns.Count > 0 || RevertingRuns.Count > 0)
             {
                 return true;
             }
         }
 
-        return LocalRuns().Any(run => run.Outcome == RunOutcome.Running && IsActive(run));
-    }
-
-    /// <summary>Whether a revert of any run is in progress in this process (the tray process is the only one that reverts).</summary>
-    public static bool IsAnyRevertActive
-    {
-        get
-        {
-            lock (Gate)
-            {
-                return RevertingRuns.Count > 0;
-            }
-        }
+        return WorkLock.Current.IsHeld || LocalRuns().Any(run => run.Outcome == RunOutcome.Running && IsActive(run));
     }
 
     /// <summary>
-    /// The housekeeping of the schedule (the tray process, every hour): expired backups are released (<see cref="Prune"/>) – but never while a run
-    /// (here or in another ThixCleaner process, "--clean" of a task) or a revert is in progress: then null, and the next look tries again. A failure
-    /// is logged, never thrown (an empty result: it was tried).
+    /// The housekeeping of the schedule (the tray process, every hour): expired backups are released (<see cref="Prune"/>) – but never while a run or a
+    /// revert is in progress (here or in another ThixCleaner process, "--clean" of a task): then null, and the next look tries again. A failure is logged,
+    /// never thrown (an empty result: it was tried).
     /// </summary>
     public static PruneResult? PruneWhenIdle()
     {
-        if (IsAnyRevertActive || IsAnyRunActive())
+        if (IsAnyRunActive())
         {
             return null;
         }
@@ -273,6 +283,11 @@ public static class BackupService
         {
             return Prune();
         }
+        catch (RunBusyException)
+        {
+            // a run or a revert began right after the look
+            return null;
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
             Infrastructure.Log.Warning($"The backups could not be pruned: {exception.Message}");
@@ -280,19 +295,30 @@ public static class BackupService
         }
     }
 
-    /// <summary>A revert of the run is in progress (pruning and deleting leave its backup alone); dispose when it is done.</summary>
+    /// <summary>
+    /// A revert of the run begins: it takes the lock of runs and reverts (<see cref="WorkLock"/>) – no run, other revert or pruning of this or another
+    /// ThixCleaner process goes on meanwhile, so nothing releases the backup it reads – and holds it until the returned gate is disposed (also while the
+    /// system asks for administrator rights). <see cref="RunBusyException"/> while another one holds it.
+    /// </summary>
     public static IDisposable BeginRevert(Guid runId)
     {
+        var work = TakeWork("Rückgängig");
         lock (Gate)
         {
-            if (!RevertingRuns.Add(runId))
-            {
-                throw new BusinessException("Dieser Lauf wird gerade wiederhergestellt.");
-            }
+            RevertingRuns.Add(runId);
         }
 
-        return new RevertGate(runId);
+        return new RevertGate(runId, work);
     }
+
+    /// <summary>
+    /// The lock of runs and reverts for a job of the backups that must not run beside one (deleting all backups): one at a time, here and in every other
+    /// ThixCleaner process with this data folder; <see cref="RunBusyException"/> while another one holds it. Dispose to give it back.
+    /// </summary>
+    internal static IDisposable Exclusive(string what) => TakeWork(what);
+
+    /// <summary>Takes the lock of runs and reverts, or <see cref="RunBusyException"/>.</summary>
+    private static IDisposable TakeWork(string what) => WorkLock.Current.TryTake(what) ?? throw new RunBusyException();
 
     /// <summary>
     /// A feature's run ended by an error nobody expected (a full disk, a locked database): the protocol says so and the run is completed with
@@ -327,15 +353,21 @@ public static class BackupService
     }
 
     /// <summary>
-    /// What ThixCleaner does with its backups when it starts: runs another start ended in the middle of are closed (and can be reverted at once),
-    /// and expired backups are released – not only after the next run. A failure is logged, never thrown.
+    /// What ThixCleaner does with its backups when it starts (and "--clean" before its run): runs another start ended in the middle of are closed (and
+    /// can be reverted at once), and expired backups are released – not only after the next run. Under the lock of runs and reverts: while a run or a
+    /// revert holds it (also of another process) nothing is done now – that run, or the schedule's next look, tidies up. A failure is logged, never thrown.
     /// </summary>
     public static void Housekeeping()
     {
         try
         {
+            using var work = TakeWork("Aufräumen");
             CloseInterruptedRuns();
-            Prune();
+            PruneHeld(keep: null);
+        }
+        catch (RunBusyException)
+        {
+            Infrastructure.Log.Info("The backups were not tidied up now: a run or a revert is in progress (it, or the schedule, does it later)");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -377,11 +409,19 @@ public static class BackupService
 
     /// <summary>
     /// Releases backups: expired ones (BackupRetentionDays), then the oldest while all together exceed BackupMaxBytes (<paramref name="keep"/>
-    /// stays: the run that just ended), and the folders whose protocol is older than <see cref="ProtocolRetentionDays"/> days. A run in progress
-    /// (here or in another process) or being reverted is never touched; a backup that cannot be deleted completely is no longer counted as a
-    /// backup (its run is not revertible any more) and never makes a newer one go in its place.
+    /// stays: the run that just ended), and the folders whose protocol is older than <see cref="ProtocolRetentionDays"/> days. It takes the lock of
+    /// runs and reverts: nothing is chosen or released while a run or a revert of any ThixCleaner process holds it (<see cref="RunBusyException"/>),
+    /// and a run in progress elsewhere (its running.lock) is never touched; a backup that cannot be deleted completely is no longer counted as a backup
+    /// (its run is not revertible any more) and never makes a newer one go in its place.
     /// </summary>
     public static PruneResult Prune(Guid? keep = null)
+    {
+        using var work = TakeWork("Aufräumen");
+        return PruneHeld(keep);
+    }
+
+    /// <summary><see cref="Prune"/> by the holder of the lock (the run that just completed, the housekeeping).</summary>
+    private static PruneResult PruneHeld(Guid? keep)
     {
         var settings = SettingsService.Get();
         var now = AppClock.UtcNow;
@@ -426,8 +466,18 @@ public static class BackupService
         return new PruneResult(expired, released, removedFolders);
     }
 
-    /// <summary>"Sicherung jetzt löschen": the space is free at once, the run can no longer be reverted.</summary>
+    /// <summary>
+    /// "Sicherung jetzt löschen": the space is free at once, the run can no longer be reverted. Under the lock of runs and reverts (never while a run or a
+    /// revert of any ThixCleaner process holds it: <see cref="RunBusyException"/>).
+    /// </summary>
     public static CleanRun DeleteBackup(Guid runId)
+    {
+        using var work = TakeWork("Sicherung löschen");
+        return DeleteBackupHeld(runId);
+    }
+
+    /// <summary><see cref="DeleteBackup"/> by the holder of the lock (<see cref="HistoryActions.DeleteAllBackups"/> takes it once for all).</summary>
+    internal static CleanRun DeleteBackupHeld(Guid runId)
     {
         var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
         AccessGuard.EnsureBackupAvailable(run);
@@ -637,7 +687,10 @@ public static class BackupService
         }
     }
 
-    /// <summary>The session completed: no longer active; the backups are pruned with this one kept.</summary>
+    /// <summary>
+    /// The session completed: no longer active; the backups are pruned with this one kept – still under the run's lock, so nothing else begins in
+    /// between –, then the lock of runs and reverts is given back.
+    /// </summary>
     internal static void Finished(RunSession session)
     {
         lock (Gate)
@@ -646,25 +699,32 @@ public static class BackupService
         }
 
         RunLock.Release(session.RunId);
-
-        DataEvents.Raise(EntityKind.Run, session.RunId);
         try
         {
-            Prune(keep: session.RunId);
+            PruneHeld(keep: session.RunId);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Infrastructure.Log.Warning($"Pruning the backups failed: {exception.Message}");
         }
+        finally
+        {
+            session.Work?.Dispose();
+        }
+
+        DataEvents.Raise(EntityKind.Run, session.RunId);
     }
 
-    /// <summary>Tests: the program "ended" – no run is in progress any more.</summary>
+    /// <summary>Tests: the program "ended" – no run or revert is in progress any more, and its lock is given back (as the system does for a process).</summary>
     internal static void ForgetActiveRunsForTests()
     {
         lock (Gate)
         {
             ActiveRuns.Clear();
+            RevertingRuns.Clear();
         }
+
+        WorkLock.ReleaseAllForTests();
     }
 
     /// <summary>The German word of a kind of run for the protocol (the UI has its own words in Texts).</summary>
@@ -728,7 +788,8 @@ public static class BackupService
         }
     }
 
-    private sealed class RevertGate(Guid runId) : IDisposable
+    /// <summary>A revert in progress: disposed, the run is no longer "being reverted" and the lock of runs and reverts is given back.</summary>
+    private sealed class RevertGate(Guid runId, IDisposable work) : IDisposable
     {
         private int _disposed;
 
@@ -740,6 +801,8 @@ public static class BackupService
                 {
                     RevertingRuns.Remove(runId);
                 }
+
+                work.Dispose();
             }
         }
     }

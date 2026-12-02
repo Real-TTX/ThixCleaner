@@ -20,8 +20,11 @@ namespace ThixCleaner.Tray;
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
-    /// <summary>The words of a clean or revert that waits for the run in progress.</summary>
-    public const string RunInProgress = "ThixCleaner reinigt oder ändert gerade etwas (im Fenster, nach Zeitplan oder über die Befehlszeile). Bitte warte, bis das fertig ist.";
+    /// <summary>
+    /// The words of a clean or revert that waits for the run or revert in progress – the same as when the lock of runs and reverts refuses it after the
+    /// look (<see cref="RunBusyException"/>).
+    /// </summary>
+    public const string RunInProgress = RunBusyException.Text;
 
     /// <summary>How often the tray looks whether a run of another ThixCleaner process began or ended (its state and items follow it).</summary>
     public static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(30);
@@ -78,8 +81,14 @@ internal sealed class TrayIcon : IDisposable
     }
 
     /// <summary>A notification of ThixCleaner's own (TRAY-04: only for what the user did not cause); a click opens the window.</summary>
-    public void ShowNotification(string title, string text, bool isWarning = false, Action<MainWindow>? navigate = null) =>
+    public void ShowNotification(string title, string text, bool isWarning = false, Action<MainWindow>? navigate = null)
+    {
+        LastNotification = (title, text);
         MatNotification.Show(title, text, isWarning, () => _app.ShowMainWindow(navigate));
+    }
+
+    /// <summary>The title and the words of the last notification the tray showed (tests).</summary>
+    internal (string Title, string Text)? LastNotification { get; private set; }
 
     public void Dispose()
     {

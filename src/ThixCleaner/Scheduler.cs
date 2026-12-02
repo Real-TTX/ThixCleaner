@@ -12,8 +12,9 @@ namespace ThixCleaner;
 /// The schedule in the tray process (docs/DESIGN.md › Profiles, schedule): every minute it asks <see cref="ScheduleService"/> which profile is due
 /// (a missed one once after the start; "Bei der Anmeldung" at the first check of a start at the log-in) and runs it through
 /// <see cref="CleanService.RunProfileAsync"/> without a prompt; then the notification "ThixCleaner hat 1,2 GB bereinigt" with "Rückgängig" (a profile
-/// that is not "Quiet" also shows its result in the window). While another run is in progress – in the window or in another ThixCleaner process
-/// ("--clean" of a task) – a due profile waits for the next minute (a quiet line in the log; it stays due, "Bei der Anmeldung" too). The smart
+/// that is not "Quiet" also shows its result in the window). While another run or a revert is in progress – in the window, the tray or in another
+/// ThixCleaner process ("--clean" of a task) – a due profile waits for the next minute (a quiet line in the log; it stays due, "Bei der Anmeldung"
+/// too): a quick look before the analysis, and the lock of runs and reverts when the run begins (one that began during the analysis). The smart
 /// cleaning looks at most daily and says "1,2 GB können bereinigt werden". Every hour expired backups are released
 /// (<see cref="BackupService.PruneWhenIdle"/>: never while a run or a revert is in progress).
 /// </summary>
@@ -155,9 +156,10 @@ internal sealed class Scheduler : IDisposable
     }
 
     /// <summary>
-    /// The due profiles, one after the other. While another run is in progress (<see cref="BackupService.IsAnyRunActive"/>: the window, the tray,
-    /// "--clean" of a task) the rest waits for the next tick – nothing is lost: a timed profile stays due until its scheduled run started, and
-    /// "Bei der Anmeldung" stays pending for the profiles that have not run yet.
+    /// The due profiles, one after the other. While another run or a revert is in progress (<see cref="BackupService.IsAnyRunActive"/> before the
+    /// analysis: the window, the tray, "--clean" of a task; <see cref="RunBusyException"/> when one began during the analysis) the rest waits for the
+    /// next tick – nothing is lost: a timed profile stays due until its scheduled run started, and "Bei der Anmeldung" stays pending for the profiles
+    /// that have not run yet.
     /// </summary>
     internal async Task RunDueAsync()
     {
@@ -174,12 +176,12 @@ internal sealed class Scheduler : IDisposable
                     continue;
                 }
 
-                if (await Task.Run(BackupService.IsAnyRunActive))
+                if (await Task.Run(BackupService.IsAnyRunActive) || !await RunProfileAsync(run))
                 {
                     postponed = true;
                     if (!_waiting)
                     {
-                        Log.Info($"The scheduled clean of the profile {run.Profile.Name} waits: another run is in progress (tried again every minute)");
+                        Log.Info($"The scheduled clean of the profile {run.Profile.Name} waits: another run or a revert is in progress (tried again every minute)");
                     }
 
                     break;
@@ -189,8 +191,6 @@ internal sealed class Scheduler : IDisposable
                 {
                     _ranAtLogin.Add(run.Profile.Id);
                 }
-
-                await RunProfileAsync(run);
             }
         }
         finally
@@ -217,16 +217,22 @@ internal sealed class Scheduler : IDisposable
     }
 
     /// <summary>
-    /// One due profile. A failure (a full disk, the database) is told once and remembered for this due moment: the profile is not analysed again every
-    /// minute, and the other due profiles still run.
+    /// One due profile; false when it could not begin because another run or a revert holds the lock of runs and reverts (one that began during the
+    /// analysis) – it stays due and waits for the next tick, without a word to the person. A failure (a full disk, the database) is told once and
+    /// remembered for this due moment: the profile is not analysed again every minute, and the other due profiles still run.
     /// </summary>
-    private async Task RunProfileAsync(DueRun run)
+    private async Task<bool> RunProfileAsync(DueRun run)
     {
         Log.Info($"Scheduled clean of the profile {run.Profile.Name} ({(run.Missed ? "missed" : "due")} {run.DueAt:yyyy-MM-dd HH:mm})");
         CleanResult result;
         try
         {
             result = await CleanService.RunProfileAsync(run.Profile, RunTrigger.Schedule, quiet: true, _stop.Token);
+        }
+        catch (RunBusyException)
+        {
+            Log.Info($"The scheduled clean of the profile {run.Profile.Name} did not begin: another run or a revert began during its analysis");
+            return false;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BusinessException or InvalidOperationException
                                               or Microsoft.Data.Sqlite.SqliteException
@@ -235,7 +241,7 @@ internal sealed class Scheduler : IDisposable
             _failed[run.Profile.Id] = run.DueAt;
             Log.Warning($"The scheduled clean of the profile {run.Profile.Name} failed: {exception.Message}");
             _app.Notify("Geplante Reinigung nicht gelaufen", $"Das Profil „{run.Profile.Name}“ konnte nicht laufen: {exception.Message}", isWarning: true);
-            return;
+            return true;
         }
 
         NotifyCleaned(_app, result.Run);
@@ -247,6 +253,8 @@ internal sealed class Scheduler : IDisposable
                 window.CleanPage.ShowDone(result.Run, result.Items);
             });
         }
+
+        return true;
     }
 
     private async Task SmartCheckAsync()

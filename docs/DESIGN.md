@@ -39,7 +39,16 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   `BackupService.CloseInterruptedRuns` (at the next run, at the start of the app and of `--clean`) closes the interrupted run as "Abgebrochen",
   counts such an item again from what lies in the backup, takes in the elevated helper's results that never came back and writes journal.json,
   registry.reg and the end of the protocol again. A run in progress in another ThixCleaner process (its `running.lock` in the backup folder is
-  held) is never closed, pruned or deleted. The journal is written every 100 items and at the end. An unexpected error ends a feature's run as
+  held) is never closed, pruned or deleted. **One run or revert at a time**, in every ThixCleaner process with the same data folder (the window
+  with its tray and schedule, `--clean` of a task): `BackupService.BeginRun` and `BeginRevert` take the lock of runs and reverts atomically
+  themselves – `WorkLock`, `work.lock` in the data folder opened with FileShare.None (Windows: no sharing; macOS: flock), held until the run is
+  complete (`Complete`, `Abort`; it prunes under its own lock first) or the revert ends (also while the system asks for the helper's rights). The
+  system lets go of it when a process ends, also a crashed one, so a lock of a dead process never blocks; the file stays. A second run or revert –
+  of this or another process – gets `RunBusyException` ("Ein anderer Lauf oder ein Rückgängigmachen ist gerade im Gange …", nothing changed): the
+  schedule waits for its next look (a line in the log), the tray and the notification's "Rückgängig" say it in a notification, `--clean` ends with
+  exit code 4, the pages show it as a note (InfoBar, warning). `Prune`, the housekeeping and deleting backups take the same lock.
+  `BackupService.IsAnyRunActive` (a run or a revert here, the lock or a run's `running.lock` held elsewhere) is only the quick hint of the tray's
+  state, the schedule and `--clean` before an analysis. The journal is written every 100 items and at the end. An unexpected error ends a feature's run as
   "mit Fehlern" (`BackupService.Abort`), never leaves it "running". A run is never cut on purpose: an automatic update waits while a run is
   in progress (`BackupService.HasActiveRuns`) or the schedule is busy or "Bei der Anmeldung" has still to run, an install from the settings
   is refused then, and "Beenden" and the setup's exit signal let the run finish first (bounded; the schedule's run is cancelled and completes
@@ -51,7 +60,8 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   refuses the revert. Registry values/keys are written back – only while the place is as the change left it: a value or key written again
   since (a program installed anew) is never overwritten ("Seit der Änderung verändert", final). Startup entries are enabled again. Each item
   reports its outcome (`Restored`, `RestoreFailed` with the reason). A run that was reverted shows "Wiederhergestellt" or "Teilweise
-  wiederhergestellt". While a run is reverted no pruning or deleting touches its backup. A recycle bin entry goes back only with its `$I`
+  wiederhergestellt". A revert holds the lock of runs and reverts from its beginning to its end and reads the run again under it: no pruning or
+  deleting of any process touches its backup meanwhile. A recycle bin entry goes back only with its `$I`
   file (`HistoryService.WithCompanions`): chosen alone the `$I` file is refused, chosen with its `$R` file it comes along; the history names
   such items by their original path ("Papierkorb · …"). The overview of a run and every question before a revert say these rules – only the
   ones that apply to its items (`Texts.RevertRules`) – and until when the backup lasts; after it expired nothing comes back. "Rückgängig
@@ -59,7 +69,8 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
   back, what went without a backup).
 - **Retention**: backups expire after `BackupRetentionDays` (default 7) or when all backups together exceed `BackupMaxBytes` (default
   10 GB, oldest first – `BackupService.Prune`, after every run with the new one kept, at the start of the app and every hour in the tray
-  process's schedule, never while a run – also of another process – or a revert is in progress: `BackupService.PruneWhenIdle`). A backup stops counting
+  process's schedule, under the lock of runs and reverts – never while a run or a revert of any process is in progress: `BackupService.Prune`
+  takes it, `PruneWhenIdle` waits for the next look). A backup stops counting
   before it is deleted: one that cannot be deleted completely (a file open) is no backup any more, never makes a newer one go in its place, and
   its rest goes at the next pruning. The space of a backed-up item is only free once its
   backup is gone: the UI says so ("1,8 GB bereinigt · 1,8 GB in der Sicherung bis 9.12.", `Texts.BackupLine`) and offers "Sicherung jetzt
@@ -293,7 +304,7 @@ its run). The app is not live yet: no migrations, schema version 1.
   admin rights, BackupMode: `EffectiveBackupMode`, `Ensure…`, `Can…`), `BackupService` (`Plan(needs)`, `BeginRun(RunStart)` →
   `RunSession`: `RemoveFile`, `RemoveFolder`, `RemoveRuleMatches`, `RemoveRule(cleaner, rule)`, `BackUpBeforeChange` (a database before
   SQL changes it), `RemoveRegistryValue`, `RemoveRegistryKey`, `SetRegistryValue`, `RecordCommand`, `RunCommandAsync`, `Record`, `Skip`,
-  `Update`, `Log`, `Complete`; `SpaceForBackup`, `Prune`, `PruneWhenIdle`, `IsAnyRunActive`, `DeleteBackup`, `TotalBytes`, `FolderOf`,
+  `Update`, `Log`, `Complete`; `BeginRevert`, `SpaceForBackup`, `Prune`, `PruneWhenIdle`, `IsAnyRunActive` (a hint), `DeleteBackup`, `TotalBytes`, `FolderOf`,
   `ReadJournal`, `CloseInterruptedRuns`), `RevertService`
   (`RevertRun`, `RevertItems`, `RevertElevatedAsync`, `CanRevert`, `FreeName`, `RegisterHandler(kind, …)` for a feature's own way back),
   `ElevationService` (`CreateJob(session, operations)`, `RunElevatedAsync(session, job)`, `ExecuteJobFile` = `--elevated-job`),
@@ -311,14 +322,16 @@ its run). The app is not live yet: no migrations, schema version 1.
   of `SoftwareUpdateService` – the health check never starts winget / brew / mas itself; "Nicht geprüft" until somebody searched),
   `ScheduleService` (next due run, missed runs, smart cleaning check), `CleanCommand` (`--clean [profile]`, `--health-check`).
 - `RegistryScanService` + `RegistryFixService` (Windows; `ProgramPaths` decides whether a program is missing, `ShortcutTargets` reads a
-  .lnk), `LeftoverService` (macOS app leftovers; `ForBundle` also gives the leftovers of an app's uninstall), `RunRevert`.
+  .lnk), `LeftoverService` (macOS app leftovers; `ForBundle` also gives the leftovers of an app's uninstall), `RunRevert` (the one way back of
+  every page: as the user, the rest through the elevated helper – `AllAsync` directly, `RestOfAsync` after a question).
 - `StartupService`, `ProgramService`, `SoftwareUpdateService` (winget on Windows; Homebrew and `mas` on macOS when present) with the parsers
   `WingetOutput`, `BrewOutput` / `MasOutput`, `ScheduledTaskOutput`, `AppPackages` (Get-AppxPackage, AppxManifest.xml), `ShortcutFile`, `Plist`,
   `WindowsCommand`.
 - `DiskAnalyzerService`, `DuplicateService`.
 - `ProfileService`, `ExclusionService`, `CookieKeepService`.
 
-Validation and permission checks live in the business layer; errors are `BusinessException(message, field)`.
+Validation and permission checks live in the business layer; errors are `BusinessException(message, field)` – `RunBusyException` when another run
+or revert holds the lock of runs and reverts.
 
 ## Cleaner catalog (content)
 
@@ -434,7 +447,13 @@ Details as built:
   (`RegistryItemData.Name`: every such value is called "State"); a policy's state is read only with its reason; such a task is never deleted
   (it belongs to its app and goes with it), and "Im Ordner zeigen" stays off (Explorer does not open WindowsApps for the person). A change
   reads the packages again: a page can only name a task, never a key. A task whose state key cannot be read is a note, the rest of the list
-  stays. Get-AppxPackage and schtasks run at the same time.
+  stays. A listing that is no JSON at all (PowerShell in the Constrained Language Mode an administrator can enforce answers with an error) is the
+  note "App-Pakete konnten nicht gelesen werden …" (`StartupService.PackagesUnreadableNote`) – unknown, never an empty list without a word.
+  Get-AppxPackage and schtasks run at the same time. `UserEnabledStartupOnce`, the value beside `State`, is deliberately never written (decided
+  by evidence, 12/2026): Windows makes it itself, 0, for every task (seen read-only on a real Windows 11: also beside an enabled `State` 2 of
+  the new Teams), only the Settings app is reported to set it when the person enables a task, nothing shows Task Manager doing so (whose `State`
+  2 / 1 ThixCleaner writes), and its meaning is undocumented – one report has a 0 keep the new Teams from starting; a value of unknown effect is
+  not written.
 - Programs: the Windows uninstall runs through PowerShell `Start-Process -Wait` (`powershell -NoProfile -NonInteractive -EncodedCommand …`)
   instead of starting the uninstaller directly: like Windows' own "Apps" page it uses the shell, so an uninstaller that needs administrator
   rights asks for them itself and shows its window, and the run waits for it; it is recorded as a `Program` item (`None`); exit codes
@@ -460,8 +479,11 @@ Details as built:
 - **System files** (attribute System: `pagefile.sys`, `hiberfil.sys`, "System Volume Information", macOS `sleepimage`) are never removed by
   the disk analyzer, on top of SafetyGuard (which allows files directly below a chosen drive); `DiskEntry.Protection` says why. The scanned
   drive or folder itself is never removed (it is the allowed area of SafetyGuard).
-- Speicher and Duplikate do **not** start the elevated helper: what needs administrator rights (e.g. `C:\Windows\MEMORY.DMP` when the
-  Windows folder is analyzed) becomes a skipped item "Administratorrechte nötig." – the cleaners of "Reinigung" are the place for those.
+- Speicher and Duplikate do **not** start the elevated helper to remove: what needs administrator rights (e.g. `C:\Windows\MEMORY.DMP` when the
+  Windows folder is analyzed) becomes a skipped item "Administratorrechte nötig." – the cleaners of "Reinigung" are the place for those. Their
+  "Rückgängig machen" puts back as the user, and what needs administrator rights to go back (an item of root, or in a folder the user may not
+  write, on macOS) after the question of Verlauf ("Administratorrechte nötig", `Confirmation.AdminRevert`) through the elevated helper – the one
+  way back of Verlauf (`RunRevert.RestOfAsync`); declined, it stays in the backup ("nicht – siehe Verlauf").
 - A scan of "/" on macOS leaves out the roots of the other drives below it (everything in `/Volumes/…`, network shares and disk images
   included) and `/System/Volumes` (the data volume shows the same files as `/Users` through firmlinks and would count twice); the result
   names them.
@@ -479,13 +501,15 @@ Details as built:
 - Global exclusions and the cookie keep list.
 - Schedule: the tray process runs a due profile (also missed ones after start-up, at most once), "Quiet" shows only a notification. A run
   that fails before it starts (a broken data folder) is told once ("Geplante Reinigung nicht gelaufen") and tried again at the next due
-  moment, not every minute; the other due profiles still run. While another run is in progress – in the window or in another ThixCleaner
-  process, "--clean" of a task (`BackupService.IsAnyRunActive`, the run's `running.lock`) – a due profile waits for the next minute (one quiet
-  line in the log); nothing is lost: it stays due, and "Bei der Anmeldung" stays pending for the profiles that have not run.
+  moment, not every minute; the other due profiles still run. While another run or a revert is in progress – in the window, the tray or another
+  ThixCleaner process, "--clean" of a task (`BackupService.IsAnyRunActive` before the analysis; `RunBusyException` of the lock when one began
+  during it – no failure, nothing told) – a due profile waits for the next minute (one quiet line in the log); nothing is lost: it stays due, and
+  "Bei der Anmeldung" stays pending for the profiles that have not run.
   Schedules belong to the profiles: Einstellungen › Zeitplan has none of its own – it holds this device's profile (`DefaultProfileId`), the
   smart cleaning with its threshold and the list of the profiles that run by themselves with a button to "Profile".
 - Smart cleaning: at most daily, a quick scan of the default profile; above the threshold a notification "1,2 GB können bereinigt werden".
-- Command line: `--clean [profile]` (headless run, exit code 0 / 1 errors / 2 arguments or profile / 3 cancelled), `--health-check`,
+- Command line: `--clean [profile]` (headless run, exit code 0 / 1 errors / 2 arguments or profile / 3 cancelled / 4 busy – another run or
+  revert of ThixCleaner is in progress, nothing was cleaned, `CleanCommand.BusyExitCode`), `--health-check`,
   `--elevated-job <file>`. The command line has its own crash handling (`CleanCommand.InstallCrashHandling`, `ReportCrash`): an unexpected
   error – on any thread – goes to stderr and with its stack into `logs/command-line-yyyyMMdd.log` of the data folder (a run that was
   cleaning ends "mit Fehlern" with the error in its protocol), exit code 1; it never becomes a problem report of the window.
@@ -555,7 +579,7 @@ does not apply (Windows-only things on macOS and vice versa, the time of a sched
 only from MatDesktop's theme; several instances of a control on one page must work.
 
 Tray / menu bar: Zustand prüfen, Jetzt reinigen (default profile), Letzten Lauf rückgängig machen (after the question of Verlauf's "Rückgängig
-machen", `ConfirmDialog`), ThixCleaner öffnen, Beenden. While a run is in progress – also in another ThixCleaner process – the state line says
+machen", `ConfirmDialog`), ThixCleaner öffnen, Beenden. While a run or a revert is in progress – also in another ThixCleaner process – the state line says
 "Ein Lauf ist im Gange" and "Jetzt reinigen" / "Letzten Lauf rückgängig machen" are disabled (chosen from a menu opened before, they say why in a
 notification). Windows shows the menu of the last refresh, so the tray refreshes itself when a run of its process begins or ends (`DataEvents`)
 and looks every 30 seconds for a run of another process (`TrayIcon.WatchAsync`): the state never lags behind and never stays "im Gange".

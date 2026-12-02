@@ -105,17 +105,19 @@ public static class HistoryActions
     }
 
     /// <summary>
-    /// "Alle Sicherungen löschen": every backup of this device goes (the space is free at once; no run can be reverted any more). Runs in progress
-    /// keep theirs. The number of runs and the bytes released.
+    /// "Alle Sicherungen löschen": every backup of this device goes (the space is free at once; no run can be reverted any more). Never while a run or a
+    /// revert of any ThixCleaner process is in progress (the lock of runs and reverts, taken once for all: <see cref="RunBusyException"/>). The number of
+    /// runs and the bytes released.
     /// </summary>
     public static (int Runs, long Bytes) DeleteAllBackups()
     {
+        using var work = BackupService.Exclusive("Sicherungen löschen");
         var runs = BackupService.LocalRuns().Where(RevertService.CanRevert).ToList();
         var bytes = 0L;
         var count = 0;
         foreach (var run in runs)
         {
-            var deleted = BackupService.DeleteBackup(run.Id);
+            var deleted = BackupService.DeleteBackupHeld(run.Id);
             if (deleted.BackupState != BackupState.Deleted)
             {
                 continue;

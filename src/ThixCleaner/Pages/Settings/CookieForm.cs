@@ -140,7 +140,7 @@ public sealed class CookieForm : UserControl
         }
         catch (BusinessException exception)
         {
-            _message.Show(exception.Message, InfoSeverity.Error);
+            _message.Show(exception);
         }
     }
 

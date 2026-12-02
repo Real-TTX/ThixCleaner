@@ -42,12 +42,13 @@ public static class RevertService
     /// <summary>Puts back the chosen items of the run.</summary>
     public static RevertResult RevertItems(Guid runId, IReadOnlyCollection<Guid> itemIds) => Revert(runId, itemIds);
 
-    /// <summary>Puts back items that need administrator rights through the elevated helper run (the system asks first).</summary>
+    /// <summary>
+    /// Puts back items that need administrator rights through the elevated helper run (the system asks first). Like every revert it holds the lock of
+    /// runs and reverts the whole time, the prompt included (<see cref="BackupService.BeginRevert"/>).
+    /// </summary>
     public static async Task<RevertResult> RevertElevatedAsync(Guid runId, IReadOnlyCollection<Guid> itemIds, CancellationToken cancellationToken = default)
     {
-        var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
-        AccessGuard.EnsureBackupAvailable(run);
-        using var gate = BackupService.BeginRevert(runId);
+        using var gate = Begin(runId, out var run);
         var folder = BackupService.FolderOf(run)!;
         var all = CleanerStore.LoadItems(runId).Where(IsRevertible).ToList();
         var items = HistoryService.WithCompanions(all, all.Where(item => itemIds.Contains(item.Id)).ToList());
@@ -75,17 +76,37 @@ public static class RevertService
         return new RevertResult(saved, updated);
     }
 
-    private static RevertResult Revert(Guid runId, IReadOnlyCollection<Guid>? itemIds)
+    /// <summary>
+    /// The beginning of every revert: the run must be there with its backup and complete; then the lock of runs and reverts is taken (one run or revert
+    /// at a time in every ThixCleaner process – <see cref="RunBusyException"/> while another one holds it) and the run is read again under it: a pruning
+    /// of another process that released the backup just before is seen, and nothing releases it from now on.
+    /// </summary>
+    private static IDisposable Begin(Guid runId, out CleanRun run)
     {
-        var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
-        AccessGuard.EnsureBackupAvailable(run);
-        if (BackupService.IsActive(runId))
+        var before = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
+        AccessGuard.EnsureBackupAvailable(before);
+        if (BackupService.IsActive(before))
         {
             throw new BusinessException("Dieser Lauf ist noch nicht fertig.");
         }
 
-        // no pruning releases this backup while it goes back
-        using var gate = BackupService.BeginRevert(runId);
+        var gate = BackupService.BeginRevert(runId);
+        try
+        {
+            run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
+            AccessGuard.EnsureBackupAvailable(run);
+            return gate;
+        }
+        catch
+        {
+            gate.Dispose();
+            throw;
+        }
+    }
+
+    private static RevertResult Revert(Guid runId, IReadOnlyCollection<Guid>? itemIds)
+    {
+        using var gate = Begin(runId, out var run);
         var folder = BackupService.FolderOf(run)!;
         var all = CleanerStore.LoadItems(runId);
         var chosen = all.Where(item => IsRevertible(item) && (itemIds is null || itemIds.Contains(item.Id))).ToList();
