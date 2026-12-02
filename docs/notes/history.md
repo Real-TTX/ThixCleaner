@@ -70,7 +70,8 @@ Under "Sicherheit zuerst", the first bullet can drop "*(geplant)*" for the parts
   contract API (`CleanerTree(OsPlatform)`, `SelectedIds { get; set; }`, `SelectionChanged`). The area "clean" owns the file: take theirs.
   ProfileForm additionally reads `Tree.Ids` (the ids of the cleaners the tree shows) and `Tree.Platform`; if the "clean" version lacks `Ids`,
   add it there (`IReadOnlyCollection<string> Ids` – every cleaner id of the tree) or replace `_tree.Ids` in ProfileForm by
-  `CleanerCatalog.For(Machine.Platform).Select(c => c.Id)`. The tests use `form.Tree.Ids` too.
+  `CleanerCatalog.For(Machine.Platform).Select(c => c.Id)`. The tests use `form.Tree.Ids` too. The tab "Bereiche" of ProfileForm already
+  scrolls (PageLayout.Tab): the real tree should not bring a vertical ScrollViewer of its own there (or ProfileForm's tab gets `scroll: false`).
 - **UiTests.cs:** other areas remove their own stub lines from the same array – take every removal.
 - **SettingsPage.axaml(.cs):** the four tabs sit between Allgemein and Cloud; constants `BackupTab`, `ExclusionsTab`, `CookiesTab`,
   `ScheduleTab`; `PolicyNote` also shows for RequireBackup. If another area touches SettingsPage, merge by hand.
