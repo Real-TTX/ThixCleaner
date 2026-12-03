@@ -206,7 +206,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
   Copy it again with `node ../MatCloud/tools/contract-copy.js src/ThixCleaner.Core`; `UiTests.The_copy_of_the_MatCloud_contract_is_unchanged`
   holds it. The app id `clean` is `CloudApps.Clean`, used through `AppInfo.CloudAppId`.
-- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.2.0): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
+- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.4.0): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
 - Icons: `cd tools && npm install && node render-icons.js` renders `branding/*.svg` into `branding/png` and `src/ThixCleaner/Assets`
   (see branding/README.md). The logo: a broom with two sparkles on a lime tile.
 - `THIXCLEANER_DATA_DIR=<folder>` runs an own instance with its own data.
@@ -253,7 +253,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          (UpdateTool, OutdatedProgram, UpdateToolState, UpdateCheck), DiskAnalysis (FileCategory, DiskScanProgress, CategoryUsage,
                          DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
                          DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
-                         (+ CloudSettings, ThemeChoice), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
+                         (+ CloudSettings, ThemeChoice; the main window WindowX / WindowY / WindowWidth / WindowHeight / WindowMode – MatDesktop's
+                         MatWindowPlacement, only SettingsService.Remember writes it), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
                          (+ RunBusyException: another run or revert holds the lock), Tweak (TweakDefinition + TweakChange: RegistryChange, RegistryBitChange, PreferenceChange; TweakCondition, TweakPolicy,
                          TweakCategory, TweakEffect, TweakState, ChangeSide, TweakEntry, TweakChangeState, TweakList, TweakQuery, TweakSide,
                          TweakStep, TweakSkip, TweakPlan, TweakResult, TweakHistoryEntry, TweakSet (synced "tweaks"), TweakOffer,
@@ -332,7 +333,9 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
 src/ThixCleaner          (Avalonia app)
   App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
                          Program handles --elevated-job, --clean and --health-check before Avalonia
-  MainWindow             MatTitleBar (Machine.ComputerName in the middle), MatNav with the sections of DESIGN.md (enum Section in the order of
+  MainWindow             starts where it was (MatWindow.RestorePlacement: off the screens connected now centred in its default size, maximised
+                         or full screen again on the screen where it was – else the primary one – with normal bounds that fit; PlacementChanged →
+                         SettingsService.Remember); MatTitleBar (Machine.ComputerName in the middle), MatNav with the sections of DESIGN.md (enum Section in the order of
                          the menu; MenuSections by Machine.Platform: Registry on Windows, App-Reste on macOS, Tweaks after Autostart on both);
                          Ctrl/Cmd+1 … 9, +0 Verlauf (Profile has no key), +, settings, +B fold, F5 refresh
                          (IPage); foot: cloud state, version = About; Show(Section), ShowRun(runId, tab) ("Im Verlauf ansehen" of every page and
