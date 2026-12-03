@@ -49,8 +49,9 @@ internal static partial class Texts
 
         return run.BackupState switch
         {
+            // a run of values (tweaks) has no size in the backup: "… · in der Sicherung bis 7.12.", never "0 B"
             BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored when run.BackupExpiresAt is { } expiry =>
-                $"{removed} · {Ui.FormatSize(run.BackedUpBytes)} in der Sicherung bis {Until(expiry)}",
+                $"{removed} · {(run.BackedUpBytes > 0 ? Ui.FormatSize(run.BackedUpBytes) + " " : "")}in der Sicherung bis {Until(expiry)}",
             _ => $"{removed} · {Of(run.BackupState)}",
         };
     }
@@ -126,6 +127,7 @@ internal static partial class Texts
         RunKind.Startup => "Autostart",
         RunKind.Programs => "Programme",
         RunKind.Duplicates => "Duplikate",
+        RunKind.Tweak => "Tweaks",
         _ => "Speicher",
     };
 
@@ -167,6 +169,7 @@ internal static partial class Texts
         RunItemKind.StartupEntry => "Autostart-Eintrag",
         RunItemKind.DatabaseRows => "Datenbank-Einträge",
         RunItemKind.Command => "Befehl",
+        RunItemKind.Preference => "Einstellung",
         _ => "Programm",
     };
 

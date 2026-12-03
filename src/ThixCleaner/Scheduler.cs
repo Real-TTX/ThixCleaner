@@ -97,21 +97,24 @@ internal sealed class Scheduler : IDisposable
         }
 
         var undo = new Button { Content = "Rückgängig", Margin = new Thickness(-2, 8, 0, 0) }.Themed("MatButton.Link");
-        undo.Click += (_, _) =>
+        undo.Click += async (_, _) =>
         {
             toast.Close();
-            Revert(app, run);
+            await RevertAsync(app, run);
         };
         text.Children.Add(undo);
         return toast;
     }
 
-    /// <summary>"Rückgängig" of a notification or "Letzten Lauf rückgängig machen" of the tray: the run goes back, a notification says how it went.</summary>
-    public static void Revert(App app, CleanRun run)
+    /// <summary>
+    /// "Rückgängig" of a notification or "Letzten Lauf rückgängig machen" of the tray: the run goes back as the user (<see cref="RunRevert.AsUserAsync"/> –
+    /// the way back of every page, with the follow-up of its feature), a notification says how it went; what needs administrator rights waits in Verlauf.
+    /// </summary>
+    public static async Task RevertAsync(App app, CleanRun run)
     {
         try
         {
-            var result = RevertService.RevertRun(run.Id);
+            var result = await RunRevert.AsUserAsync(run.Id);
             if (result.NeedsAdmin.Count > 0)
             {
                 app.ShowMainWindow(window => window.ShowRun(run.Id));

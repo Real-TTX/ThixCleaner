@@ -33,7 +33,7 @@ public sealed class CleanerTree : UserControl
         var stack = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 14, 12) };
         // the legend of the quiet mark: most of it can be brought back, the exceptions say so in words
         var legend = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(4, 0, 0, 4) };
-        legend.Children.Add(CleanerRow.Quiet(null, "restore", Texts.Of(Revertibility.Full)));
+        legend.Children.Add(Chips.Quiet(null, "restore", Texts.Of(Revertibility.Full)));
         legend.Children.Add(new TextBlock { Text = "lässt sich rückgängig machen – was nicht, steht dabei.", FontSize = MatTokens.Type.FsXs, VerticalAlignment = VerticalAlignment.Center }
             .Use(TextBlock.ForegroundProperty, "Mat.TextMuted"));
         stack.Children.Add(legend);
@@ -365,47 +365,20 @@ public sealed class CleanerTree : UserControl
         {
             if (cleaner.Risk == Risk.Caution)
             {
-                yield return Chip("Vorsicht", "Mat.WarningBg", "Mat.WarningText");
+                yield return Chips.Word("Vorsicht", "Mat.WarningBg", "Mat.WarningText");
             }
 
             // the usual case quietly (its icon, the words in the tool tip and for screen readers), the exceptions with their words
             yield return cleaner.Revertibility switch
             {
-                Revertibility.None => Chip(Texts.Of(Revertibility.None), "Mat.DangerBg", "Mat.DangerText"),
-                Revertibility.Partial => Chip(Texts.Of(Revertibility.Partial), "Mat.InfoBg", "Mat.InfoText"),
-                _ => Quiet(null, "restore", $"{Texts.Of(Revertibility.Full)} – kommt zuerst in die Sicherung."),
+                Revertibility.None => Chips.Word(Texts.Of(Revertibility.None), "Mat.DangerBg", "Mat.DangerText"),
+                Revertibility.Partial => Chips.Word(Texts.Of(Revertibility.Partial), "Mat.InfoBg", "Mat.InfoText"),
+                _ => Chips.Quiet(null, "restore", $"{Texts.Of(Revertibility.Full)} – kommt zuerst in die Sicherung."),
             };
             if (cleaner.RequiresAdmin)
             {
-                yield return Quiet("Admin", "shield", "Braucht Administratorrechte – das System fragt beim Reinigen nach.");
+                yield return Chips.Quiet("Admin", "shield", "Braucht Administratorrechte – das System fragt beim Reinigen nach.");
             }
-        }
-
-        private static Border Chip(string text, string background, string foreground) => new Border
-        {
-            Child = new TextBlock { Text = text, FontSize = MatTokens.Type.FsXs, FontWeight = FontWeight.SemiBold }.Use(TextBlock.ForegroundProperty, foreground),
-            Padding = new Thickness(6, 1),
-            VerticalAlignment = VerticalAlignment.Center,
-        }.Use(Border.BackgroundProperty, background).Use(Border.CornerRadiusProperty, "Mat.RadiusPill");
-
-        /// <summary>A quiet mark: an icon (and a short word) in the faint colour; the tool tip and the name for screen readers say what it means.</summary>
-        internal static StackPanel Quiet(string? text, string icon, string tip)
-        {
-            var panel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 3,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children = { new MatIcon { Icon = icon, Size = 12, VerticalAlignment = VerticalAlignment.Center }.Use(MatIcon.ForegroundProperty, "Mat.TextFaint") },
-            };
-            if (text is not null)
-            {
-                panel.Children.Add(new TextBlock { Text = text, FontSize = MatTokens.Type.FsXs, VerticalAlignment = VerticalAlignment.Center }.Use(TextBlock.ForegroundProperty, "Mat.TextFaint"));
-            }
-
-            ToolTip.SetTip(panel, tip);
-            AutomationProperties.SetName(panel, tip);
-            return panel;
         }
     }
 }

@@ -76,7 +76,7 @@ public sealed class HistoryPage : UserControl, IPage
             new TableColumn("Profil / Auslöser", new GridLength(1.5, GridUnitType.Star), row => TableCells.Pair(
                 Run(row).ProfileName.Length > 0 ? Run(row).ProfileName : "–", Texts.Of(Run(row).Trigger))),
             new TableColumn("Elemente", new GridLength(0.8, GridUnitType.Star), row => TableCells.Text(Ui.FormatCount(Run(row).ItemCount)), HorizontalAlignment.Right),
-            new TableColumn("Bereinigt", new GridLength(0.9, GridUnitType.Star), row => TableCells.Text(Ui.FormatSize(Run(row).RemovedBytes)), HorizontalAlignment.Right),
+            new TableColumn("Bereinigt", new GridLength(0.9, GridUnitType.Star), row => TableCells.Text(Texts.RemovedOf(Run(row))), HorizontalAlignment.Right),
             new TableColumn("Sicherung", new GridLength(1.7, GridUnitType.Star), row => BackupCell(Run(row))),
             new TableColumn("Gerät", new GridLength(1.4, GridUnitType.Star), row => DeviceCell(Run(row))),
         ], "Läufe")

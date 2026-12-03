@@ -79,6 +79,17 @@ internal static class CleanerSyncItems
             return;
         }
 
+        // the tweak set of this device is written here only (what is applied on it), by the same rule as its runs
+        if (kind == EntityKind.TweakSet && id == TweakService.ThisDeviceSetId && local is { IsDeleted: false } && CleanerStore.Find<TweakSet>(id) is { } ownSet)
+        {
+            if (local is { State: SyncState.Pending })
+            {
+                CleanerStore.Save(ownSet with { UpdateDate = item.UpdatedAt.AddMilliseconds(1) }, SyncState.Pending);
+            }
+
+            return;
+        }
+
         if (item.IsDeleted || item.Data is null)
         {
             if (local is { IsDeleted: false })

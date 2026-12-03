@@ -112,6 +112,7 @@ public sealed class ScriptedCommandRunner : ICommandRunner
     private readonly List<(string Program, string Arguments, ProcessResult Result)> _answers = [];
     private readonly Dictionary<string, string> _installed = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _missing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Func<IReadOnlyList<string>, ProcessResult>> _routes = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<CommandCall> _calls = [];
 
     /// <summary>What an elevated start does (program, arguments → result); null: the person declines the prompt.</summary>
@@ -146,6 +147,20 @@ public sealed class ScriptedCommandRunner : ICommandRunner
         lock (_gate)
         {
             _installed[NameOf(program)] = path ?? program;
+            _missing.Remove(NameOf(program));
+        }
+    }
+
+    /// <summary>
+    /// The program is installed and a handler answers every call of it (a program with a state of its own, like <c>defaults</c> in
+    /// <see cref="MemoryDefaults"/>); its calls are recorded like every other.
+    /// </summary>
+    public void Route(string program, Func<IReadOnlyList<string>, ProcessResult> handler)
+    {
+        lock (_gate)
+        {
+            _routes[NameOf(program)] = handler;
+            _installed.TryAdd(NameOf(program), program);
             _missing.Remove(NameOf(program));
         }
     }
@@ -187,9 +202,19 @@ public sealed class ScriptedCommandRunner : ICommandRunner
             _calls.Add(new CommandCall(program, [.. arguments], Elevated: false));
         }
 
+        Func<IReadOnlyList<string>, ProcessResult>? route;
+        lock (_gate)
+        {
+            route = _routes.GetValueOrDefault(NameOf(program));
+        }
+
         if (Find(program) is null)
         {
             result = new ProcessResult(-1, "", $"{NameOf(program)} wurde nicht gefunden.");
+        }
+        else if (route is not null)
+        {
+            result = route(arguments);
         }
         else
         {

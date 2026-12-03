@@ -16,6 +16,7 @@ internal static partial class Texts
         RunKind.Startup => "power",
         RunKind.Programs => "box",
         RunKind.Duplicates => "copy",
+        RunKind.Tweak => "sliders",
         _ => "hard-drive",
     };
 
@@ -28,6 +29,7 @@ internal static partial class Texts
         RunItemKind.StartupEntry => "power",
         RunItemKind.DatabaseRows => "database",
         RunItemKind.Command => "terminal",
+        RunItemKind.Preference => "sliders",
         _ => "box",
     };
 
@@ -99,12 +101,13 @@ internal static partial class Texts
         var until = run.BackupExpiresAt is { } expiry
             ? $" – bis {Until(expiry)}, dann läuft die Sicherung ab, und was noch darin liegt, kommt nicht mehr zurück"
             : "";
+        var back = HistoryService.Items(run.Id).Where(IsChoosable).ToList();
+        var taken = TakenPlace(back).Length > 0 ? " Ist ein Platz inzwischen belegt, kommt die Datei daneben als „… (wiederhergestellt)“." : "";
         return run.BackupState switch
         {
             BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored =>
-                $"„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{until}. Ist ein Platz inzwischen belegt, kommt die " +
-                $"Datei daneben als „… (wiederhergestellt)“.{RevertRules(HistoryService.Items(run.Id).Where(IsChoosable).ToList())} Einzelne Elemente holst " +
-                "du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
+                $"„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{until}.{taken}{RevertRules(back)} Einzelne Elemente " +
+                "holst du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
             BackupState.Restored => "Alles, was sich zurückholen ließ, ist wieder an seinem Platz. Das Protokoll sagt, was wohin kam.",
             BackupState.Expired => "Die Sicherung ist abgelaufen, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
             BackupState.Deleted => "Die Sicherung wurde gelöscht, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
@@ -122,21 +125,31 @@ internal static partial class Texts
         var items = HistoryService.Items(run.Id);
         var back = items.Where(IsChoosable).ToList();
         var gone = items.Count(item => item is { Outcome: RunItemOutcome.Removed, Revertible: false } && !HistoryService.IsCompanion(item));
-        return $"„{TitleOf(run)}“: {ComesBack(back)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." +
+        return $"„{TitleOf(run)}“: {ComesBack(back)}{TakenPlace(back)}" +
                RevertRules(back) + (gone > 0 ? $" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {Count(gone, "Element", "Elemente")}." : "");
     }
 
     /// <summary>
     /// What goes back, with the verb of its number: "1 Element (2 MB) kommt aus der Sicherung an seinen Platz zurück." / "4 Elemente (1,20 GB) kommen
-    /// aus der Sicherung an ihren Platz zurück."
+    /// aus der Sicherung an ihren Platz zurück." – without a size when nothing of it has one (the values of tweaks).
     /// </summary>
     public static string ComesBack(IReadOnlyCollection<RunItem> items)
     {
-        var size = Ui.FormatSize(items.Sum(item => item.Bytes));
+        var bytes = items.Sum(item => item.Bytes);
+        var size = bytes > 0 ? $" ({Ui.FormatSize(bytes)})" : "";
         return items.Count == 1
-            ? $"1 Element ({size}) kommt aus der Sicherung an seinen Platz zurück."
-            : $"{Count(items.Count, "Element", "Elemente")} ({size}) kommen aus der Sicherung an ihren Platz zurück.";
+            ? $"1 Element{size} kommt aus der Sicherung an seinen Platz zurück."
+            : $"{Count(items.Count, "Element", "Elemente")}{size} kommen aus der Sicherung an ihren Platz zurück.";
     }
+
+    /// <summary>
+    /// " Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." – only when a file can come back (never for a run
+    /// of registry values and settings alone, such as a run of tweaks).
+    /// </summary>
+    private static string TakenPlace(IReadOnlyCollection<RunItem> items) =>
+        items.Count == 0 || items.Any(item => RunSession.DataOf(item) is null && item.Kind != RunItemKind.Preference)
+            ? " Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt."
+            : "";
 
     /// <summary>The notification after a revert: "1 Element von „…“ ist wieder da." / "4 Elemente von „…“ sind wieder da."</summary>
     public static string AreBack(int count, CleanRun run) =>
@@ -160,6 +173,17 @@ internal static partial class Texts
         {
             rules.Add("Ein Registry-Wert oder -Schlüssel, der seitdem neu geschrieben wurde, wird nie überschrieben – er bleibt, wie er jetzt ist, und " +
                       $"das Element heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+        }
+
+        if (items.Any(item => item.Kind == RunItemKind.Preference))
+        {
+            rules.Add("Eine Einstellung von macOS, die seitdem geändert wurde, wird nie überschrieben – sie bleibt, wie sie jetzt ist, und das Element " +
+                      $"heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+        }
+
+        if (EffectRule(items) is { Length: > 0 } effects)
+        {
+            rules.Add(effects);
         }
 
         if (items.Any(item => HistoryService.OriginalPathOf(item) is not null))
@@ -194,6 +218,13 @@ internal static partial class Texts
     {
         if (item.Kind is RunItemKind.RegistryValue or RunItemKind.RegistryKey or RunItemKind.StartupEntry && RunSession.DataOf(item) is { } data)
         {
+            if (data.Name.Length > 0 && TweakCatalog.FromCleanerId(item.CleanerId) is not null)
+            {
+                // a tweak's value or key is named by the tweak; the value's name stays in sight, so two values of one key never look alike
+                var value = data.KeyBefore is not null ? "" : $" › {(data.ValueName.Length > 0 ? data.ValueName : "(Standard)")}";
+                return (data.Name, Pages.ReviewSteps.Shorten(data.Key) + value);
+            }
+
             if (data.KeyBefore is not null || item.Kind == RunItemKind.RegistryKey)
             {
                 var cut = data.Key.LastIndexOf('\\');
@@ -207,6 +238,12 @@ internal static partial class Texts
             }
 
             return (data.ValueName.Length == 0 ? "(Standard)" : data.ValueName, data.Key);
+        }
+
+        // a macOS setting of a tweak is named by the tweak, its domain and key are where it lives
+        if (item.Kind == RunItemKind.Preference && TweakCatalog.FromCleanerId(item.CleanerId) is { } tweak)
+        {
+            return (tweak.Name, item.Location);
         }
 
         // a recycle bin / Trash entry is named as the person knows it, not "$RZ81KQ4.mp4" (the tool tip keeps the place in the recycle bin)
@@ -237,6 +274,28 @@ internal static partial class Texts
         var size = Ui.FormatSize(item.Bytes);
         return item.FileCount > 1 ? $"{size} · {Count(item.FileCount, "Datei", "Dateien")}" : size;
     }
+
+    /// <summary>
+    /// The outcome of an item as Verlauf says it: "Geändert" for a setting that was changed (a value of a tweak, a macOS preference, a registry value
+    /// written anew – <see cref="RunSession.IsChange"/>), else the word of its outcome ("Entfernt", "Übersprungen" …).
+    /// </summary>
+    public static string OutcomeOf(RunItem item) =>
+        item.Outcome == RunItemOutcome.Removed && RunSession.IsChange(item) ? Changed : Of(item.Outcome);
+
+    /// <summary>The word of an item that changed a setting.</summary>
+    public const string Changed = "Geändert";
+
+    /// <summary>
+    /// A run whose items have no size (tweaks, switched startup entries): Verlauf shows what it changed and "–", never "Bereinigt 0 B" or
+    /// "0 B in der Sicherung".
+    /// </summary>
+    public static bool HasNoSizes(CleanRun run) => run.RemovedBytes == 0 && run.Kind is RunKind.Tweak or RunKind.Startup;
+
+    /// <summary>"1,20 GB", or "–" for a run whose items have no size (the column "Bereinigt" of Verlauf).</summary>
+    public static string RemovedOf(CleanRun run) => HasNoSizes(run) ? "–" : Ui.FormatSize(run.RemovedBytes);
+
+    /// <summary>What a run without sizes changed: "5 Werte" (tweaks), "2 Elemente".</summary>
+    public static string ChangedOf(CleanRun run, int count) => run.Kind == RunKind.Tweak ? Count(count, "Wert", "Werte") : Count(count, "Element", "Elemente");
 
     /// <summary>What a revert did: "6 Elemente wiederhergestellt." / "5 wiederhergestellt, 1 nicht – …".</summary>
     public static string RevertOutcome(RevertResult result)

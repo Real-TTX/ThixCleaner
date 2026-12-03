@@ -34,8 +34,8 @@ public sealed class UiTests
     /// <summary>The menu of docs/DESIGN.md, in order (the third section is the one of this system).</summary>
     private static readonly string[] MenuLabels =
     [
-        "Übersicht", "Reinigung", OperatingSystem.IsMacOS() ? "App-Reste" : "Registry", "Autostart", "Programme", "Software-Updates", "Speicher",
-        "Duplikate", "Verlauf", "Profile", "Einstellungen",
+        "Übersicht", "Reinigung", OperatingSystem.IsMacOS() ? "App-Reste" : "Registry", "Autostart", "Tweaks", "Programme", "Software-Updates",
+        "Speicher", "Duplikate", "Verlauf", "Profile", "Einstellungen",
     ];
 
     [AvaloniaFact]
@@ -48,11 +48,13 @@ public sealed class UiTests
             var window = Open();
             Assert.Equal("ANNA-PC", window.ComputerHeader);
             Assert.Equal(MenuLabels, window.NavItems.Select(item => item.Label));
+            // 1 … 9 the first nine, 0 the tenth (Verlauf); Profile, the eleventh, has no key of its own
             var command = OperatingSystem.IsMacOS() ? "⌘" : "Strg";
             Assert.Equal(
-                [.. Enumerable.Range(1, 9).Select(key => $"{command}+{key}"), $"{command}+0", $"{command}+,"],
+                [.. Enumerable.Range(1, 9).Select(key => $"{command}+{key}"), $"{command}+0", null, $"{command}+,"],
                 window.NavItems.Select(item => item.Shortcut));
             Assert.Equal(["dashboard", "broom"], window.NavItems.Take(2).Select(item => item.Icon));
+            Assert.Equal("sliders", window.NavItems.Single(item => item.Label == "Tweaks").Icon);
             Assert.All(window.NavItems, item => Assert.False(string.IsNullOrEmpty(item.Icon)));
             Assert.Equal(Section.Overview, window.CurrentSection);
             window.Close();
@@ -75,23 +77,32 @@ public sealed class UiTests
             var window = Open();
             Assert.IsType<OverviewPage>(window.CurrentPage);
             Save(window, $"overview-{theme}");
-            var keys = new (PhysicalKey Key, Section Section)[]
+            var keys = new (PhysicalKey? Key, Section Section)[]
             {
                 (PhysicalKey.Digit2, Section.Clean),
                 (PhysicalKey.Digit3, OperatingSystem.IsMacOS() ? Section.Leftovers : Section.Registry),
                 (PhysicalKey.Digit4, Section.Startup),
-                (PhysicalKey.Digit5, Section.Programs),
-                (PhysicalKey.Digit6, Section.SoftwareUpdates),
-                (PhysicalKey.Digit7, Section.Disk),
-                (PhysicalKey.Digit8, Section.Duplicates),
-                (PhysicalKey.Digit9, Section.History),
-                (PhysicalKey.Digit0, Section.Profiles),
+                (PhysicalKey.Digit5, Section.Tweaks),
+                (PhysicalKey.Digit6, Section.Programs),
+                (PhysicalKey.Digit7, Section.SoftwareUpdates),
+                (PhysicalKey.Digit8, Section.Disk),
+                (PhysicalKey.Digit9, Section.Duplicates),
+                (PhysicalKey.Digit0, Section.History),
+                (null, Section.Profiles), // the eleventh section has no key: the menu
                 (PhysicalKey.Comma, Section.Settings),
                 (PhysicalKey.Digit1, Section.Overview),
             };
             foreach (var (key, section) in keys)
             {
-                window.KeyPressQwerty(key, CommandModifier);
+                if (key is { } physical)
+                {
+                    window.KeyPressQwerty(physical, CommandModifier);
+                }
+                else
+                {
+                    window.Show(section);
+                }
+
                 Settle(window, waitLonger: true);
                 Assert.Equal(section, window.CurrentSection);
                 Assert.Equal(MenuLabels[order.IndexOf(section)], window.NavItems.Single(item => item.IsCurrent).Label);
@@ -116,7 +127,8 @@ public sealed class UiTests
         var headings = new (Section Section, string Heading)[]
         {
             (Section.Overview, OverviewPage.Heading), (Section.Clean, CleanPage.Heading), (Section.Registry, RegistryPage.Heading),
-            (Section.Leftovers, LeftoversPage.Heading), (Section.Startup, StartupPage.Heading), (Section.Programs, ProgramsPage.Heading),
+            (Section.Leftovers, LeftoversPage.Heading), (Section.Startup, StartupPage.Heading), (Section.Tweaks, TweaksPage.Heading),
+            (Section.Programs, ProgramsPage.Heading),
             (Section.SoftwareUpdates, SoftwareUpdatesPage.Heading), (Section.Disk, DiskPage.Heading), (Section.Duplicates, DuplicatesPage.Heading),
             (Section.History, HistoryPage.Heading), (Section.Profiles, ProfilesPage.Heading),
         };
@@ -187,12 +199,18 @@ public sealed class UiTests
 
         // 1x, the size the windows have on screen; every page of the menu has its picture.
         Assert.Equal((1360, 860), PictureSize(folder, "main-overview-dark.png"));
-        foreach (var page in new[] { "overview", "clean", "startup", "programs", "software-updates", "disk", "duplicates", "history", "profiles", "settings", "cloud", "about", "folded" })
+        foreach (var page in new[] { "overview", "clean", "startup", "tweaks", "programs", "software-updates", "disk", "duplicates", "history", "profiles", "settings", "cloud", "about", "folded" })
         {
             Assert.Contains($"main-{page}-light.png", report.Written);
         }
 
         Assert.Contains(OperatingSystem.IsMacOS() ? "main-leftovers-light.png" : "main-registry-light.png", report.Written);
+
+        // the tweaks of both demo computers on either host: the list, a detail, the confirmation, a result
+        foreach (var tweaks in new[] { "tweaks", "tweak", "tweak-changes", "tweaks-confirm", "tweaks-done", "tweaks-mac", "tweak-mac", "tweaks-confirm-mac" })
+        {
+            Assert.Contains($"main-{tweaks}-dark.png", report.Written);
+        }
         Assert.Equal((64, 64), PictureSize(folder, "tray-icon-windows.png"));
 
         // Clock, version and computer name run and read as before.

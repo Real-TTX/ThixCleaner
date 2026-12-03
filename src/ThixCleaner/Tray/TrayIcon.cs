@@ -317,7 +317,7 @@ internal sealed class TrayIcon : IDisposable
                 return;
             }
 
-            Scheduler.Revert(_app, HistoryService.Get(run.Id) ?? run);
+            await Scheduler.RevertAsync(_app, HistoryService.Get(run.Id) ?? run);
         }
         finally
         {

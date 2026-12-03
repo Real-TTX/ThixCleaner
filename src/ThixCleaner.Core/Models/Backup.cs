@@ -171,4 +171,10 @@ public sealed record RegistryItemData
     /// „Microsoft Teams“); empty: the value's name. Only shown, never used to find the value.
     /// </summary>
     public string Name { get; init; } = "";
+
+    /// <summary>
+    /// The keys a write made because they were missing (from the topmost down to the value's key): the way back deletes them again, the deepest
+    /// first, while each is empty – so a tweak that made a key (the classic context menu) leaves nothing behind.
+    /// </summary>
+    public List<string> CreatedKeys { get; init; } = [];
 }

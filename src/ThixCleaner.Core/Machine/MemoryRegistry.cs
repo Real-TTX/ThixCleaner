@@ -185,9 +185,33 @@ public sealed class MemoryRegistry : IRegistry
         return string.Join('\\', names);
     }
 
+    /// <summary>
+    /// Writes into the key and below it are refused for everyone (like a key Windows protects from programs, UCPD): reading stays possible
+    /// (tests: a refused write is never escalated).
+    /// </summary>
+    public void DenyWrites(string key)
+    {
+        lock (_gate)
+        {
+            _writeProtected.Add(RegistryPath.Normalize(key));
+        }
+    }
+
+    /// <summary>Writes into the key are allowed again (<see cref="DenyWrites"/>).</summary>
+    public void AllowWrites(string key)
+    {
+        lock (_gate)
+        {
+            _writeProtected.Remove(RegistryPath.Normalize(key));
+        }
+    }
+
+    private readonly HashSet<string> _writeProtected = new(StringComparer.OrdinalIgnoreCase);
+
     private void EnsureWritable(string key)
     {
-        if (MachineWritesNeedAdmin && !IsElevated && RegistryPath.Hive(key) == "HKLM")
+        if (MachineWritesNeedAdmin && !IsElevated && RegistryPath.Hive(key) == "HKLM"
+            || _writeProtected.Any(denied => RegistryPath.IsAtOrInside(key, denied)))
         {
             throw new UnauthorizedAccessException($"Zugriff verweigert: {RegistryPath.Normalize(key)}");
         }

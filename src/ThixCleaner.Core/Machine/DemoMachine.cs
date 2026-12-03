@@ -41,8 +41,12 @@ public static partial class DemoMachine
         SeedUpdates(demo);
         SeedDisk(demo);
         SeedDuplicates(demo);
+        SeedTweaks(demo);
         return demo.ToContext(platform == OsPlatform.Windows ? WindowsComputerName : MacComputerName);
     }
+
+    /// <summary>"Tweaks": the version of the system, the values of some tweaks (applied, in part, managed), the <c>defaults</c> of the Mac.</summary>
+    static partial void SeedTweaks(DemoBuilder demo);
 
     /// <summary>"Reinigung": more temporary files, caches, browser data, application and developer caches.</summary>
     static partial void SeedClean(DemoBuilder demo);
