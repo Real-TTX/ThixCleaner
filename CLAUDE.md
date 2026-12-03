@@ -206,7 +206,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
   Copy it again with `node ../MatCloud/tools/contract-copy.js src/ThixCleaner.Core`; `UiTests.The_copy_of_the_MatCloud_contract_is_unchanged`
   holds it. The app id `clean` is `CloudApps.Clean`, used through `AppInfo.CloudAppId`.
-- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.2.0): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
+- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.3.2): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
 - Icons: `cd tools && npm install && node render-icons.js` renders `branding/*.svg` into `branding/png` and `src/ThixCleaner/Assets`
   (see branding/README.md). The logo: a broom with two sparkles on a lime tile.
 - `THIXCLEANER_DATA_DIR=<folder>` runs an own instance with its own data.
