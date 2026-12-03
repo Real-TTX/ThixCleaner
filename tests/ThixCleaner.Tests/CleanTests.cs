@@ -1385,6 +1385,7 @@ public sealed class CleanUiTests
     public async Task A_run_another_process_began_during_the_analysis_wins_the_lock_and_the_schedule_the_command_line_the_tray_and_the_window_wait()
     {
         using var data = new TestData();
+        Machine.Use(MachineContext.InMemory(OsPlatform.Windows)); // a cleaner and a folder of Windows, also on a Mac
         DateTimeOffset Local(int day, int hour, int minute = 0) => new(new DateTime(2026, 12, day, hour, minute, 0, DateTimeKind.Local));
         AppClock.Pin(Local(1, 6));
         ProfileService.Create(new ProfileInput
