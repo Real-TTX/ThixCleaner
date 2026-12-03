@@ -104,9 +104,11 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   Sortierung; jeder Tweak mit seinem Zustand (Standard, Geändert, Teilweise, Eigener Wert, Verwaltet), „Empfohlen“ / „Vorsicht“ und wann er
   wirkt („nach Explorer-Neustart“, „nach dem Abmelden“). „Empfohlene auswählen“, „Anwenden“ und „Auf Standard zurücksetzen“ fragen vorher
   mit jedem Wert (vorher → nachher, jeder Name ganz), der Sicherung, welcher Tweak einen Neustart braucht und – wo nötig – den
-  Administratorrechten; danach steht bei jedem Neustart sein Knopf „Explorer / Finder / Dock neu starten“ (nur auf Klick, nie von selbst, nur
-  der Explorer dieser Sitzung), dazu „Im Verlauf ansehen“ und „Rückgängig machen“. Ein Tweak, von dem Windows einen Wert schützt, heißt
-  „teilweise angewendet“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
+  Administratorrechten; danach steht bei jedem Neustart sein Knopf „Explorer / Finder / Dock / Menüleiste neu starten“ (nur auf Klick, nie
+  von selbst, nur der Explorer dieser Sitzung; was erst „nach dem Abmelden“ wirkt, sagt die Seite nur), dazu „Im Verlauf ansehen“ und
+  „Rückgängig machen“. Ein Tweak, von dem Windows einen Wert schützt, heißt „teilweise angewendet“; ein Wert eines anderen Typs bleibt
+  unangetastet („Unbekannt“). Was nur die Community dokumentiert, trägt „Wirkung nicht garantiert“, und auf einem neueren macOS, als die
+  Quelle reicht, „Nicht geprüft“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
   jetzt, angewendet, Standard) und Verlauf. Nie etwas, das die Sicherheit senkt, nie eine Richtlinie; was eine Organisation festlegt, bleibt.
   Mit der ThixCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
@@ -163,7 +165,7 @@ Nicht alles – deshalb steht es vor jeder Aktion dabei:
 | Registry-Werte und -Schlüssel (Windows) | ja | Schnappschuss und `.reg` vor dem Löschen (jede Art von Wert, auch Verknüpfungen und Ressourcenlisten), werden zurückgeschrieben – außer ein Programm hat dort seitdem neu geschrieben; ein Schlüssel mit einem Wert, der sich nicht lesen lässt, wird gar nicht erst entfernt |
 | Autostart-Eintrag deaktiviert oder gelöscht | ja | Windows: der `StartupApproved`-Wert bzw. der Registry-Wert (bei Apps aus Paketen ihr Wert „State“) wird gesichert; macOS: die LaunchAgent-Datei kommt in die Sicherung, Anmeldeobjekte werden wieder hinzugefügt – deaktiviert bleibt es auf dem Mac nur, solange die Sicherung lebt |
 | macOS-App deinstalliert (App und ihre Reste) | ja | App und Reste kommen in die Sicherung |
-| Tweak angewendet oder auf Standard gesetzt | ja | der Wert davor steht in der Sicherung (Windows auch in `registry.reg`) und wird zurückgeschrieben – gleich nach dem Lauf auf der Seite oder später im Verlauf –, außer er wurde seitdem geändert; Schlüssel, die der Tweak angelegt hat, gehen wieder; was erst nach einem Neustart des Explorers, Finders oder Docks wirkt, zeigt sich auch beim Rückgängigmachen erst danach; „Auf Standard zurücksetzen“ geht immer |
+| Tweak angewendet oder auf Standard gesetzt | ja | der Wert davor steht in der Sicherung (Windows auch in `registry.reg`) und wird zurückgeschrieben – gleich nach dem Lauf auf der Seite oder später im Verlauf –, außer er wurde seitdem geändert; Schlüssel, die der Tweak angelegt hat, gehen wieder; was erst nach einem Neustart des Explorers, Finders, Docks oder der Menüleiste oder erst nach dem Abmelden wirkt, zeigt sich auch beim Rückgängigmachen erst danach; „Auf Standard zurücksetzen“ und „Anwenden“ gehen immer – außer unter der Richtlinie `DisableTweaks`, die beides sperrt (ein angewendeter Tweak kommt dann im Verlauf weiter zurück, ein „Auf Standard zurücksetzen“ nicht) |
 | Windows-Programm mit seinem eigenen Deinstallationsprogramm entfernt | nein | das Deinstallationsprogramm des Herstellers lässt sich nicht umkehren |
 | Software-Update installiert (winget, Homebrew, App Store) | nein | kein Downgrade |
 | DNS-Cache geleert, Zwischenablage geleert | nein | da gibt es nichts aufzuheben |
@@ -298,4 +300,10 @@ Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
   bräuchten einen Richtlinien-Schlüssel, und den schreibt ThixCleaner nie. Die Einstellungen von macOS (`defaults`) und der Neustart von
   Finder und Dock sind nur auf dem Demo-Mac geprüft, der Neustart des Explorers nur im Speicher (auf diesem Computer wird nichts geändert).
   Wie `defaults export` auf einem echten Mac eine Domain beantwortet, die es noch nicht gibt, ist nicht belegt – ThixCleaner nimmt beide
-  Antworten (leere Liste oder „does not exist“) als „nicht gesetzt“. Der Verlauf des Demo-Computers hat noch keinen Lauf mit Tweaks.
+  Antworten (leere Liste oder „does not exist“) als „nicht gesetzt“. Wie genau `defaults` eine Kommazahl wie 0,2 zurückgibt, ist auf einem
+  Mac noch zu prüfen (ThixCleaner nimmt Zahlen, die sich erst in der siebten Stelle unterscheiden, als gleich). Der Verlauf des
+  Demo-Computers hat noch keinen Lauf mit Tweaks.
+- **Mit Administratorrechten** schreibt ThixCleaner an den Stellen von Autostart, Registry und Programmen (HKLM) nur zurück, was es dort
+  selbst mit diesen Rechten geändert hat – belegt durch einen Eintrag unter `HKLM\SOFTWARE\ThixCleaner\Receipts`. Ein Lauf einer älteren
+  Version hat diesen Beleg nicht: Seine HKLM-Werte kommen nicht mehr über den Hilfsprozess zurück (sie stehen in `registry.reg` der
+  Sicherung). Der Schlüssel bleibt nach einer Deinstallation stehen.

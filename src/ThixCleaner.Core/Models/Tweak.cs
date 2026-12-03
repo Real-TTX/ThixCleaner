@@ -37,7 +37,7 @@ public enum TweakEffect
 
 /// <summary>
 /// The state of a tweak on this machine: Standard | Geändert | Teilweise | Von der Organisation verwaltet | Nicht verfügbar | Unbekannt (a value
-/// that is neither the tweak's nor Windows' / macOS' own, or one that cannot be read).
+/// that is neither the tweak's nor Windows' / macOS' own, or one that cannot be read or has another type).
 /// </summary>
 public enum TweakState
 {
@@ -68,7 +68,10 @@ public enum ChangeSide
     /// <summary>A value of its own (neither the tweak's nor the system's).</summary>
     Other,
 
-    /// <summary>The value is there but cannot be read (or is of a type a tweak never touches): it is never changed.</summary>
+    /// <summary>
+    /// The value is there but cannot be read, or is of a type a tweak never touches (a REG_BINARY where the catalog knows a DWORD, a number of flags
+    /// that is no number, an array of macOS): it is never changed (<see cref="TweakChangeState.Problem"/> says why).
+    /// </summary>
     Unreadable,
 }
 
@@ -109,9 +112,10 @@ public abstract record TweakChange
 
 /// <summary>
 /// A registry value. <see cref="Applied"/> and <see cref="Default"/> are the data (null: the value is absent); <see cref="AlsoDefault"/> are other
-/// data Windows treats as standard (LaunchTo = 2, TaskbarAl = 1). An absent value counts as standard when <see cref="Default"/> is null or
-/// <see cref="AbsentIsDefault"/>. A key-shaped change (<see cref="KeyToRemove"/>: the classic context menu, the Gallery) is standard while that key
-/// is missing, and "Standard" removes that key.
+/// data Windows treats as standard (LaunchTo = 2, TaskbarAl = 1), <see cref="AlsoApplied"/> other data that mean the same as the applied state
+/// (never written). An absent value counts as standard when <see cref="Default"/> is null or <see cref="AbsentIsDefault"/>. A value of a kind none
+/// of these data has (a REG_BINARY where the catalog knows a DWORD) is never changed. A key-shaped change (<see cref="KeyToRemove"/>: the classic
+/// context menu, the Gallery) is standard while that key is missing, and "Standard" removes that key.
 /// </summary>
 public sealed record RegistryChange : TweakChange
 {
@@ -121,9 +125,18 @@ public sealed record RegistryChange : TweakChange
 
     public IReadOnlyList<RegistryValue> AlsoDefault { get; init; } = [];
 
+    /// <summary>
+    /// Other data that count as applied too, never written (Microsoft's documented "Never" of the feedback frequency keeps PeriodInNanoSeconds = 0,
+    /// the Settings app removes it).
+    /// </summary>
+    public IReadOnlyList<RegistryValue> AlsoApplied { get; init; } = [];
+
     public bool AbsentIsDefault { get; init; }
 
-    /// <summary>Any value counts as standard: "Standard" leaves it alone (a value the tweak only removes, like Siuf's PeriodInNanoSeconds).</summary>
+    /// <summary>
+    /// Any value counts as standard: "Standard" leaves it alone (a value the tweak only removes; no vetted tweak has one since the feedback's period
+    /// follows Microsoft's table – the helper's allow-list and the tests still know it).
+    /// </summary>
     public bool AnyIsDefault { get; init; }
 
     /// <summary>The key "Standard" removes (the top key the tweak makes); null for a plain value.</summary>
@@ -230,6 +243,12 @@ public sealed record TweakDefinition
 /// <summary>One change of a tweak as it is now: its side, the value now as text, the value itself.</summary>
 public sealed record TweakChangeState(TweakChange Change, ChangeSide Side, string Now, RegistryValue? Registry, PreferenceValue? Preference)
 {
+    /// <summary>
+    /// Why a value is never changed (<see cref="ChangeSide.Unreadable"/>; German): "„HideFileExt“ hat einen anderen Typ (REG_BINARY) – ThixCleaner
+    /// ändert diesen Wert nicht." Empty: it cannot be read.
+    /// </summary>
+    public string Problem { get; init; } = "";
+
     /// <summary>The value to write for "Anwenden" (null: none, or the value goes) – resolved on this machine.</summary>
     public string AppliedText { get; init; } = "";
 
@@ -341,13 +360,13 @@ public sealed record TweakPlan
     [JsonIgnore]
     public IReadOnlyList<TweakDefinition> Tweaks => [.. Steps.Select(step => step.Tweak).DistinctBy(tweak => tweak.Id)];
 
-    /// <summary>Nothing of it can be reverted from Verlauf (BackupMode None): "Auf Standard zurücksetzen" stays possible.</summary>
+    /// <summary>Nothing of it can be reverted from Verlauf (BackupMode None): the other way ("Auf Standard zurücksetzen" / "Anwenden") stays possible.</summary>
     [JsonIgnore]
     public bool IsFinal => Backup.IsFinal;
 }
 
-/// <summary>What a run of tweaks did: the run, its items, and the restarts still to do (only on the person's click).</summary>
-public sealed record TweakResult(CleanRun Run, IReadOnlyList<RunItem> Items, IReadOnlyList<TweakEffect> PendingEffects)
+/// <summary>What a run of tweaks did: the run, its items, the restarts still to do (only on the person's click) and the way it set them.</summary>
+public sealed record TweakResult(CleanRun Run, IReadOnlyList<RunItem> Items, IReadOnlyList<TweakEffect> PendingEffects, TweakSide Side = TweakSide.Applied)
 {
     public bool Succeeded => Items.Count > 0 && Items.All(item => item.Outcome == RunItemOutcome.Removed);
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
@@ -132,6 +133,7 @@ public static partial class TweakService
         var done = targets.Select(target => target.Tweak).DistinctBy(tweak => tweak.Id).ToList();
         var session = BackupService.BeginRun(new RunStart(RunKind.Tweak) { Plan = plan.Backup, AllowWithoutBackup = allowWithoutBackup });
         OperationCanceledException? cancelled = null;
+        ExceptionDispatchInfo? failure = null;
         try
         {
             try
@@ -156,13 +158,19 @@ public static partial class TweakService
         catch (Exception exception)
         {
             BackupService.Abort(session, exception);
-            throw;
+            failure = ExceptionDispatchInfo.Capture(exception);
         }
 
-        if (cancelled is not null)
+        if (failure is not null || cancelled is not null)
         {
-            session.Complete(RunOutcome.Cancelled, SummaryOf(plan.Side, done, session.Items, cancelled: true));
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(cancelled);
+            if (cancelled is not null && failure is null)
+            {
+                session.Complete(RunOutcome.Cancelled, SummaryOf(plan.Side, done, session.Items, cancelled: true));
+            }
+
+            // the values it changed until then are applied: this device's tweak set tells so (it never throws, the error stays the run's own)
+            await RememberThisDeviceAsync(CancellationToken.None).ConfigureAwait(false);
+            (failure ?? ExceptionDispatchInfo.Capture(cancelled!)).Throw();
         }
 
         // what happened is recorded: the run is completed even when the token was cancelled meanwhile
@@ -174,7 +182,7 @@ public static partial class TweakService
             .Select(tweak => tweak.Effect)
             .Distinct()
             .ToList();
-        return new TweakResult(run, items, pending);
+        return new TweakResult(run, items, pending, plan.Side);
     }
 
     /// <summary>
@@ -208,10 +216,10 @@ public static partial class TweakService
                   : "bleiben auf Standard, denn Rückgängigmachen würde die Tweaks wieder anwenden.");
     }
 
-    /// <summary>"„A“", "„A“ und „B“", "„A“, „B“ und 2 weitere" – the names of tweaks in a sentence.</summary>
+    /// <summary>"„A“", "„A“ und „B“", "„A“, „B“ und 2 weitere" – the names of tweaks in a sentence (quotes in a name nested: ‚Bilder‘).</summary>
     internal static string NamesOf(IReadOnlyList<TweakDefinition> tweaks)
     {
-        var names = tweaks.Select(tweak => $"„{tweak.Name}“").ToList();
+        var names = tweaks.Select(tweak => GermanText.Quoted(tweak.Name)).ToList();
         return names.Count switch
         {
             0 => "",
@@ -518,12 +526,12 @@ public static partial class TweakService
         var parts = new List<string>();
         if (done.Count > 0)
         {
-            parts.Add(done.Count == 1 ? $"„{done[0].Name}“ {verb}" : $"{GermanText.Count(done.Count)} Tweaks {verb}");
+            parts.Add(done.Count == 1 ? $"{GermanText.Quoted(done[0].Name)} {verb}" : $"{GermanText.Count(done.Count)} Tweaks {verb}");
         }
 
         if (partial.Count > 0)
         {
-            parts.Add(partial.Count == 1 ? $"„{partial[0].Name}“ teilweise {verb}" : $"{GermanText.Count(partial.Count)} Tweaks teilweise {verb}");
+            parts.Add(partial.Count == 1 ? $"{GermanText.Quoted(partial[0].Name)} teilweise {verb}" : $"{GermanText.Count(partial.Count)} Tweaks teilweise {verb}");
         }
 
         if (parts.Count == 0)

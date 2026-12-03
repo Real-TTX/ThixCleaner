@@ -173,7 +173,7 @@ public static partial class TweakCatalog
     private static bool IsCatalogData(RegistryChange change, RegistryValue value) =>
         value.Name.Equals(change.Name, StringComparison.OrdinalIgnoreCase)
         && (RegistrySnapshots.SameData(value, change.Applied) || RegistrySnapshots.SameData(value, change.Default)
-            || change.AlsoDefault.Any(standard => RegistrySnapshots.SameData(value, standard)));
+            || change.AlsoDefault.Concat(change.AlsoApplied).Any(known => RegistrySnapshots.SameData(value, known)));
 
     private static IEnumerable<RegistryKeySnapshot> KeysOf(RegistryKeySnapshot snapshot) => [snapshot, .. snapshot.SubKeys.SelectMany(KeysOf)];
 

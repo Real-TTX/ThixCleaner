@@ -444,6 +444,7 @@ public sealed class RunDetailView : UserControl
         // a run of values (tweaks, startup entries) has no sizes: what it changed, and what of it is in the backup, counted
         var noSizes = Texts.HasNoSizes(run);
         _removedTile.Label = noSizes ? Texts.Changed : "Bereinigt";
+        _removedTile.Icon = noSizes ? Texts.IconOf(run.Kind) : "broom"; // a run of tweaks "sliders", of the startup "power"
         _removedTile.Value = noSizes ? Texts.ChangedOf(run, Texts.RemovedCountOf(run)) : Ui.FormatSize(run.RemovedBytes);
         _removedTile.Detail = noSizes ? Texts.Of(run.Kind) : Texts.Count(Texts.RemovedCountOf(run), "Element", "Elemente");
         _backupTile.Value = run.IsRemote ? "–"

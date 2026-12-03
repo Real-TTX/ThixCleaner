@@ -5,10 +5,12 @@ namespace ThixCleaner.Core.Business;
 
 /// <summary>
 /// The macOS tweaks: keys of the person's own preferences (~/Library/Preferences), written with <c>defaults</c> – none needs administrator rights.
-/// Checked against Apple's guides for macOS 15 and 27 and macos-defaults.com; nobody has tested the keys themselves on 26 or 27, so ThixCleaner
-/// reads every value back after writing it. Deliberately not here: everything that lowers security (LSQuarantine, Gatekeeper, SIP, firewall,
-/// FileVault, automatic updates, disk image checks, the password after sleep), keys in /Library/Preferences (Time Machine), sandboxed apps (Safari,
-/// Mail, TextEdit), keys whose effect is not proven (.DS_Store on USB drives, Apple's personalised ads) and settings that delete data by themselves.
+/// Checked against Apple's guides for macOS 15 and 27, Apple's support articles and macos-defaults.com; ThixCleaner reads every value back after
+/// writing it. <c>VerifiedThrough</c> says how far a source reaches: macOS 27 only where Apple's guide for 27 documents the same switch (Finder,
+/// Dock, Mission Control, the Screenshot app), macOS 15 for keys only the community documents – a newer macOS shows "nicht geprüft" for them.
+/// Deliberately not here: everything that lowers security (LSQuarantine, Gatekeeper, SIP, firewall, FileVault, automatic updates, disk image checks,
+/// the password after sleep), keys in /Library/Preferences (Time Machine), sandboxed apps (Safari, Mail, TextEdit), keys whose effect is not proven
+/// (.DS_Store on USB drives, Apple's personalised ads) and settings that delete data by themselves.
 /// </summary>
 public static partial class TweakCatalog
 {
@@ -19,6 +21,7 @@ public static partial class TweakCatalog
 
     private static readonly Version Ventura = new(13, 0);
     private static readonly Version Sonoma = new(14, 0);
+    private static readonly Version Sequoia = new(15, 0);
     private static readonly Version Tahoe = new(26, 0);
     private static readonly Version GoldenGate = new(27, 0);
 
@@ -32,6 +35,7 @@ public static partial class TweakCatalog
             "oder ein Programm ist.") with
         {
             Changes = [Flag(GlobalDomain, "AppleShowAllExtensions", true)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
             Recommended = true,
             Note = "Wirkt global, auch in Sichern- und Öffnen-Dialogen anderer Apps (dort nach deren Neustart). Dieselbe Einstellung wie Finder › " +
@@ -50,6 +54,7 @@ public static partial class TweakCatalog
             "Unten im Finder-Fenster erscheint der Pfad des geöffneten Ordners. Jeder Ordner im Pfad lässt sich anklicken.") with
         {
             Changes = [Flag(Finder, "ShowPathbar", true)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
             Recommended = true,
             Note = "Dieselbe Einstellung wie Darstellung › „Pfadleiste einblenden“ (⌥⌘P) im Finder. " + FinderRestartNote,
@@ -58,6 +63,7 @@ public static partial class TweakCatalog
             "Unten im Finder-Fenster stehen die Anzahl der Objekte und der freie Speicherplatz.") with
         {
             Changes = [Flag(Finder, "ShowStatusBar", true)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
             Recommended = true,
             Note = "Dieselbe Einstellung wie Darstellung › „Statusleiste einblenden“ (⌘/) im Finder. " + FinderRestartNote,
@@ -75,23 +81,25 @@ public static partial class TweakCatalog
             "Beim Sortieren nach Name stehen Ordner in Finder-Fenstern oben, vor den Dateien.") with
         {
             Changes = [Flag(Finder, "_FXSortFoldersFirst", true)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
             Recommended = true,
             Note = "Dieselbe Einstellung wie Finder › Einstellungen › Erweitert › „Ordner oben anzeigen: Beim Sortieren nach Namen in Fenstern“. " +
                    FinderRestartNote,
         },
         Mac("mac.finder.folders-first-on-desktop", TweakCategory.Finder, "Ordner auf dem Schreibtisch zuerst",
-            "Ist der Schreibtisch nach Name sortiert, stehen Ordner dort vor den Dateien.") with
+            "Auf dem Schreibtisch stehen Ordner alphabetisch vor den Dateien.") with
         {
             Changes = [Flag(Finder, "_FXSortFoldersFirstOnDesktop", true)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
-            EffectUncertain = true,
-            Note = "Wirkt nur, wenn der Schreibtisch in den Darstellungsoptionen nach Name sortiert ist – das ist nicht der Standard. " + FinderRestartNote,
+            Note = "Dieselbe Einstellung wie Finder › Einstellungen › Erweitert › „Ordner oben anzeigen: Auf dem Schreibtisch“. " + FinderRestartNote,
         },
         Mac("mac.finder.search-current-folder", TweakCategory.Finder, "Im aktuellen Ordner suchen",
             "Eine Suche im Finder-Fenster durchsucht zuerst den geöffneten Ordner statt den ganzen Mac.") with
         {
             Changes = [Preference(Finder, "FXDefaultSearchScope", PreferenceValue.String("SCcf"), PreferenceValue.String("SCev"))],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
             Recommended = true,
             Note = "Der Suchbereich lässt sich bei jeder Suche weiter umschalten. Dieselbe Einstellung wie Finder › Einstellungen › Erweitert › " +
@@ -101,19 +109,21 @@ public static partial class TweakCatalog
             "Der Finder fragt nicht mehr nach, wenn man die Endung einer Datei umbenennt.") with
         {
             Changes = [Flag(Finder, "FXEnableExtensionChangeWarning", false)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.FinderRestart,
             Note = "Damit fällt eine Sicherheitsabfrage weg: Wer versehentlich .pdf in .txt umbenennt, bekommt keinen Hinweis mehr, und die Datei " +
-                   "öffnet sich in der falschen App oder gar nicht. Zurückbenennen behebt das. " + FinderRestartNote,
+                   "öffnet sich in der falschen App oder gar nicht. Zurückbenennen behebt das. Dieselbe Einstellung wie Finder › Einstellungen › " +
+                   "Erweitert › „Vor dem Ändern einer Erweiterung warnen“. " + FinderRestartNote,
         },
         Mac("mac.finder.no-ds-store-network", TweakCategory.Finder, "Keine .DS_Store-Dateien auf Netzlaufwerken",
-            "Der Finder liest und schreibt auf Netzwerkfreigaben keine versteckten .DS_Store-Dateien mehr. Ordner auf dem NAS öffnen sich schneller, " +
-            "und auf geteilten Laufwerken bleiben keine Mac-Spuren zurück.") with
+            "Der Finder liest und schreibt auf Netzwerkfreigaben keine versteckten .DS_Store-Dateien mehr. Ordner auf dem NAS öffnen sich schneller.") with
         {
             Changes = [Flag("com.apple.desktopservices", "DSDontWriteNetworkStores", true)],
             Effect = TweakEffect.SignOut,
             Recommended = true,
-            Note = "Von Apple für SMB-Freigaben dokumentiert. Auf Netzwerkfreigaben merkt sich der Finder dann keine Darstellung mehr (Symbolpositionen, " +
-                   "Sortierung, Ansicht). Bestehende .DS_Store-Dateien bleiben liegen, der Tweak löscht nichts.",
+            Note = "Von Apple für SMB-Freigaben dokumentiert. Andere versteckte Dateien wie „._…“ können je nach Freigabe weiter entstehen. Auf " +
+                   "Netzwerkfreigaben merkt sich der Finder dann keine Darstellung mehr (Symbolpositionen, Sortierung, Ansicht). Bestehende " +
+                   ".DS_Store-Dateien bleiben liegen, der Tweak löscht nichts.",
         },
 
         // ---- Dock ----
@@ -122,6 +132,7 @@ public static partial class TweakCatalog
             "laufende Apps.") with
         {
             Changes = [Flag(Dock, "show-recents", false)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.DockRestart,
             Recommended = true,
             Note = "Dieselbe Einstellung wie Systemeinstellungen › Schreibtisch & Dock › „Vorgeschlagene und letzte Apps im Dock anzeigen“. Der " +
@@ -144,6 +155,7 @@ public static partial class TweakCatalog
             "und etwas schneller.") with
         {
             Changes = [Preference(Dock, "mineffect", PreferenceValue.String("scale"), PreferenceValue.String("genie"))],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.DockRestart,
             Note = "Geschmackssache. Dieselbe Einstellung wie Systemeinstellungen › Schreibtisch & Dock › „Effekt beim Ablegen“.",
         },
@@ -151,6 +163,7 @@ public static partial class TweakCatalog
             "Die Schreibtische (Spaces) behalten ihre Reihenfolge, statt nach der letzten Nutzung umsortiert zu werden.") with
         {
             Changes = [Flag(Dock, "mru-spaces", false)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.DockRestart,
             Recommended = true,
             Note = "Bringt nur etwas, wenn mehrere Spaces genutzt werden. Dieselbe Einstellung wie Mission Control › „Spaces automatisch anhand der " +
@@ -163,6 +176,7 @@ public static partial class TweakCatalog
         {
             // the Desktop chosen in the Screenshot app is macOS' own place: standard, not a value of its own
             Changes = [new PreferenceChange { Place = ScreenCapture, Name = "location", AppliedHomeFolder = "Pictures", DefaultHomeFolder = "Desktop" }],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.MenuBarRestart,
             Recommended = true,
             Requires = new TweakCondition { HomeFolder = "Pictures", Reason = "Der Ordner „Bilder“ fehlt." },
@@ -179,6 +193,7 @@ public static partial class TweakCatalog
             "Nach einem Bildschirmfoto erscheint unten rechts keine Miniatur mehr. Die Datei wird sofort gesichert statt erst nach einigen Sekunden.") with
         {
             Changes = [Flag(ScreenCapture, "show-thumbnail", false)],
+            VerifiedThrough = GoldenGate,
             Note = "Ohne Miniatur fehlt der schnelle Weg zu den Markierungen direkt nach der Aufnahme. Dieselbe Einstellung wie ⇧⌘5 › Optionen › " +
                    "„Schwebende Miniatur anzeigen“.",
         },
@@ -192,16 +207,20 @@ public static partial class TweakCatalog
 
         // ---- Datenschutz ----
         Mac("mac.privacy.siri-dictation-sharing-off", TweakCategory.Privacy, "„Siri & Diktierfunktion verbessern“ aus",
-            "Apple speichert und prüft künftig keine Audioaufnahmen der Siri- und Diktier-Interaktionen von diesem Mac mehr. Das entspricht dem " +
-            "Schalter „Siri & Diktierfunktion verbessern“. Siri selbst bleibt nutzbar.") with
+            "Hast du „Siri & Diktierfunktion verbessern“ zugestimmt, speichert und prüft Apple künftig keine Audioaufnahmen der Siri- und " +
+            "Diktier-Interaktionen von diesem Mac mehr. Ohne Zustimmung hält der Tweak die Ablehnung ausdrücklich fest. Siri selbst bleibt nutzbar.") with
         {
-            Changes = [Preference("com.apple.assistant.support", "Siri Data Sharing Opt-In Status", PreferenceValue.Int(2), PreferenceValue.Int(1))],
+            // 2 = abgelehnt (what CIS and the STIG check), not set = never asked (Apple shares nothing without consent: the standard), 1 = agreed –
+            // the person's own choice, never called "Standard"
+            Changes = [Preference("com.apple.assistant.support", "Siri Data Sharing Opt-In Status", PreferenceValue.Int(2))],
             Effect = TweakEffect.SignOut,
             Recommended = true,
             BeforeVersion = GoldenGate,
             VerifiedThrough = Tahoe,
-            Note = "Bereits bei Apple gespeicherte Aufnahmen werden nicht gelöscht – dafür in den Siri-Einstellungen den Verlauf löschen. Maßgeblich " +
-                   "bleibt der Schalter unter Systemeinstellungen › Datenschutz & Sicherheit › Analyse & Verbesserungen.",
+            Note = "Apple teilt Aufnahmen nur nach Zustimmung; ein „Eigener Wert“ heißt hier: zugestimmt. „Auf Standard zurücksetzen“ entfernt die " +
+                   "Ablehnung wieder – macOS kann dann erneut fragen. Bereits bei Apple gespeicherte Aufnahmen werden nicht gelöscht – dafür in den " +
+                   "Siri-Einstellungen den Verlauf löschen. Maßgeblich bleibt der Schalter unter Systemeinstellungen › Datenschutz & Sicherheit › " +
+                   "Analyse & Verbesserungen.",
         },
         Mac("mac.privacy.save-local-not-icloud", TweakCategory.Privacy, "Neue Dokumente lokal statt in iCloud sichern",
             "Der Sichern-Dialog schlägt für neue Dokumente einen Ordner auf dem Mac vor statt iCloud Drive. So landen Dokumente nicht ungewollt in " +
@@ -211,8 +230,8 @@ public static partial class TweakCatalog
             Effect = TweakEffect.SignOut,
             EffectUncertain = true,
             Requires = new TweakCondition { HomeFolder = "Library/Mobile Documents/com~apple~CloudDocs", Reason = "Ohne iCloud Drive wirkt das nicht." },
-            Note = "Betrifft nur dokumentbasierte Apps (TextEdit, Pages, Numbers, Keynote, Vorschau). Ist „Ordner Schreibtisch und Dokumente " +
-                   "synchronisieren“ an, landet auch der lokale Ordner „Dokumente“ in iCloud.",
+            Note = "Betrifft nur dokumentbasierte Apps (TextEdit, Pages, Numbers, Keynote, Vorschau). Ist in iCloud Drive „Ordner ‚Schreibtisch‘ & " +
+                   "‚Dokumente‘“ an, landet auch der lokale Ordner „Dokumente“ in iCloud.",
         },
 
         // ---- System ----
@@ -242,6 +261,7 @@ public static partial class TweakCatalog
             "Nur in Stage Manager“.") with
         {
             Changes = [Flag("com.apple.WindowManager", "EnableStandardClickToShowDesktop", false)],
+            VerifiedThrough = GoldenGate,
             Effect = TweakEffect.SignOut,
             Recommended = true,
             MinVersion = Sonoma,
@@ -259,6 +279,7 @@ public static partial class TweakCatalog
         Platform = OsPlatform.MacOS,
         Effect = TweakEffect.Immediately,
         MinVersion = Ventura,
-        VerifiedThrough = GoldenGate,
+        // a key only the community documents (macos-defaults.com): checked through macOS 15 – the tweaks Apple's guide for 27 documents say so
+        VerifiedThrough = Sequoia,
     };
 }

@@ -108,6 +108,7 @@ No. Every cleaner and action carries a `Revertibility` (`Full`, `Partial`, `None
 | Browser cookies (all except the kept domains), browser history | Full | the browser's database file is backed up before the change; the revert puts the removed rows back into the database as it is now (only while the browser is closed and closed cleanly) |
 | Registry values and keys (Windows) | Full | snapshot + `.reg` before deletion (every kind of value, the ones .NET cannot read raw), written back – never over a value or key written again since; a key with a value that cannot be read is never removed |
 | Autostart entry disabled / deleted | Full | Windows: `StartupApproved` value / registry value backed up (a packaged app: its value `State`, never deleted); macOS: LaunchAgent plist moved into the backup, login items re-added |
+| Tweak applied or set to its standard | Full | Windows: every value before in the journal and in `registry.reg`, written back only while it is what the run left, keys the tweak made go again; macOS: the value before in the journal with its exact type, written back with `defaults` under the same rule. A run that set tweaks to their standard does not go back under the policy DisableTweaks (it would apply them again); "Auf Standard zurücksetzen" / "Anwenden" stay possible |
 | macOS app uninstalled (app bundle + leftovers) | Full | bundle and leftovers moved into the backup; an app of root comes back through the helper with the owner, group and mode it had (`MacOwnership`) |
 | Windows program uninstalled with its own uninstaller | None | the vendor's uninstaller cannot be undone |
 | Software update installed (winget / Homebrew / mas) | None | no downgrade (recorded as a run of kind `Programs`: there is no run kind of its own) |
@@ -230,8 +231,19 @@ must be no links, a rule is the catalog's own rule of an administrator cleaner w
 rule), a registry change must lie in the places of the features (`ElevationService.IsJobRegistryKey`: CurrentVersion's Run, RunOnce,
 App Paths, Uninstall, SharedDLLs, StartupApproved of HKLM, and exactly the HKLM places of the tweak catalog – there each operation must be
 exactly the catalog tweak's key, value name and data, `TweakCatalog.AllowsElevated`, and each item it puts back exactly what the catalog
-tweak changed, `TweakCatalog.AllowsElevatedRestore`), a command is one of `ElevationService.AllowedCommands` – a fixed program with
-fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP mDNSResponder`). On Windows the helper turns on the
+tweak changed, `TweakCatalog.AllowsElevatedRestore`) and, at a place of a feature, carry that feature's cleaner id (`FeaturePlaces`: the
+startup manager's `startup` Run, RunOnce and StartupApproved, `registry.startup` Run, `registry.apppaths` App Paths, `registry.uninstall`
+and `programs.entry` Uninstall, `registry.shareddlls` SharedDLLs – a tweak's id never changes Run), a command is one of
+`ElevationService.AllowedCommands` – a fixed program with fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP
+mDNSResponder`). **What goes back there with administrator rights is only what an elevated ThixCleaner changed there** (`HelperReceipts`):
+every registry change at a place of a feature made with administrator rights – by the helper or by the app run as administrator – leaves a
+receipt in `HKLM\SOFTWARE\ThixCleaner\Receipts` (only administrators write there), a value named by the SHA-256 of what decides its way back
+(key, value name, data before and after, the key's snapshot, the keys the write made; not the name shown), kept 100 days (a backup lasts at
+most 90). A process with administrator rights puts an item back below HKLM only with its receipt (`ElevationService.AllowsRestore`; the
+receipt goes with the revert): a job or a journal a process of the user forged – a Run or RunOnce value for every user, an App Paths or
+uninstall entry – has none and stays refused ("… dafür fehlt der Beleg"), so does an item of a run made before the receipts (its value is in
+the backup's registry.reg). A feature's own way back (`RevertService.RegisterHandler`: a login item, a preference of macOS) never needs
+administrator rights, so the helper never runs it. On Windows the helper turns on the
 system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
 junction swapped in after the check leads nowhere. On macOS it works through descriptors (`MacVerifiedPaths`): the folder of every move,
 delete, new folder and written file – and every folder it gives an owner – is opened from the root folder by folder with O_DIRECTORY |
@@ -534,15 +546,21 @@ A **tweak** is a named, catalogued setting of the system made of one or more cha
 registry value or a key the tweak makes (`RegistryChange`, `RegistryBitChange` for one bit of a number such as the sticky keys' flags), on macOS
 a key of the person's preferences (`PreferenceChange`, written with `defaults`). Every change knows its applied data and the system's standard
 (absent, a value, other values the system writes itself and treats as standard – Windows' 2 of "Personalisierte Angebote" while diagnostic
-data is "required" only, the Desktop chosen in the Screenshot app –, "any value" for a value the tweak only removes). Ids are stable
-(`win.explorer.file-extensions`, `mac.finder.show-path-bar`); the items of a run carry `tweak.<id>`.
+data is "required" only, the Desktop chosen in the Screenshot app –, "any value" for a value the tweak only removes) and other data that count
+as applied too, never written (`AlsoApplied`: Microsoft's documented "Nie" of the feedback frequency keeps PeriodInNanoSeconds at 0, the
+Settings app removes it). Ids are stable (`win.explorer.file-extensions`, `mac.finder.show-path-bar`); the items of a run carry `tweak.<id>`.
 
 - **The catalog** holds exactly the vetted tweaks (TweakCatalog.Windows.cs: 30, TweakCatalog.Mac.cs: 23) with German names, descriptions and
   notes, the version they need (`MinVersion`, `BeforeVersion`; Windows 10.0.&lt;build&gt;.&lt;UBR&gt; – Windows 11 is build 22000 and newer,
-  never `ProductName`; macOS from `sw_vers`, 16.x counts as 26; `VerifiedThrough`: a newer macOS shows "nicht geprüft" and is never
+  never `ProductName`; macOS from `sw_vers`, 16.x counts as 26; `VerifiedThrough`: how far a source reaches – macOS 27 only where Apple's
+  guide for 27 documents the same switch, macOS 15 for keys only the community documents; a newer macOS shows "nicht geprüft" and is never
   recommended), what else must exist (`TweakCondition`: a class Windows registers, a folder of the person such as iCloud Drive or Pictures;
   per change too: the CPSS mirrors are written only where their key already is, the second class of the classic context menu only where
-  Windows registers it), the policies that manage it (read only) and whether the effect is uncertain. Its edge is `SafetyGuard`, unchanged:
+  Windows registers it), the policies that manage it (read only) and whether the effect is uncertain ("Wirkung nicht garantiert": the
+  community-only classic context menu and startup delay, the language list – Microsoft documents the switch, not which programs honour it –,
+  and the private keys of macOS). A text says only what its source says: the Siri tweak's standard is "nicht gesetzt" (Apple shares
+  recordings only after consent; 1 – consent given – is the person's own value), the language list is not recommended (today's browsers send a
+  language list of their own). Its edge is `SafetyGuard`, unchanged:
   no tweak writes a Policies key, HKLM\SYSTEM, Winlogon, HKU or HKCR – so "Websuche im Startmenü aus" (HKCU\Software\Policies, written
   through HKU), "Nur erforderliche Diagnosedaten" and "Aktivitätsverlauf nicht speichern" (HKLM\SOFTWARE\Policies) are not in the catalog
   although they were vetted. Nothing lowers security (Defender, SmartScreen, UAC, firewall, updates, Gatekeeper, quarantine, SIP), nothing
@@ -551,8 +569,9 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
 - **States** (`TweakService.ListAsync`, `TweakEntry`), in this precedence: *Nicht verfügbar* (another system, the version unknown or out of
   range, a missing class or folder, no change applies) → *Von der Organisation verwaltet* (a value of one of the tweak's policies, or on
   macOS a key in the managed preferences of the device or the user – a policy or managed preferences that cannot be read count as set) →
-  *Unbekannt* (a value of its own, "Eigener Wert bei „MenuShowDelay“: \"0\"", or one that cannot be read or has another type – never
-  written) → *Geändert* / *Standard* / *Teilweise*. A domain of macOS that does not exist yet is empty ("not set"), whether `defaults export`
+  *Unbekannt* (a value of its own, "Eigener Wert bei „MenuShowDelay“: \"0\"", or one that cannot be read or has another type – a REG_BINARY
+  where the catalog knows a DWORD, flags that are no number, an array of macOS: "„HideFileExt“ hat einen anderen Typ (REG_BINARY) –
+  ThixCleaner ändert diesen Wert nicht.", never written, neither way) → *Geändert* / *Standard* / *Teilweise*. A domain of macOS that does not exist yet is empty ("not set"), whether `defaults export`
   answers with an empty plist or with "Domain … does not exist"; any other refusal leaves its keys unknown.
   Managed and unavailable tweaks can be neither applied nor set back; the page hides the unavailable ones and counts them.
   `TweakService.Query` filters (Alle | Geändert | Standard | Empfohlen), searches (name, description, area, value names) and sorts (area,
@@ -569,12 +588,17 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
   it, reads it back (a second time when that fails) and records an item of kind `Preference` with both values (`PreferenceItemData`; the same
   precedent as the login items: no plist file is copied, cfprefsd caches them). A write `defaults` took but macOS does not confirm is recorded
   with the value written ("nicht bestätigt"), a key macOS keeps at another value with that value – both revertible, as the way back never
-  writes over anything else. The items carry
+  writes over anything else. The backup of a preference (its value before in the journal) is decided as a registry value's is
+  (`RunSession.DecideBackup`: the mode, the limit and the drive of the backup, "Ohne Sicherung fortfahren", RequireBackup) – what the
+  confirmation said is what the run does on both systems. An item without a backup names the real reason – "ohne Sicherung (Einstellung
+  „Nichts sichern“)" or "(auf „Windows (C:)“ war kein Platz mehr für die Sicherung)" (`RunSession.WithoutBackupReason`) – and the other way that
+  stays possible: "„Auf Standard zurücksetzen“ bleibt möglich" after applying, "„Anwenden“ bleibt möglich" after setting back. The items carry
   the tweak's name (`RegistryItemData.Name`) and no bytes ("Bereinigt" counts nothing of a tweak). A BusinessException of `BeginRun`
   (`RunBusyException`: another run or revert of any ThixCleaner process holds the lock of runs and reverts; RequireBackup) goes to the page
   unchanged and leaves no run. Once the run has begun nothing fails outside the guard that completes it: a cancellation completes it as
   "Abgebrochen" with what it changed, any other error through `BackupService.Abort` – never a run left active with its lock (the elevated job
-  of HKLM runs inside the run, under its lock). A tweak is never applied by the health check, "Alles bereinigen", a schedule or the command line.
+  of HKLM runs inside the run, under its lock); either way this device's tweak set is written for what it changed. A tweak is never applied by
+  the health check, "Alles bereinigen", a schedule or the command line.
 - **The way back** is the one of every page (`RunRevert`): the result card's "Rückgängig machen" (`TweakService.RevertAsync` =
   `RunRevert.AllAsync`), Verlauf (`RestOfAsync` after its question), the tray's "Letzten Lauf rückgängig machen" (`AsUserAsync`) – each ends
   with the tweaks' follow-up (`RunRevert.RegisterFollowUp`): this device's tweak set is written again. A registry value or key goes back only
@@ -582,8 +606,9 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
   (`RegistryItemData.CreatedKeys`, from the topmost down) are deleted again, the deepest first, while they hold nothing – every value of a
   tweak in such a key carries them, so the last one that goes back removes them, whatever the order (the classic context menu comes back to
   Windows' own). macOS: the preference handler (`RevertService.RegisterHandler(RunItemKind.Preference, …)`) writes the value before in its
-  exact type or deletes the key – only while the key is still what the run left, else final. Under BackupMode None the items are not
-  revertible (the confirmation says "Endgültig – „Auf Standard zurücksetzen“ bleibt möglich"); RequireBackup forces the backup. A write
+  exact type or deletes the key – only while the key is still what the run left, else final; the elevated helper never runs it (a preference
+  never needs administrator rights). Under BackupMode None the items are not revertible (the confirmation says "Endgültig – „Auf Standard
+  zurücksetzen“ bleibt möglich", for a run of "Standard" "„Anwenden“ bleibt möglich"); RequireBackup forces the backup. A write
   Windows refuses below HKCU on the way back (a value it protects since) is "Windows lässt diesen Wert nicht von Programmen ändern" and never
   asks for administrator rights (the helper never writes HKCU). A revert cannot restart Explorer or Finder: the item's message says when the
   change shows.
@@ -603,9 +628,12 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
   back (`TweakService.RevertRefusal`, registered with `RevertService.RegisterGuard`: it would apply them again). A policy file of macOS that
   cannot be read sets DisableTweaks too (`AccessPolicy.LockedWhenUnreadable`).
 - **Sync** (collection `tweaks`, `TweakSet`): one row per device with the ids of the applied tweaks – never a key, a value or a path; its id
-  comes from the system and the computer's name (`TweakService.ThisDeviceSetId`, a reinstall keeps it). The row is written after a run of
-  tweaks and after every revert of one (Verlauf, the page, the tray – a failure to write it is logged, never thrown: the run or revert is
-  done) and kept up to date once it exists; the cloud never changes it (`CleanerSyncItems`, the rule of the own runs). The rows of
+  comes from the system and the id of the machine (`TweakService.ThisDeviceSetId`: Windows' MachineGuid, the IOPlatformUUID of a Mac – only
+  their hash leaves the device; a reinstall and a renamed computer keep it, the row takes the new name), from the computer's name where that
+  cannot be read. The row an older version wrote under the name goes with its tombstone and is never an offer – to this device or another.
+  The row is written after a run of tweaks – also one cancelled or ended by an error, for what it changed – and after every revert of one
+  (Verlauf, the page, the tray – a failure to write it is logged, never thrown: the run or revert is done) and kept up to date once it exists;
+  the cloud never changes it (`CleanerSyncItems`, the rule of the own runs). The rows of
   other devices of the same system are offers (`Offers`: what is available here, not managed and not applied yet; ids this version does not
   know are counted); "Übernehmen…" plans them from this machine's catalog (`PlanOfferAsync`) and goes through the normal confirmation – the
   sync never applies anything. "Ausblenden" hides an offer until that device changes its set (`AppSettings.HiddenTweakOffers`, local).
@@ -623,8 +651,10 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
   the table is grouped (a heading per area with its icon and "8 Tweaks · 2 geändert"), the other orders are flat. A row: its check box (only
   where it can be applied or set back – never a managed one; under DisableTweaks none, and their column takes no room –
   `DataTable.SetColumnHidden`), the name with the badges right after it (chips with
-  their words: "Empfohlen", "Vorsicht", "Wirkung nicht garantiert", "Nicht geprüft") and the description under it, the hints (quiet marks:
-  "nach Explorer-Neustart" / "nach dem Abmelden" …, "Admin" only for a change below HKLM), the state as a word with its dot (Standard,
+  their words: "Empfohlen", "Vorsicht", "Wirkung nicht garantiert", "Nicht geprüft"; where the line is too short for both, the badges go under
+  the name – a name is never cut to nothing, a badge never loses its word) and the description under it, the hints (quiet marks:
+  "nach Explorer-Neustart" / "nach dem Abmelden" …, "Admin" only for a change below HKLM; in a table narrower than 820 px – the smallest
+  window – the column "Hinweise" is left out and its marks stand with the badges, `TweaksPage.CompactWidth`), the state as a word with its dot (Standard,
   Geändert, Teilweise, Eigener Wert / Unbekannt, Verwaltet; the reason is the tool tip). Below, left-aligned, positive to negative: Anwenden,
   Empfohlene auswählen, Auswahl aufheben (while something is chosen), Details, Neu einlesen, &lt;gap&gt; Auf Standard zurücksetzen – the
   changing ones hidden under DisableTweaks. Pagination below when there are more than 50 tweaks.
@@ -632,7 +662,8 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
   "4 Änderungen in der Registry – genau diese:", per tweak each key once ("HKCU\…\Explorer\Advanced", muted, the whole key in the tool tip)
   with its values under it – the value name whole (it tells the values of one key apart; a very long one wraps, it is never cut) and
   "1 → 0" (the scroll bar of a long list stands beside the values) –, then the notes – the backup ("Jeder Wert davor kommt als Schnappschuss
-  und in registry.reg in die Sicherung – bis 7.12. …"; "Endgültig" under "Nichts sichern"; over the limit "Ohne Sicherung fortfahren" where
+  und in registry.reg in die Sicherung – bis 7.12. …"; "Endgültig" under "Nichts sichern" with the other way that stays possible; over the
+  limit or a full drive of the backup "Ohne Sicherung fortfahren" where
   RequireBackup allows it), the prompt for administrator rights only where a change needs it, each effect with the tweaks it is about
   ("„Dateiendungen anzeigen“ zeigt sich nach einem Neustart des Explorers – „Explorer neu starten“ erledigt das, nur auf Klick. Offene
   Explorer-Fenster schließen sich dabei, laufende Kopiervorgänge im Explorer brechen ab."; signing out never by ThixCleaner), "Vorsicht" of a
@@ -651,7 +682,9 @@ data is "required" only, the Desktop chosen in the Screenshot app –, "any valu
   the list) | Änderungen (every value with its place, now, applied, the standard with every value the system treats as standard – "nicht
   gesetzt oder 1" – and its side; each value whole in its tool tip) | Verlauf (`HistoryOf`: the runs that changed it, a double click or "Im
   Verlauf ansehen" opens one). Buttons in one line: Anwenden, Im Verlauf ansehen (tab Verlauf), Zurück, &lt;gap&gt; Auf Standard zurücksetzen
-  – each only where it applies. In Verlauf a run of tweaks is "Tweaks" with the icon `sliders`, its items are named by their tweak with their
+  – each only where it applies. A tweak's name in a sentence stands in „…“, its own quotes nested as ‚…‘ (`GermanText.Quoted`: „Bildschirmfotos
+  im Ordner ‚Bilder‘ sichern“). In Verlauf a run of tweaks is "Tweaks" with the icon `sliders` (its tile "Geändert" too – no broom of a
+  clean), its items are named by their tweak with their
   key and value name ("Werbe-ID … / HKCU\…\CurrentVersion\AdvertisingInfo › Enabled"; a macOS setting "Im aktuellen Ordner suchen" in
   "com.apple.finder › FXDefaultSearchScope") and are "Geändert"; its question and explanation name no size and no file "daneben" for runs of
   values only, say that a value written since stays, and when exactly this run's tweaks show their old values ("Seinen alten Wert zeigt

@@ -32,8 +32,8 @@ public static partial class TweakCatalog
     [
         // ---- Datenschutz ----
         Windows("win.privacy.advertising-id", TweakCategory.Privacy, "Werbe-ID ausschalten",
-            "Apps können deine Werbe-ID nicht mehr für personalisierte Werbung verwenden. Die Menge der Werbung bleibt gleich, sie ist nur nicht mehr " +
-            "auf dich zugeschnitten.") with
+            "Apps können deine Werbe-ID nicht mehr für personalisierte Werbung verwenden. Die Menge der Werbung bleibt gleich; Apps können sie nur " +
+            "nicht mehr über die Werbe-ID auf dich zuschneiden.") with
         {
             Changes =
             [
@@ -45,8 +45,9 @@ public static partial class TweakCatalog
             Recommended = true,
             MinVersion = Windows10Version1607,
             Policies = [new(@"HKLM\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo", "DisabledByGroupPolicy")],
-            Note = "Auf Windows 11 24H2 und neuer hält Windows den Zustand zusätzlich im undokumentierten CPSS-Speicher – ThixCleaner ändert ihn dort " +
-                   "mit, wenn es ihn gibt, damit die Einstellungen den Zustand stimmig anzeigen.",
+            Note = "Andere personalisierte Werbung, etwa über Cookies von Websites, betrifft das nicht. Auf Windows 11 24H2 und neuer hält Windows den " +
+                   "Zustand zusätzlich im undokumentierten CPSS-Speicher – ThixCleaner ändert ihn dort mit, wenn es ihn gibt, damit die Einstellungen " +
+                   "den Zustand stimmig anzeigen.",
         },
         Windows("win.privacy.tailored-experiences", TweakCategory.Privacy, "Personalisierte Angebote aus",
             "Windows nutzt Informationen über dein Gerät und seine Nutzung nicht mehr für persönlich zugeschnittene Tipps, Werbung und Empfehlungen.") with
@@ -60,11 +61,15 @@ public static partial class TweakCatalog
                    "Benutzererfahrungen“. Werbung verschwindet nicht, sie wird nur weniger persönlich.",
         },
         Windows("win.privacy.language-list", TweakCategory.Privacy, "Sprachliste nicht an Websites geben",
-            "Websites erhalten deine Liste bevorzugter Sprachen nicht mehr, um daraus lokal passende Inhalte abzuleiten.") with
+            "Windows gibt Websites deine Liste bevorzugter Sprachen nicht mehr preis. Browser mit eigener Spracheinstellung – Chrome, Firefox, Edge – " +
+            "senden ihre Sprachen weiter.") with
         {
             Changes = [DWord(@"HKCU\Control Panel\International\User Profile", "HttpAcceptLanguageOptOut", 1, null, alsoStandard: 0)],
-            Recommended = true,
-            Note = "Browser übernehmen die Änderung erst nach ihrem Neustart. Die Spracheinstellungen des Browsers selbst bleiben unberührt.",
+            // Microsoft documents the switch, not which programs honour it – today's browsers keep a language list of their own: not recommended
+            Effect = TweakEffect.SignOut,
+            EffectUncertain = true,
+            Note = "Dieselbe Einstellung wie Datenschutz und Sicherheit › Allgemein › „Websites den Zugriff auf meine Sprachliste gestatten …“. " +
+                   "Welche Programme den Wert beachten, beschreibt Microsoft nicht; die Spracheinstellungen der Browser bleiben unberührt.",
         },
         Windows("win.privacy.app-launch-tracking", TweakCategory.Privacy, "App-Starts nicht verfolgen",
             "Windows merkt sich nicht mehr, welche Apps du startest, um Start und Suche danach zu sortieren.") with
@@ -94,12 +99,19 @@ public static partial class TweakCatalog
             Changes =
             [
                 DWord(@"HKCU\Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod", 0, null),
-                // a period of its own goes with it (its value is in the journal); "Standard" leaves whatever is there
-                new RegistryChange { Place = @"HKCU\Software\Microsoft\Siuf\Rules", Name = "PeriodInNanoSeconds", AnyIsDefault = true },
+                // Microsoft's table: "Nie" is 0 / 0 (the Settings app removes the period instead – both count as applied), "Automatisch" removes both;
+                // a period of its own (einmal am Tag, pro Woche, immer) goes with "Anwenden" and "Standard" (its value is in the journal)
+                new RegistryChange
+                {
+                    Place = @"HKCU\Software\Microsoft\Siuf\Rules",
+                    Name = "PeriodInNanoSeconds",
+                    AlsoApplied = [RegistryValue.QWord("PeriodInNanoSeconds", 0), RegistryValue.DWord("PeriodInNanoSeconds", 0)],
+                },
             ],
             Recommended = true,
             Policies = [new(@"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection", "DoNotShowFeedbackNotifications")],
-            Note = "In Insider-Builds lässt Windows das nicht ändern. Der Feedback-Hub selbst bleibt unberührt.",
+            Note = "In Insider-Builds lässt Windows das nicht ändern. Der Feedback-Hub selbst bleibt unberührt. „Auf Standard zurücksetzen“ stellt " +
+                   "„Automatisch“ wieder her.",
         },
         Windows("win.privacy.inking-typing", TweakCategory.Privacy, "Freihand- und Eingabe-Personalisierung aus",
             "Windows lernt nicht mehr aus deiner Handschrift und deinen Eingaben und sendet keine Eingabedaten zur Verbesserung an Microsoft.") with
@@ -120,6 +132,8 @@ public static partial class TweakCatalog
                 new(@"HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization", "AllowInputPersonalization"),
                 new(@"HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization", "RestrictImplicitInkCollection"),
                 new(@"HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization", "RestrictImplicitTextCollection"),
+                // "Improve inking and typing recognition" (TextInput/AllowLinguisticDataCollection) decides the switch of TIPC
+                new(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\TextInput", "AllowLinguisticDataCollection"),
             ],
             Note = "Wer den Schalter in den Einstellungen ausschaltet, verliert laut Microsoft die gelernte Wortliste – ob das auch bei dieser Änderung " +
                    "passiert, ist nicht belegt. Zurücksetzen stellt nur die Einstellung wieder her, nicht die Wortliste. Wortvorschläge werden weniger " +
@@ -130,8 +144,8 @@ public static partial class TweakCatalog
         {
             Changes = [DWord(@"HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy", "HasAccepted", 0, null, alsoStandard: 1)],
             Policies = [new(@"HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization", "AllowInputPersonalization")],
-            Note = "Laut Microsoft nutzt das Diktieren (Windows-Taste + H) die Online-Spracherkennung und funktioniert danach nicht mehr. Die " +
-                   "Spracherkennung auf dem Gerät, etwa für die Sprachausgabe, bleibt.",
+            Note = "Laut Microsoft nutzt das Diktieren (Windows-Taste + H) die Online-Spracherkennung und funktioniert danach nicht mehr. Funktionen, " +
+                   "die nur auf dem Gerät laufen – etwa die Sprachausgabe –, bleiben.",
         },
 
         // ---- Startmenü ----
@@ -291,9 +305,12 @@ public static partial class TweakCatalog
             ],
             Effect = TweakEffect.ExplorerRestart,
             Risk = Risk.Caution,
+            // only the community documents it, and an update (KB5132061) already broke the first way: its effect is not guaranteed
+            EffectUncertain = true,
             MinVersion = Windows11,
-            Note = "Undokumentiert und brüchig: Microsoft kann den Weg jederzeit unwirksam machen, ein Update hat ihn schon einmal geändert. Nach " +
-                   "einem Update prüfen. Umschalt + Rechtsklick öffnet das klassische Menü auch ohne diesen Tweak.",
+            Note = "Undokumentiert und brüchig: Microsoft bietet dafür keinen unterstützten Weg und kann ihn jederzeit unwirksam machen – seit " +
+                   "KB5132061 (November 2026) braucht Windows eine zweite Klasse, die ThixCleaner dort mitschreibt, wo Windows sie kennt. Nach jedem " +
+                   "Update prüfen. Umschalt + Rechtsklick öffnet das klassische Menü auch ohne diesen Tweak.",
         },
 
         // ---- Taskleiste ----
@@ -333,8 +350,10 @@ public static partial class TweakCatalog
             ],
             Effect = TweakEffect.SignOut,
             Risk = Risk.Caution,
-            Note = "Beide Werte sind nur von der Community dokumentiert. Mit vielen Autostart-Apps oder einer langsamen Festplatte wirkt die Anmeldung " +
-                   "zäher, weil alles gleichzeitig startet.",
+            // community-only values that not every Windows honours the same way
+            EffectUncertain = true,
+            Note = "Beide Werte sind nur von der Community dokumentiert, und nicht jedes Windows beachtet sie gleich. Mit vielen Autostart-Apps oder " +
+                   "einer langsamen Festplatte wirkt die Anmeldung zäher, weil alles gleichzeitig startet.",
         },
         Windows("win.performance.menu-show-delay", TweakCategory.Performance, "Menüs schneller öffnen",
             "Untermenüs öffnen sich nach 200 statt nach 400 Millisekunden.") with

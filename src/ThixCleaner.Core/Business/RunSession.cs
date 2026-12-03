@@ -90,6 +90,26 @@ public sealed class RunSession
     /// <summary>Why something did not fit into the backup any more: "die Grenze der Sicherung war erreicht" / "auf „C:“ war kein Platz mehr".</summary>
     private string FullReason => FullDriveName is null ? "die Grenze der Sicherung war erreicht" : $"auf „{FullDriveName}“ war kein Platz mehr für die Sicherung";
 
+    /// <summary>
+    /// Why something of this run went without a backup: the setting "Nichts sichern", or the limit or the drive of the backup that was full (the person
+    /// chose "Ohne Sicherung fortfahren") – the words of an item a feature words itself (the tweaks).
+    /// </summary>
+    internal string WithoutBackupReason => Mode == BackupMode.None && !AccessPolicy.IsBackupRequired ? "Einstellung „Nichts sichern“" : FullReason;
+
+    /// <summary>
+    /// The backup decision for a change a feature records itself (a preference of macOS: its value before lives in the journal): whether it counts
+    /// as backed up – then its bytes leave the budget –, or the reason to leave it out (the limit or the drive is full and the person did not choose
+    /// "Ohne Sicherung fortfahren", or the policy RequireBackup). Exactly as the registry primitives decide.
+    /// </summary>
+    internal (bool BackUp, string? Skip) DecideBackup(long bytes)
+    {
+        var decision = Decide(bytes, recreatable: false);
+        return (decision.BackUp, decision.Skip);
+    }
+
+    /// <summary>Gives the bytes of a <see cref="DecideBackup"/> back when the change did not happen.</summary>
+    internal void RefundBackup(long bytes) => Refund(true, bytes);
+
     /// <summary>The exclusions this session honours.</summary>
     public RemovalRules Rules => _rules;
 
@@ -1243,15 +1263,27 @@ public sealed class RunSession
         return isKey ? SafetyGuard.CheckRegistryKey(key) : SafetyGuard.CheckRegistryValue(key, valueName);
     }
 
-    private static RunItem RegistryDone(RunItem item, bool backUp, long bytes, RegistryItemData data, string message) => item with
+    /// <summary>
+    /// A registry change that happened: the item with its data. A change at a place of the features made with administrator rights (the helper, or
+    /// the app run as administrator) gets its receipt (<see cref="HelperReceipts"/>) – only such a change goes back there as administrator.
+    /// </summary>
+    private RunItem RegistryDone(RunItem item, bool backUp, long bytes, RegistryItemData data, string message)
     {
-        Outcome = RunItemOutcome.Removed,
-        Bytes = bytes,
-        BackedUp = backUp,
-        Revertible = backUp,
-        Data = JsonSerializer.Serialize(data, CleanerStore.Json),
-        Message = message,
-    };
+        if ((IsElevatedJob || Machine.IsElevated) && ElevationService.IsFeaturePlace(data.Key))
+        {
+            HelperReceipts.Record(data);
+        }
+
+        return item with
+        {
+            Outcome = RunItemOutcome.Removed,
+            Bytes = bytes,
+            BackedUp = backUp,
+            Revertible = backUp,
+            Data = JsonSerializer.Serialize(data, CleanerStore.Json),
+            Message = message,
+        };
+    }
 
     private static string ValueLocation(string key, string valueName) => $"{RegistryPathOrRaw(key)}\\{(valueName.Length == 0 ? "(Standard)" : valueName)}";
 

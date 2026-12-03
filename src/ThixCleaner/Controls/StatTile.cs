@@ -19,6 +19,7 @@ public sealed class StatTile : Border
     private readonly TextBlock _detail = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly MatIcon _detailIcon = new() { Size = 14, IsVisible = false, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 6, 0) };
     private readonly ContentControl _extra = new() { IsVisible = false, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly MatIcon _icon = new MatIcon { Size = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 6, 0) }.Use(MatIcon.ForegroundProperty, "Mat.TextMuted");
 
     /// <summary>A tile with its icon and label; <paramref name="compact"/> is a smaller one (for a row of many numbers).</summary>
     public StatTile(string icon, string label, bool compact = false)
@@ -32,12 +33,19 @@ public sealed class StatTile : Border
         _detail.Themed("MatText.Muted");
         _detail.TextWrapping = TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
         _detail.FontSize = MatTokens.Type.FsXs;
-        var headerIcon = new MatIcon { Icon = icon, Size = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 6, 0) }.Use(MatIcon.ForegroundProperty, "Mat.TextMuted");
-        var header = new DockPanel { Children = { headerIcon, _label } };
-        DockPanel.SetDock(headerIcon, Dock.Left);
+        _icon.Icon = icon;
+        var header = new DockPanel { Children = { _icon, _label } };
+        DockPanel.SetDock(_icon, Dock.Left);
         var detail = new DockPanel { Children = { _detailIcon, _detail } };
         DockPanel.SetDock(_detailIcon, Dock.Left);
         Child = new StackPanel { Spacing = compact ? 2 : 4, Children = { header, _value, detail, _extra } };
+    }
+
+    /// <summary>The icon of the label (it changes with the label: a broom for "Bereinigt", sliders for the "Geändert" of tweaks).</summary>
+    public string Icon
+    {
+        get => _icon.Icon ?? "";
+        set => _icon.Icon = value;
     }
 
     /// <summary>The label above the value (a tile of several pages may say another word: "Bereinigt" / "Geändert").</summary>

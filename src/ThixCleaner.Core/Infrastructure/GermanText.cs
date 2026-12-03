@@ -47,4 +47,10 @@ public static class GermanText
 
     /// <summary>"30.11.2026 14:32:05" (the protocol).</summary>
     public static string Stamp(DateTimeOffset value) => value.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", German);
+
+    /// <summary>
+    /// A name in German quotes, its own quotes nested as German typography wants them: „Bildschirmfotos im Ordner ‚Bilder‘ sichern“ – never
+    /// „… „Bilder“ …“.
+    /// </summary>
+    public static string Quoted(string name) => $"„{name.Replace('„', '‚').Replace('“', '‘')}“";
 }

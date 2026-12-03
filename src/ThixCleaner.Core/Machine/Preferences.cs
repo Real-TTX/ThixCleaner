@@ -104,7 +104,9 @@ public sealed record PreferenceValue
             return false;
         }
 
-        return NumberOf(first) is { } one && NumberOf(second) is { } other && Math.Abs(one - other) < 1e-9;
+        // a real may come back with the precision of a 32-bit float (defaults write -float 0.2 → 0.20000000298…): that is the same number
+        return NumberOf(first) is { } one && NumberOf(second) is { } other
+               && Math.Abs(one - other) <= 1e-6 * Math.Max(1, Math.Max(Math.Abs(one), Math.Abs(other)));
     }
 
     /// <summary>The value as a number (a bool 1 / 0, a text that names a truth or a number); null when it is none.</summary>

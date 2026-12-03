@@ -106,7 +106,7 @@ public static partial class TweakService
             : TweakState.Partial;
         var why = unknown switch
         {
-            { Side: ChangeSide.Unreadable } => $"„{NameOf(unknown.Change)}“ lässt sich nicht lesen – ThixCleaner ändert diesen Wert nicht.",
+            { Side: ChangeSide.Unreadable } => UnreadableReason(unknown),
             { } other => $"Eigener Wert bei „{NameOf(other.Change)}“: {other.Now}",
             _ when state == TweakState.Partial => $"{Number(applied)} von {Number(considered.Count)} Änderungen angewendet.",
             _ => "",
@@ -232,7 +232,7 @@ public static partial class TweakService
 
             if (entry.Changes.FirstOrDefault(change => change.Side == ChangeSide.Unreadable) is { } unreadable)
             {
-                skipped.Add(new TweakSkip(entry.Tweak, $"„{NameOf(unreadable.Change)}“ lässt sich nicht lesen – ThixCleaner ändert diesen Wert nicht."));
+                skipped.Add(new TweakSkip(entry.Tweak, UnreadableReason(unreadable)));
                 continue;
             }
 
@@ -260,24 +260,26 @@ public static partial class TweakService
         return state.Change is PreferenceChange preference ? PreferenceTarget(tweak, state, preference, side) : RegistryTarget(tweak, state, side);
     }
 
-    /// <summary>The way a run went for a tweak (from what its items wrote compared with the catalog).</summary>
+    /// <summary>The way a run went for a tweak (from what its items wrote compared with the catalog; the first item that tells it).</summary>
     private static TweakSide SideOf(TweakDefinition tweak, IReadOnlyList<RunItem> items)
     {
         foreach (var item in items)
         {
-            if (RunSession.DataOf(item) is { } registry)
+            TweakSide? side = RunSession.DataOf(item) is { } registry ? RegistrySideOf(tweak, registry)
+                : PreferenceDataOf(item) is { } preference ? PreferenceSideOf(tweak, preference)
+                : null;
+            if (side is { } known)
             {
-                return RegistrySideOf(tweak, registry);
-            }
-
-            if (PreferenceDataOf(item) is { } preference)
-            {
-                return PreferenceSideOf(tweak, preference);
+                return known;
             }
         }
 
         return TweakSide.Applied;
     }
+
+    /// <summary>Why a value is never changed: its own problem (another type, no number) or that it cannot be read.</summary>
+    private static string UnreadableReason(TweakChangeState state) =>
+        state.Problem.Length > 0 ? state.Problem : $"„{NameOf(state.Change)}“ lässt sich nicht lesen – ThixCleaner ändert diesen Wert nicht.";
 
     /// <summary>The value's name as the person sees it ("(Standard)" for the default value of a key).</summary>
     private static string NameOf(TweakChange change) => change.Name.Length == 0 ? "(Standard)" : change.Name;

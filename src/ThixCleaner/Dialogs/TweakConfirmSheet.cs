@@ -244,7 +244,7 @@ public sealed class TweakConfirmSheet : Grid
         else if (plan.IsFinal)
         {
             notes.Add(("alert", "Mat.DangerText", "Endgültig – „Nichts sichern“ ist eingestellt: das lässt sich nicht im Verlauf rückgängig machen. " +
-                                                  "„Auf Standard zurücksetzen“ bleibt möglich."));
+                                                  $"{TweakService.OtherWayOf(plan.Side)} bleibt möglich."));
         }
         else
         {
@@ -256,7 +256,7 @@ public sealed class TweakConfirmSheet : Grid
 
         if (plan.NeedsAdmin)
         {
-            var names = plan.Steps.Where(step => step.NeedsAdmin).Select(step => $"„{step.Tweak.Name}“").Distinct();
+            var names = plan.Steps.Where(step => step.NeedsAdmin).Select(step => GermanText.Quoted(step.Tweak.Name)).Distinct();
             notes.Add(("shield", "Mat.InfoText", $"Windows fragt gleich einmal nach Administratorrechten – für {string.Join(", ", names)}."));
         }
 
@@ -267,10 +267,10 @@ public sealed class TweakConfirmSheet : Grid
 
         foreach (var tweak in plan.Tweaks.Where(tweak => tweak.Risk == Risk.Caution && plan.Side == TweakSide.Applied))
         {
-            notes.Add(("alert", "Mat.WarningText", $"Vorsicht bei „{tweak.Name}“: {tweak.Note}"));
+            notes.Add(("alert", "Mat.WarningText", $"Vorsicht bei {GermanText.Quoted(tweak.Name)}: {tweak.Note}"));
         }
 
-        var skipped = plan.Skipped.Take(3).Select(skip => $"„{skip.Tweak.Name}“ ({skip.Reason.TrimEnd('.')})").ToList();
+        var skipped = plan.Skipped.Take(3).Select(skip => $"{GermanText.Quoted(skip.Tweak.Name)} ({skip.Reason.TrimEnd('.')})").ToList();
         if (skipped.Count > 0)
         {
             var more = plan.Skipped.Count > 3 ? $" und {plan.Skipped.Count - 3} weitere" : "";

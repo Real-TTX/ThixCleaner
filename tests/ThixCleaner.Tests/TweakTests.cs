@@ -108,7 +108,12 @@ public sealed class TweakTests : IDisposable
         }
 
         Assert.Contains(TweakCatalog.All, tweak => tweak.Description.Contains('ä') || tweak.Description.Contains('ü') || tweak.Description.Contains('ö'));
-        Assert.Equal(12, TweakCatalog.For(OsPlatform.Windows).Count(tweak => tweak.Recommended)); // the vetted 13 without the web search
+        // the vetted 13 without the web search and the language list (today's browsers keep a list of their own: its effect is not shown)
+        Assert.Equal(11, TweakCatalog.For(OsPlatform.Windows).Count(tweak => tweak.Recommended));
+        // the tweaks only the community documents say that their effect is not guaranteed – on both systems
+        Assert.All(new[] { "win.contextmenu.classic", "win.performance.startup-delay", "win.privacy.language-list", "mac.finder.posix-path-in-title" },
+            id => Assert.True(TweakCatalog.ById(id)!.EffectUncertain, id));
+        Assert.False(TweakCatalog.ById("mac.finder.folders-first-on-desktop")!.EffectUncertain); // Apple's own switch
         Assert.Null(TweakCatalog.ById("win.explorer.unknown"));
         Assert.Null(TweakCatalog.FromCleanerId("win.explorer.file-extensions"));
     }
@@ -131,9 +136,12 @@ public sealed class TweakTests : IDisposable
                         Assert.Null(any.Applied);
                         break;
                     case RegistryChange value:
-                        Assert.False(RegistrySnapshots.SameData(value.Applied, value.Default), tweak.Id);
-                        Assert.False(value.Applied is null && (value.Default is null || value.AbsentIsDefault), tweak.Id);
+                        // absent both ways only for a value whose other data tell the sides apart (the feedback's period: 0 is applied, any other its own)
+                        Assert.False(RegistrySnapshots.SameData(value.Applied, value.Default) && value.AlsoApplied.Count == 0, tweak.Id);
+                        Assert.False(value.Applied is null && (value.Default is null || value.AbsentIsDefault) && value.AlsoApplied.Count == 0, tweak.Id);
                         Assert.DoesNotContain(value.AlsoDefault, standard => RegistrySnapshots.SameData(standard, value.Applied));
+                        Assert.DoesNotContain(value.AlsoApplied, applied => RegistrySnapshots.SameData(applied, value.Default)
+                                                                            || value.AlsoDefault.Any(standard => RegistrySnapshots.SameData(standard, applied)));
                         Assert.All(new[] { value.Applied, value.Default }.OfType<RegistryValue>(), data => Assert.Equal(value.Name, data.Name));
                         break;
                     case RegistryBitChange bits:
@@ -503,6 +511,24 @@ public sealed class TweakTests : IDisposable
         Assert.Equal(1, Registry.GetValue(rules, "NumberOfSIUFInPeriod")!.Number);
         Assert.Equal(864_000_000_000, Registry.GetValue(rules, "PeriodInNanoSeconds")!.Number);
 
+        // "Standard" from Windows' own "einmal am Tag" is Microsoft's "Automatisch": both values go – never a period left without its number
+        var daily = await TweakService.ResetAsync(["win.privacy.feedback-frequency"]);
+        Assert.Equal(2, daily.Items.Count);
+        Assert.Null(Registry.GetValue(rules, "NumberOfSIUFInPeriod"));
+        Assert.Null(Registry.GetValue(rules, "PeriodInNanoSeconds"));
+        Assert.Equal(TweakSide.Default, TweakService.HistoryOf("win.privacy.feedback-frequency").Single(entry => entry.Run.Id == daily.Run.Id).Side);
+        await TweakService.RevertAsync(daily.Run.Id);
+        Assert.Equal(864_000_000_000, Registry.GetValue(rules, "PeriodInNanoSeconds")!.Number);
+
+        // Microsoft's documented "Nie" keeps the period at 0: applied as well, never "Teilweise" – and its "Standard" removes both
+        Registry.SetValue(rules, RegistryValue.DWord("NumberOfSIUFInPeriod", 0));
+        Registry.SetValue(rules, RegistryValue.QWord("PeriodInNanoSeconds", 0));
+        var never = await TweakService.GetAsync("win.privacy.feedback-frequency");
+        Assert.True(never is { State: TweakState.Applied, CanApply: false, CanReset: true });
+        Assert.Equal("nicht gesetzt oder 0", never.Changes.Single(change => change.Change.Name == "PeriodInNanoSeconds").AppliedText);
+        await TweakService.ResetAsync(["win.privacy.feedback-frequency"]);
+        Assert.Empty(Registry.Values(rules));
+
         // a new profile: the keys the tweak made go again
         Registry.DeleteKey(@"HKCU\Software\Microsoft\Siuf");
         Registry.SeedKey(@"HKCU\Software\Microsoft");
@@ -510,6 +536,41 @@ public sealed class TweakTests : IDisposable
         Assert.Single(fresh.Items);
         await TweakService.RevertAsync(fresh.Run.Id);
         Assert.False(Registry.KeyExists(@"HKCU\Software\Microsoft\Siuf"));
+    }
+
+    [Fact]
+    public async Task A_value_of_another_type_or_flags_that_are_no_number_are_never_written()
+    {
+        const string sticky = @"HKCU\Control Panel\Accessibility\StickyKeys";
+        Registry.Seed(Advanced, RegistryValue.Binary("HideFileExt", 1, 0, 0, 0));
+        Registry.Seed(@"HKCU\Control Panel\Desktop", RegistryValue.DWord("MenuShowDelay", 200)); // the catalog knows a text
+        Registry.Seed(sticky, RegistryValue.String("Flags", "0x1FE"));
+
+        var extensions = await TweakService.GetAsync("win.explorer.file-extensions");
+        var menus = await TweakService.GetAsync("win.performance.menu-show-delay");
+        var keys = await TweakService.GetAsync("win.input.sticky-keys-shortcut");
+
+        // neither the tweak's nor Windows' own: "Unbekannt", nothing to choose, the reason names the type
+        Assert.True(extensions is { State: TweakState.Unknown, CanApply: false, CanReset: false });
+        Assert.Equal("„HideFileExt“ hat einen anderen Typ (REG_BINARY) – ThixCleaner ändert diesen Wert nicht.", extensions.Reason);
+        Assert.Contains("(REG_DWORD)", menus.Reason, StringComparison.Ordinal);
+        Assert.True(keys is { State: TweakState.Unknown, CanApply: false, CanReset: false });
+        Assert.Equal("„Flags“ ist keine Zahl (\"0x1FE\") – ThixCleaner ändert diesen Wert nicht.", keys.Reason);
+
+        // planned either way: left out with that reason, never "Schon so eingestellt"
+        string[] ids = ["win.explorer.file-extensions", "win.performance.menu-show-delay", "win.input.sticky-keys-shortcut"];
+        foreach (var side in new[] { TweakSide.Applied, TweakSide.Default })
+        {
+            var plan = await TweakService.PlanAsync(ids, side);
+            Assert.Empty(plan.Steps);
+            Assert.All(plan.Skipped, skip => Assert.EndsWith("ThixCleaner ändert diesen Wert nicht.", skip.Reason, StringComparison.Ordinal));
+            await Assert.ThrowsAsync<BusinessException>(() => TweakService.ApplyAsync(plan));
+        }
+
+        Assert.Equal(RegistryKind.Binary, Registry.GetValue(Advanced, "HideFileExt")!.Kind);
+        Assert.Equal(200, Registry.GetValue(@"HKCU\Control Panel\Desktop", "MenuShowDelay")!.Number);
+        Assert.Equal("0x1FE", Registry.GetValue(sticky, "Flags")!.Text);
+        Assert.Equal(0, HistoryService.Runs(new RunQuery()).Total);
     }
 
     [Fact]
@@ -573,6 +634,53 @@ public sealed class TweakTests : IDisposable
         AccessPolicy.UsePolicyReaderForTests(name => name == "RequireBackup");
         var required = await TweakService.ApplyAsync(["win.explorer.file-extensions"]);
         Assert.True(Assert.Single(required.Items) is { Revertible: true, BackedUp: true });
+    }
+
+    [Fact]
+    public async Task A_full_drive_of_the_backup_is_the_reason_every_item_names_and_the_Mac_keeps_to_the_confirmation_too()
+    {
+        const long MB = 1024 * 1024;
+        Registry.Seed(Advanced, RegistryValue.DWord("HideFileExt", 1));
+        Files.AddDrive(new DriveSpace(Machine.Paths.DataFolder, "Windows", 476L * 1024 * MB, 500 * MB)); // 1 GB must stay free: nothing fits
+
+        var plan = await TweakService.PlanAsync(["win.explorer.file-extensions"], TweakSide.Applied);
+        Assert.True(plan.Backup.NeedsDecision);
+        var applied = await TweakService.ApplyAsync(plan, allowWithoutBackup: true);
+
+        // the person went on without a backup because the drive is full – never "Nichts sichern", which nobody chose
+        var item = Assert.Single(applied.Items);
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, BackedUp: false, Revertible: false });
+        Assert.Contains("kein Platz mehr für die Sicherung", item.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nichts sichern", item.Message, StringComparison.Ordinal);
+        Assert.Contains("„Auf Standard zurücksetzen“ bleibt möglich", item.Message, StringComparison.Ordinal);
+
+        // the other way names the other button: after "Standard" it is "Anwenden"
+        var reset = await TweakService.ApplyAsync(await TweakService.PlanAsync(["win.explorer.file-extensions"], TweakSide.Default), allowWithoutBackup: true);
+        Assert.Contains("„Anwenden“ bleibt möglich", Assert.Single(reset.Items).Message, StringComparison.Ordinal);
+        SettingsService.Update(settings => settings with { BackupMode = BackupMode.None });
+        var none = await TweakService.ApplyAsync(["win.explorer.file-extensions"]);
+        Assert.Contains("(Einstellung „Nichts sichern“); „Auf Standard zurücksetzen“ bleibt möglich", Assert.Single(none.Items).Message, StringComparison.Ordinal);
+        SettingsService.Update(settings => settings with { BackupMode = BackupMode.All });
+
+        // macOS decides the backup of a preference as the registry does: what the confirmation said is what the run does
+        var defaults = UseMac();
+        Files.AddDrive(new DriveSpace(Machine.Paths.DataFolder, "Macintosh HD", 494L * 1024 * MB, 500 * MB));
+        var macPlan = await TweakService.PlanAsync(["mac.finder.show-hidden-files"], TweakSide.Applied);
+        Assert.True(macPlan.Backup.NeedsDecision);
+        var mac = await TweakService.ApplyAsync(macPlan, allowWithoutBackup: true);
+        var preference = Assert.Single(mac.Items);
+        Assert.True(preference is { Outcome: RunItemOutcome.Removed, BackedUp: false, Revertible: false });
+        Assert.Contains("kein Platz mehr für die Sicherung", preference.Message, StringComparison.Ordinal);
+        Assert.True(defaults.Has("com.apple.finder", "AppleShowAllFiles"));
+
+        // without the decision, or under RequireBackup, the value stays as it is
+        var refused = await TweakService.ApplyAsync(await TweakService.PlanAsync(["mac.finder.show-path-bar"], TweakSide.Applied));
+        Assert.True(Assert.Single(refused.Items) is { Outcome: RunItemOutcome.Skipped, Message: var reason } && reason.StartsWith("Nicht entfernt", StringComparison.Ordinal));
+        AccessPolicy.UsePolicyReaderForTests(name => name == "RequireBackup");
+        var required = await TweakService.ApplyAsync(await TweakService.PlanAsync(["mac.finder.show-path-bar"], TweakSide.Applied));
+        Assert.Equal(RunItemOutcome.Skipped, Assert.Single(required.Items).Outcome);
+        Assert.False(defaults.Has("com.apple.finder", "ShowPathbar"));
+        Assert.DoesNotContain(Commands.Calls, call => call.Arguments.SequenceEqual(["write", "com.apple.finder", "ShowPathbar", "-bool", "true"]));
     }
 
     [Fact]
@@ -703,13 +811,18 @@ public sealed class TweakTests : IDisposable
         Assert.EndsWith("abgebrochen", cancelled.Summary, StringComparison.Ordinal);
         Assert.Single(HistoryService.Items(cancelled.Id), item => item.Outcome == RunItemOutcome.Removed);
         NothingInProgress();
+        // what it changed until then is applied: this device's tweak set says so at once (the sync tells the other devices)
+        var own = TweakService.ThisDeviceSetId;
+        Assert.Equal(["win.explorer.file-extensions"], CleanerStore.Find<TweakSet>(own)!.Applied);
 
-        // an error nobody expected in the middle of the run: completed with errors, the error goes to the caller
+        // an error nobody expected in the middle of the run: completed with errors, the error goes to the caller – and the tweak set is written
+        CleanerStore.Delete(EntityKind.TweakSet, own, AppClock.Stamp(), keepTombstone: false);
         Machine.Use(memory with { Registry = new WatchedRegistry(memory.Registry, () => throw new InvalidOperationException("The registry went away.")) });
         await Assert.ThrowsAsync<InvalidOperationException>(() => TweakService.ResetAsync(["win.explorer.file-extensions"]));
         var failed = HistoryService.Runs(new RunQuery()).Runs.Single(run => run.Id != cancelled.Id);
         Assert.Equal(RunOutcome.CompletedWithErrors, failed.Outcome);
         NothingInProgress();
+        Assert.Equal(["win.explorer.file-extensions"], CleanerStore.Find<TweakSet>(own)!.Applied);
 
         // the way back of the cancelled run works as always
         Machine.Use(memory);
@@ -1006,6 +1119,10 @@ public sealed class TweakTests : IDisposable
         Assert.True(PreferenceValue.SameMeaning(PreferenceValue.String("YES"), PreferenceValue.Bool(true)));
         Assert.False(PreferenceValue.SameData(PreferenceValue.String("YES"), PreferenceValue.Bool(true)));
         Assert.False(PreferenceValue.SameMeaning(PreferenceValue.String("SCcf"), PreferenceValue.String("SCev")));
+        // a real written as a 32-bit float reads back a little off: still the same number (the Dock's 0.2), never another one
+        Assert.True(PreferenceValue.SameMeaning(PreferenceValue.Float(0.2), PreferenceValue.Float(0.20000000298023224)));
+        Assert.False(PreferenceValue.SameMeaning(PreferenceValue.Float(0.2), PreferenceValue.Float(0.25)));
+        Assert.False(PreferenceValue.SameMeaning(PreferenceValue.Float(0), PreferenceValue.Float(0.001)));
         Assert.Null(MacDefaults.Parse("no plist"));
     }
 
@@ -1099,7 +1216,8 @@ public sealed class TweakTests : IDisposable
         Assert.True(Entry("mac.finder.show-status-bar") is { State: TweakState.Unknown, CanApply: false });
         Assert.Contains("Eigener Wert", Entry("mac.dock.minimize-scale").Reason, StringComparison.Ordinal);
         Assert.Equal(TweakState.NotAvailable, Entry("mac.privacy.save-local-not-icloud").State); // no iCloud Drive
-        Assert.Equal(TweakState.Default, Entry("mac.privacy.siri-dictation-sharing-off").State);
+        // never asked: Apple shares nothing without consent – the standard; the tweak records the "no" explicitly (what CIS and the STIG check)
+        Assert.True(Entry("mac.privacy.siri-dictation-sharing-off") is { State: TweakState.Default, CanApply: true, CanReset: false });
         Assert.Equal(TweakState.Default, Entry("mac.screenshot.location-pictures").State);
         var plan = await TweakService.PlanAsync(["mac.screenshot.location-pictures", "mac.dock.hide-recents"], TweakSide.Applied);
         Assert.Equal("\"/Users/anna/Pictures\"", Assert.Single(plan.Steps).After);
@@ -1110,7 +1228,13 @@ public sealed class TweakTests : IDisposable
         UseMac("27.1");
         var macOs27 = await TweakService.ListAsync();
         Assert.Equal("Gibt es ab macOS 27 Golden Gate so nicht mehr.", macOs27.Entries.Single(entry => entry.Id == "mac.privacy.siri-dictation-sharing-off").Reason);
-        Assert.DoesNotContain(macOs27.Entries, entry => entry.Untested);
+        // checked for 27 only where Apple's guide for 27 documents the same switch – the keys only the community documents are "nicht geprüft" there
+        Assert.Equal(["mac.dock.autohide-fast", "mac.finder.no-ds-store-network", "mac.finder.posix-path-in-title", "mac.finder.show-hidden-files",
+                         "mac.screenshot.format-jpg", "mac.screenshot.no-shadow", "mac.system.expand-save-panel", "mac.system.press-and-hold-off"],
+            macOs27.Entries.Where(entry => entry.Untested).Select(entry => entry.Id).Order(StringComparer.Ordinal));
+        Assert.Contains("Für macOS 27 Golden Gate nicht geprüft.", macOs27.Entries.Single(entry => entry.Id == "mac.finder.posix-path-in-title").Reason, StringComparison.Ordinal);
+        Assert.True(macOs27.Entries.Single(entry => entry.Id == "mac.finder.show-path-bar") is { Untested: false, IsRecommended: true });
+        Assert.False(macOs27.Entries.Single(entry => entry.Id == "mac.finder.no-ds-store-network").IsRecommended);
         UseMac("28.0");
         var newer = (await TweakService.ListAsync()).Entries.Single(entry => entry.Id == "mac.finder.show-path-bar");
         Assert.True(newer is { Untested: true, IsRecommended: false, State: TweakState.Default });
@@ -1121,6 +1245,17 @@ public sealed class TweakTests : IDisposable
         // the screenshots' folder must be a real folder in the home folder
         UseMac(pictures: false);
         Assert.Equal(TweakState.NotAvailable, (await TweakService.GetAsync("mac.screenshot.location-pictures")).State);
+
+        // Siri: 1 is the person's consent – their own choice, never called "Standard"; 2 is the "no" the tweak writes
+        const string siri = "mac.privacy.siri-dictation-sharing-off";
+        var assistant = UseMac();
+        assistant.Seed("com.apple.assistant.support", "Siri Data Sharing Opt-In Status", PreferenceValue.Int(1));
+        var agreed = await TweakService.GetAsync(siri);
+        Assert.True(agreed is { State: TweakState.Unknown, CanApply: true, IsChanged: true });
+        Assert.Contains("Eigener Wert", agreed.Reason, StringComparison.Ordinal);
+        await TweakService.ApplyAsync([siri]);
+        Assert.True(PreferenceValue.SameData(PreferenceValue.Int(2), assistant.Get("com.apple.assistant.support", "Siri Data Sharing Opt-In Status")));
+        Assert.Equal(TweakState.Applied, (await TweakService.GetAsync(siri)).State);
     }
 
     [Fact]
@@ -1331,6 +1466,71 @@ public sealed class TweakTests : IDisposable
         await laptop.SyncAsync();
         var future = Assert.Single(await TweakService.OffersAsync());
         Assert.Equal(("BÜRO", 1), (future.DeviceName, future.UnknownHere));
+    }
+
+    [Fact]
+    public async Task The_tweak_set_follows_the_machine_through_a_rename_and_the_row_of_an_older_version_goes()
+    {
+        const string machineGuid = "6f1c2a9e-3b7d-4c55-9a0e-2d4b8f7c1e33";
+        Registry.Seed(@"HKLM\SOFTWARE\Microsoft\Cryptography", RegistryValue.String("MachineGuid", machineGuid));
+        var machine = Machine.Current;
+        // an older version wrote this device's row under its name
+        var older = TweakService.DeviceSetId(OsPlatform.Windows, Machine.ComputerName);
+        var now = AppClock.Stamp();
+        CleanerStore.Save(new TweakSet { Id = older, DeviceName = Machine.ComputerName, Platform = OsPlatform.Windows, Applied = ["win.explorer.hidden-files"], CreateDate = now, UpdateDate = now });
+        Registry.Seed(Advanced, RegistryValue.DWord("HideFileExt", 1));
+
+        await TweakService.ApplyAsync(["win.explorer.file-extensions"]);
+
+        // the row's id comes from the machine (only its hash leaves the device); the older row goes with its tombstone, never an offer of itself
+        var own = TweakService.ThisDeviceSetId;
+        Assert.Equal(TweakService.MachineSetId(OsPlatform.Windows, machineGuid), own);
+        Assert.Null(CleanerStore.Find<TweakSet>(older));
+        Assert.True(CleanerStore.StateOf(EntityKind.TweakSet, older) is { IsDeleted: true });
+        Assert.Equal(["win.explorer.file-extensions"], CleanerStore.Find<TweakSet>(own)!.Applied);
+        Assert.Empty(await TweakService.OffersAsync());
+
+        // renamed: the same row with its new name – the old name is never offered to this computer or any other
+        Machine.Use(machine with { ComputerName = "ANNA-NEU" });
+        Assert.Equal(own, TweakService.ThisDeviceSetId);
+        await TweakService.ResetAsync(["win.explorer.file-extensions"]);
+        var row = Assert.Single(CleanerStore.Load<TweakSet>());
+        Assert.Equal((own, "ANNA-NEU"), (row.Id, row.DeviceName));
+        Assert.Empty(row.Applied);
+        Assert.Empty(await TweakService.OffersAsync());
+
+        // a machine whose id cannot be read keeps the row of its name
+        UseWindows();
+        Assert.Equal(TweakService.DeviceSetId(OsPlatform.Windows, Machine.ComputerName), TweakService.ThisDeviceSetId);
+    }
+
+    [Fact]
+    public void On_macOS_the_helper_never_runs_the_way_back_of_a_preference()
+    {
+        var defaults = UseMac();
+        var session = BackupService.BeginRun(new RunStart(RunKind.Tweak));
+        var forged = new RunItem
+        {
+            Kind = RunItemKind.Preference,
+            CleanerId = "tweak.mac.finder.search-current-folder",
+            Location = "com.apple.finder › FXDefaultSearchScope",
+            Outcome = RunItemOutcome.Removed,
+            Revertible = true,
+            Data = JsonSerializer.Serialize(new PreferenceItemData { Domain = "com.apple.finder", Key = "FXDefaultSearchScope", Before = PreferenceValue.String("forged value") }, CleanerStore.Json),
+        };
+        var job = ElevationService.CreateJob(session, [new JobOperation { Kind = JobOperationKind.Restore, Items = [forged] }]);
+
+        // a forged job of the helper: a preference never needs administrator rights – as root, defaults would write root's own settings
+        Files.IsElevated = true;
+        var result = ElevationService.Execute(job);
+        Files.IsElevated = false;
+        session.Complete();
+
+        var item = Assert.Single(result.Items);
+        Assert.True(item is { Outcome: RunItemOutcome.RestoreFailed });
+        Assert.Contains("keine Administratorrechte", item.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Commands.Calls, call => call.Program == "defaults" || call.Arguments.Contains("FXDefaultSearchScope"));
+        Assert.False(defaults.Has("com.apple.finder", "FXDefaultSearchScope"));
     }
 
     // ---- The demo computers and the page's query --------------------------------------------------------------------------

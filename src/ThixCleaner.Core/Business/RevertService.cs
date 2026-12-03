@@ -177,6 +177,12 @@ public static class RevertService
             {
                 outcome = RestoreRegistry(item.CleanerId, data, elevated);
             }
+            else if (elevated && HandlerOf(item.Kind) is not null)
+            {
+                // a feature's own way back (a login item, a preference of macOS) never needs administrator rights: the helper never runs it – as root
+                // it would act on root's own settings with a value a forged job names
+                outcome = new Outcome("Das stellt der Hilfsprozess nicht wieder her – es braucht keine Administratorrechte.");
+            }
             else if (HandlerOf(item.Kind) is { } handler)
             {
                 // a feature's value changed since is final, like the registry's
@@ -425,24 +431,50 @@ public static class RevertService
     }
 
     /// <summary>
-    /// A registry item back (<see cref="WriteRegistryBack"/>). The helper puts back at a place that is its own only because of a tweak exactly what the
-    /// catalog's tweak changed (<see cref="ElevationService.AllowsRestore"/>). A write Windows refuses below HKCU is a value it protects from programs:
-    /// administrator rights would not help (the helper never writes HKCU), so it is never escalated.
+    /// A registry item back (<see cref="WriteRegistryBack"/>). With administrator rights – the helper, or the app run as administrator – an item below
+    /// HKLM goes back only when <see cref="ElevationService.AllowsRestore"/> says so: at a place of a feature only that feature's change an elevated
+    /// ThixCleaner made and recorded (its receipt, <see cref="HelperReceipts"/>), at a place that is the helper's only because of a tweak exactly what
+    /// the catalog's tweak changed. A write Windows refuses below HKCU is a value it protects from programs: administrator rights would not help (the
+    /// helper never writes HKCU), so it is never escalated.
     /// </summary>
     private static Outcome RestoreRegistry(string cleanerId, RegistryItemData data, bool elevated)
     {
-        if (elevated && !ElevationService.AllowsRestore(cleanerId, data))
+        var asAdministrator = (elevated || Machine.IsElevated) && IsMachineKey(data.Key);
+        if (asAdministrator && !ElevationService.AllowsRestore(cleanerId, data))
         {
-            return new Outcome($"„{data.Key}“ wird so nicht zurückgeschrieben.");
+            return new Outcome(ElevationService.IsFeaturePlace(data.Key)
+                ? $"„{data.Key}“ wird mit Administratorrechten nur zurückgeschrieben, was ThixCleaner dort selbst geändert hat – dafür fehlt der " +
+                  "Beleg (etwa bei einem Lauf einer älteren Version). Der Wert davor steht in registry.reg der Sicherung."
+                : $"„{data.Key}“ wird so nicht zurückgeschrieben.");
         }
 
+        Outcome outcome;
         try
         {
-            return WriteRegistryBack(data, elevated);
+            outcome = WriteRegistryBack(data, elevated);
         }
         catch (Exception exception) when ((exception is UnauthorizedAccessException or System.Security.SecurityException) && IsUserKey(data.Key))
         {
             return new Outcome(ProtectedByWindows);
+        }
+
+        if (asAdministrator && outcome.Failure is null && ElevationService.IsFeaturePlace(data.Key))
+        {
+            HelperReceipts.Forget(data);
+        }
+
+        return outcome;
+    }
+
+    private static bool IsMachineKey(string key)
+    {
+        try
+        {
+            return RegistryPath.Hive(key) == "HKLM";
+        }
+        catch (ArgumentException)
+        {
+            return false;
         }
     }
 

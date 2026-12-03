@@ -308,7 +308,7 @@ internal static partial class Texts
         }
 
         var first = result.Items.First(item => item.Outcome == RunItemOutcome.RestoreFailed);
-        return $"{Ui.FormatCount(restored)} wiederhergestellt, {Ui.FormatCount(result.Failed)} nicht – zum Beispiel „{NameOf(first).Name}“: {first.Message} " +
+        return $"{Ui.FormatCount(restored)} wiederhergestellt, {Ui.FormatCount(result.Failed)} nicht – zum Beispiel {Core.Infrastructure.GermanText.Quoted(NameOf(first).Name)}: {first.Message} " +
                "Die Elemente zeigen, was mit jedem geschah.";
     }
 

@@ -51,7 +51,10 @@ public static partial class TweakService
         if (present && now is null)
         {
             // an array, a date, data …: never changed by a tweak
-            return new TweakChangeState(change, ChangeSide.Unreadable, "anderer Typ", null, null);
+            return new TweakChangeState(change, ChangeSide.Unreadable, "anderer Typ", null, null)
+            {
+                Problem = $"„{change.Name}“ hat einen anderen Typ – ThixCleaner ändert diesen Wert nicht.",
+            };
         }
 
         var appliedValue = AppliedValueOf(change);
@@ -115,28 +118,46 @@ public static partial class TweakService
         return state.Preference is null ? null : new Target(tweak, state, TargetAction.DeletePreference, state.Now, "nicht gesetzt", false, bytes);
     }
 
+    /// <summary>
+    /// Every key of the run: the backup is decided as for a registry value (<see cref="RunSession.DecideBackup"/>: the mode, the limit and the drive of
+    /// the backup, the person's "Ohne Sicherung fortfahren", RequireBackup) – what the confirmation said is what the run does.
+    /// </summary>
     private static async Task ApplyPreferencesAsync(RunSession session, IReadOnlyList<Target> targets, TweakSide side, CancellationToken cancellationToken)
     {
-        var keep = AccessGuard.EffectiveBackupMode != BackupMode.None;
         foreach (var target in targets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            session.Record(await ChangePreferenceAsync(target, side, keep, cancellationToken).ConfigureAwait(false));
+            var (keep, skip) = session.DecideBackup(target.Bytes);
+            if (skip is not null)
+            {
+                session.Record(NewItem(target) with { Outcome = RunItemOutcome.Skipped, Message = skip });
+                continue;
+            }
+
+            var item = await ChangePreferenceAsync(session, target, side, keep, cancellationToken).ConfigureAwait(false);
+            if (keep && item.Outcome != RunItemOutcome.Removed)
+            {
+                session.RefundBackup(target.Bytes);
+            }
+
+            session.Record(item);
         }
     }
 
+    private static RunItem NewItem(Target target) => new()
+    {
+        Kind = RunItemKind.Preference,
+        CleanerId = target.Tweak.CleanerId,
+        Location = $"{target.State.Change.Place} › {target.State.Change.Name}",
+        SyncState = SyncState.LocalOnly,
+    };
+
     /// <summary>One key: read before, write or delete, read back – the item says what it is now.</summary>
-    private static async Task<RunItem> ChangePreferenceAsync(Target target, TweakSide side, bool keep, CancellationToken cancellationToken)
+    private static async Task<RunItem> ChangePreferenceAsync(RunSession session, Target target, TweakSide side, bool keep, CancellationToken cancellationToken)
     {
         var domain = target.State.Change.Place;
         var key = target.State.Change.Name;
-        var item = new RunItem
-        {
-            Kind = RunItemKind.Preference,
-            CleanerId = target.Tweak.CleanerId,
-            Location = $"{domain} › {key}",
-            SyncState = SyncState.LocalOnly,
-        };
+        var item = NewItem(target);
         var before = await MacDefaults.ExportAsync(domain, cancellationToken).ConfigureAwait(false);
         if (before is null)
         {
@@ -170,20 +191,20 @@ public static partial class TweakService
         {
             // defaults wrote and then could not be asked: the change is recorded as written – the way back still writes nothing over a newer value
             return result.Succeeded
-                ? Done(item, target, side, keep, Data(written), " (nicht bestätigt: macOS ließ sich danach nicht fragen)")
+                ? Done(session, item, target, side, keep, Data(written), " (nicht bestätigt: macOS ließ sich danach nicht fragen)")
                 : item with { Outcome = RunItemOutcome.Failed, Message = $"Fehlgeschlagen: {result.Message}" };
         }
 
         var nowPresent = after.TryGetValue(key, out var now);
         if (written is not null ? PreferenceValue.SameData(now, written) : !nowPresent)
         {
-            return Done(item, target, side, keep, Data(now), "");
+            return Done(session, item, target, side, keep, Data(now), "");
         }
 
         if (!(nowPresent && now is null) && !PreferenceValue.SameData(now, old))
         {
             // the key changed, but not to the target: it is recorded as it is now, so the way back can still put the old value back
-            return Done(item, target, side, keep, Data(now), $" (macOS hat einen anderen Wert gespeichert: {PreferenceText(now)})");
+            return Done(session, item, target, side, keep, Data(now), $" (macOS hat einen anderen Wert gespeichert: {PreferenceText(now)})");
         }
 
         var problem = result.Succeeded ? $"macOS hat den Wert nicht übernommen (jetzt: {PreferenceText(now)})." : $"Fehlgeschlagen: {result.Message}";
@@ -191,10 +212,10 @@ public static partial class TweakService
     }
 
     /// <summary>A key that changed: the item with the way it went, the backup (or none) and when it shows; <paramref name="note"/> after the verb.</summary>
-    private static RunItem Done(RunItem item, Target target, TweakSide side, bool keep, string data, string note)
+    private static RunItem Done(RunSession session, RunItem item, Target target, TweakSide side, bool keep, string data, string note)
     {
         var verb = (side == TweakSide.Applied ? "Angewendet" : "Auf Standard gesetzt") + note;
-        var backup = keep ? " – der Wert davor steht im Verlauf." : " – ohne Sicherung (Einstellung „Nichts sichern“); „Auf Standard zurücksetzen“ bleibt möglich.";
+        var backup = BackupNote(session, keep, side);
         var effect = EffectSentence(target.Tweak.Effect);
         return item with
         {

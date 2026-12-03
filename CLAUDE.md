@@ -69,7 +69,9 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   overwritten, a key deleted in part stays revertible, other names of keys and the policies never changed; the kinds .NET cannot read raw
   into the snapshot, `hex(n)` in registry.reg and back, a key with a value that cannot be read never removed, such a value never removed,
   written over or written back over), the elevated job file (only
-  the catalog's admin rules, fixed commands and the features' registry places; a helper without its result still counts what it did; on
+  the catalog's admin rules, fixed commands and the features' registry places, each only with its feature's cleaner id; with administrator
+  rights – the helper or the app run as administrator – only a change an elevated ThixCleaner made there goes back there, its receipt in
+  `HKLM\SOFTWARE\ThixCleaner\Receipts`: a forged Run / RunOnce value, a forged "created key" refused; a helper without its result still counts what it did; on
   macOS it gives back only the folders it made, the deepest first), an interrupted run (a folder removed half way is in the run and comes back), empty folders
   into the backup and back, rules remove only the folders they emptied, file age from creation and write time, a folder put back in part,
   decomposed umlauts of a Mac, an app removed whole or not at all), `OwnershipTests` (the owners of macOS: the helper's record next to the item,
@@ -136,25 +138,33 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   removal → backup → revert, a changed file or one without its other copy stays, a macOS package never entered, the same folder under two
   names is one folder and a file is never its own other copy, both demo computers, the page; a copy that needs administrator rights comes back
   through the helper after the question of Verlauf), `TweakTests` (exactly the vetted tweaks, a
-  standard for every change, nothing SafetyGuard protects or that lowers security, German texts; the states and their precedence; apply /
+  standard for every change, nothing SafetyGuard protects or that lowers security, German texts, the community-only ones "Wirkung nicht
+  garantiert", 11 recommended on Windows; the states and their precedence – a value of another type (REG_BINARY for a DWORD, a DWORD for a text)
+  and flags that are no number never written, either way, with their reason; apply /
   Standard as one run and back through Verlauf – keys a tweak made go again in any order, a value written since never overwritten, the exact
-  type of a macOS value; BackupMode None and RequireBackup; DisableTweaks – a run of "Standard" never goes back under it, an unreadable policy
+  type of a macOS value; the feedback frequency – Microsoft's "Nie" (0 / 0) applied too, "Standard" removes both values; BackupMode None and
+  RequireBackup; a full drive of the backup named by every item (never "Nichts sichern"), the other way named by side, the Mac deciding its
+  backup like the registry; DisableTweaks – a run of "Standard" never goes back under it, an unreadable policy
   file of macOS sets it –; forged ids and plans, managed tweaks; HKLM through the in-process helper and its allow-list with a test catalog, a
   forged job and a forged Restore refused (`AllowsElevatedRestore`), a protected HKCU key never escalated, also on the way back; Windows' own
   2 of "Personalisierte Angebote" as standard; a tweak applied in part and the summary in values; a BusinessException of BeginRun /
   BeginRevert passed on (RequireBackup; RunBusyException while another holder has the lock of the data folder – apply, Standard and the way
   back of the page, Verlauf and the tray refused, nothing changed, no run, no lock of ours left); a cancelled run completed as Abgebrochen and
-  revertible, an unexpected error completed with errors – no run in progress, no lock; every way back (Verlauf's items, the tray's as the user)
-  writes this device's tweak set again; the restarts – only this session's Explorer, refused when elevated –; macOS: a write not confirmed or kept at another
-  value still recorded and revertible, unreadable managed preferences count as managed, a domain that does not exist answered either way, the
-  Desktop of the Screenshot app as standard; two computers sharing their tweak sets against FakeCloud; both demo computers) + `TweakUiTests`
+  revertible, an unexpected error completed with errors – no run in progress, no lock, the tweak set written either way; every way back
+  (Verlauf's items, the tray's as the user) writes this device's tweak set again; the restarts – only this session's Explorer, refused when
+  elevated –; macOS: a write not confirmed or kept at another value still recorded and revertible, unreadable managed preferences count as
+  managed, a domain that does not exist answered either way, the Desktop of the Screenshot app as standard, Siri's 1 (consent) the person's own
+  value, `VerifiedThrough` 27 only where Apple's guide documents the switch, the helper never runs a preference's way back; two computers
+  sharing their tweak sets against FakeCloud; the set's id from the MachineGuid through a rename, the row of an older version gone; both demo
+  computers) + `TweakUiTests`
   (the page on both demo computers: the menu entry after Autostart, the toolbar above the table grouped by area, filter / search / area /
-  order, the states and hints – "Admin" only for HKLM –, the choice never managed, the confirmation sheet with the exact values (each key once,
+  order, the states and hints – "Admin" only for HKLM –, at the smallest window's width every name and badge whole (the hints under the name,
+  the column "Hinweise" left out), the choice never managed, the confirmation sheet with the exact values (each key once,
   every value name whole, the notes naming their tweaks) and "Abbrechen", at the smallest window's width with many notes, the run with its
   result (a restart only on a click, at its note in the card, the card updated after it; a tweak applied in part), the way back; the table
   keeps its height in a short window; a BusinessException of BeginRun and DisableTweaks set meanwhile shown with no run, RunBusyException as a
   note (warning) with the choice kept, and the result card's "Rückgängig machen" waiting the same way; DisableTweaks only shows (no check box
-  column); the detail with its tabs, facts and buttons; the offer of another device; a run of tweaks in Verlauf – "Geändert", the value names,
+  column); the detail with its tabs, facts and buttons; the offer of another device; a run of tweaks in Verlauf – "Geändert" with its icon, the value names,
   no sizes, its own restart rule – and back; the tray's "Letzten Lauf rückgängig machen" of a run of tweaks after the question of Verlauf,
   the tweak set at once).
   `ReadOnlyEndToEndTests` is **opt-in** (`THIXCLEANER_E2E_READONLY=1`, Windows; without it the test returns at once): the read-only
@@ -248,7 +258,9 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          TweakCategory, TweakEffect, TweakState, ChangeSide, TweakEntry, TweakChangeState, TweakList, TweakQuery, TweakSide,
                          TweakStep, TweakSkip, TweakPlan, TweakResult, TweakHistoryEntry, TweakSet (synced "tweaks"), TweakOffer,
                          PreferenceItemData)
-  Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService,
+  Business/              SafetyGuard (+ RemovalRules), AccessGuard, BackupService + RunSession (the golden rule), RevertService, ElevationService
+                         (+ FeaturePlaces: which feature's cleaner id changes which HKLM place; HelperReceipts: what an elevated ThixCleaner changed
+                         at those places, in HKLM\SOFTWARE\ThixCleaner\Receipts – only that goes back there with administrator rights),
                          MacOwnership (+ RestoreTrace: the owners of macOS through the backup and back), MacPackages,
                          FileRules, HistoryService, HistoryActions (the protocol as lines with the errors marked, "Protokoll exportieren…" through
                          Machine.Files and never into a protected tree, "Alle Sicherungen löschen"), ProfileService, ExclusionService,
@@ -295,9 +307,11 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          AllowsElevated + AllowsElevatedRestore: the elevated helper's allow-list from the compiled catalog), TweakService
                          (RevertRefusal: the guard of DisableTweaks for a run of "Standard", RevertService.RegisterGuard; + .State: the states and their
                          precedence, the targets; .Windows: the registry through RunSession, HKLM as one elevated job, a refused HKCU write never
-                         escalated, Polish: name, no bytes, CreatedKeys of the tweak on each of its values; .Mac: defaults read / write / delete /
-                         read back, items of kind Preference, the way back, the guard and the follow-up registered by a module initializer; .Sync:
-                         ThisDeviceSetId, Offers, HideOffer, PlanOfferAsync, RememberThisDeviceAsync – the follow-up of every revert of a run of
+                         escalated, a value of another type never written, Polish: name, no bytes, the real reason of a change without a backup,
+                         CreatedKeys of the tweak on each of its values; .Mac: defaults read / write / delete / read back, the backup decided like a
+                         registry value's (RunSession.DecideBackup), items of kind Preference, the way back, the guard and the follow-up registered
+                         by a module initializer; .Sync: ThisDeviceSetId (from MachineGuid / IOPlatformUUID, else the computer's name; the row an
+                         older version wrote under the name goes), Offers, HideOffer, PlanOfferAsync, RememberThisDeviceAsync – the follow-up of every revert of a run of
                          tweaks, never throws; ListAsync, Query, PlanAsync, ApplyAsync (nothing fails between BeginRun and its guard: a cancelled
                          run completes as Abgebrochen, any other error through Abort), ResetAsync, RevertAsync = RunRevert.AllAsync, HistoryOf,
                          RestartAsync),
@@ -308,7 +322,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          Keychain), CloudClient, ProcessRunner, AppPaths (data, cleaner.db, settings.json, backups/, updates/, logs/), AppInfo
                          (version, channel, CloudAppId), AppClock, Log, ProblemReports (+ the log of the command line, never shown by the window),
                          RunLock (running.lock: a run alive in another process), WorkLock (work.lock of the data folder: one run or revert at a
-                         time across every ThixCleaner process – BeginRun / BeginRevert take it, Prune and deleting backups too)
+                         time across every ThixCleaner process – BeginRun / BeginRevert take it, Prune and deleting backups too); GermanText.Quoted
+                         (a name in „…“, its own quotes nested as ‚…‘)
   Platform/              FileSystemActions, WindowActivation, Windows/ShellLink (+ .Read: ReadTarget), Windows/RedirectionGuard (the helper),
                          Windows/PackageResources ("ms-resource:" names of packaged apps), Mac/ObjC, Mac/MacTrash, Mac/MacOwner (lstat and access
                          of macOS), Mac/MacVerifiedPaths (the helper's descriptors: folders opened from the root with O_NOFOLLOW and checked by
@@ -486,6 +501,13 @@ revert of a feature's runs: the tweak set), `Scenes()` of every page in its own 
   `RecordCommand` and `Skip` outside its `Abort` guard – an exception there (unlikely: the key was readable when the program was listed) would
   leave the run active with its lock until the process ends.
 - **Taste:** with BackupMode None the protocol line can still name the drive's room.
+- **Receipts of administrator changes** (`HelperReceipts`, DESIGN.md › Elevation): with administrator rights only a change an elevated
+  ThixCleaner made at the features' HKLM places goes back there. A run made before the receipts has none: its HKLM items there do not come
+  back through the helper any more (their values are in the backup's registry.reg; a backup lasts at most 90 days). The key
+  `HKLM\SOFTWARE\ThixCleaner\Receipts` stays after an uninstall (the per-user setup cannot remove it). Still open on the same path: a forged
+  job may still *remove* values and keys at the features' places with their own cleaner ids (after the person confirms the prompt of
+  ThixCleaner) – a removal is journaled and comes back, but a forged job could remove, say, a Run entry of a security program; and the
+  receipts live in the real HKLM only on Windows (nothing of it was written on this computer; tested in memory).
 - **Tweaks:** built and tested in memory and on both demo computers (core and page). Not in the catalog although vetted,
   because SafetyGuard never lets a feature write a Policies key or HKU: the web search of Start (DisableSearchBoxSuggestions), only required
   diagnostic data (AllowTelemetry), the activity history. The macOS `defaults` path (export of NSGlobalDomain, cfprefsd, the managed
@@ -498,3 +520,13 @@ revert of a feature's runs: the tweak set), `Scenes()` of every page in its own 
   tab "Verlauf" of a tweak is empty in the pictures. The menu has eleven sections now: Profile has no Ctrl/Cmd key (0 is Verlauf). The result
   card's "Rückgängig machen" of an HKLM tweak (none in the vetted catalog) gives the lock back between the part as the user and the helper's
   part, like every result page (the lock of runs and reverts above).
+  From the catalog review (3.12.2026), still to try or to watch: on a real Mac how `defaults write -float 0.2` reads back (as a 32-bit float
+  it reads 0.2000000029…; `PreferenceValue.SameMeaning` takes numbers within 1e-6 of each other as the same since, so "Dock ohne
+  Verzögerung" still shows its standard after macos-defaults.com's own "back to default" command); whether UCPD's plain "Taskbar" rule also covers TaskbarAl or
+  TaskbarDeveloperSettings (only a write would tell – a refused write stays a skipped item); when a raw write of Start_IrisRecommendations
+  takes effect (the catalog says after an Explorer restart; sources differ); whether the second class of the classic context menu
+  (KB5132061, November 2026) keeps working – it carries "Wirkung nicht garantiert", as do the startup delay and the language list. The Siri
+  tweak recommends writing the explicit "no" (2) also where the key is not set – CIS and the STIG check for 2 –, while "nicht gesetzt" is its
+  standard (Apple shares nothing without consent). The id of the tweak set falls back to the computer's name where MachineGuid or
+  IOPlatformUUID cannot be read (then a renamed computer still leaves its old row as an offer); cloned Windows installations that were not
+  generalized share a MachineGuid and so one row; `ioreg` has not run on a real Mac.

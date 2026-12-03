@@ -299,6 +299,55 @@ public sealed class TweakUiTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task At_the_width_of_the_smallest_window_every_tweak_keeps_its_name_and_every_badge_its_word()
+    {
+        static double Natural(TextBlock text)
+        {
+            var copy = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontWeight = text.FontWeight, FontFamily = text.FontFamily };
+            copy.Measure(Avalonia.Size.Infinity);
+            return copy.DesiredSize.Width;
+        }
+
+        foreach (var (platform, search) in new[] { (OsPlatform.MacOS, "Fenstertitel"), (OsPlatform.MacOS, ""), (OsPlatform.Windows, "") })
+        {
+            // the page at the width of the smallest window (900 px less the menu), tall enough for many rows
+            var (page, window) = await OpenAsync(platform, 652, 1600);
+            page.Toolbar.Search.Text = search;
+            PageDriver.Settle(window);
+            Assert.True(page.Table.IsColumnHidden(2)); // "Hinweise": its marks stand under the name
+
+            var cells = page.Table.GetVisualDescendants().OfType<WrapPanel>().Where(panel => panel.Children.FirstOrDefault() is TextBlock).ToList();
+            Assert.NotEmpty(cells);
+            foreach (var cell in cells)
+            {
+                // the name keeps the line: never cut to a few letters (a long one ends in "…" at the column's width)
+                var name = (TextBlock)cell.Children[0];
+                Assert.True(name.Bounds.Width >= Math.Min(Natural(name), 100) - 0.5, $"„{name.Text}“ is {name.Bounds.Width} px wide");
+                foreach (var text in cell.Children.Skip(1).SelectMany(badge => badge.GetVisualDescendants().OfType<TextBlock>()))
+                {
+                    // a badge keeps its whole word and stays in the cell (under the name when the line is full)
+                    Assert.True(text.Bounds.Width >= Natural(text) - 0.5,
+                        $"the badge „{text.Text}“ of „{name.Text}“ is {text.Bounds.Width} px wide, its word {Natural(text)} px, the cell {cell.Bounds.Width} px");
+                    var right = Avalonia.VisualExtensions.TranslatePoint(text, new Avalonia.Point(text.Bounds.Width, 0), cell)!.Value.X;
+                    Assert.True(right <= cell.Bounds.Width + 0.5, $"the badge „{text.Text}“ of „{name.Text}“ ends at {right} px of {cell.Bounds.Width}");
+                }
+            }
+
+            if (search.Length > 0)
+            {
+                PageDriver.Save(window, "tweaks-smallest-badges");
+            }
+
+            window.Close();
+        }
+
+        // a window of normal size has the column again
+        var (wide, wideWindow) = await OpenAsync(OsPlatform.MacOS);
+        Assert.False(wide.Table.IsColumnHidden(2));
+        wideWindow.Close();
+    }
+
+    [AvaloniaFact]
     public async Task In_a_short_window_the_table_keeps_its_height_and_the_page_scrolls()
     {
         // the page at the width and below the height of the smallest window: the table never shrinks to a slit
@@ -644,7 +693,7 @@ public sealed class TweakUiTests : IDisposable
         Assert.Equal([@"HKCU\…\CurrentVersion\AdvertisingInfo › Enabled", @"HKCU\…\Store\AdvertisingInfo › Value"], advertising.Order());
 
         // a run of values has no sizes: what it changed, counted, and no "0 B" anywhere
-        Assert.Equal(("Geändert", "3 Werte"), (detail.RemovedTile.Label, detail.RemovedTile.Value));
+        Assert.Equal(("Geändert", "3 Werte", "sliders"), (detail.RemovedTile.Label, detail.RemovedTile.Value, detail.RemovedTile.Icon)); // no broom
         Assert.DoesNotContain("0 B", Texts.BackupLine(applied.Run), StringComparison.Ordinal);
         Assert.DoesNotContain("0 B", detail.Facts.ValueOf("Sicherung"), StringComparison.Ordinal);
         Assert.Equal("–", Texts.RemovedOf(applied.Run));

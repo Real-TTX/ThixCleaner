@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using MatDesktop;
 using ThixCleaner.Controls;
 using ThixCleaner.Core.Business;
@@ -31,6 +32,9 @@ public sealed class TweaksPage : UserControl, IPage
 
     /// <summary>The least height of the table: in a shorter window the page scrolls, the table never shrinks to a slit.</summary>
     public const double MinTableHeight = 220;
+
+    /// <summary>Below this width of the table the column "Hinweise" is left out and its marks go under the name (the smallest window: about 650 px).</summary>
+    public const double CompactWidth = 820;
 
     public const string FilteredOutText = "Kein Tweak passt zur Suche oder zum Filter.";
 
@@ -93,6 +97,7 @@ public sealed class TweaksPage : UserControl, IPage
     private (string Id, string? Tab)? _wanted;
     private int _shown;
     private bool _busy;
+    private bool _compact;
 
     public TweaksPage()
     {
@@ -111,7 +116,7 @@ public sealed class TweaksPage : UserControl, IPage
         _table = new DataTable(
         [
             new TableColumn("", new GridLength(34), row => CheckOf((TweakEntry)row)),
-            new TableColumn("Tweak", new GridLength(1, GridUnitType.Star), row => NameCell((TweakEntry)row)),
+            new TableColumn("Tweak", new GridLength(1, GridUnitType.Star), row => NameCell((TweakEntry)row, withHints: _compact)),
             new TableColumn("Hinweise", new GridLength(210), row => HintsCell((TweakEntry)row)),
             new TableColumn("Status", new GridLength(140), row => StateCell((TweakEntry)row)),
         ], "Tweaks")
@@ -125,6 +130,14 @@ public sealed class TweaksPage : UserControl, IPage
             EmptyText = FilteredOutText,
         };
         _table.List.SelectionMode = SelectionMode.Single;
+        // a narrow table (the smallest window) leaves the column "Hinweise" out: its marks go under the name with the badges
+        _table.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Width > 0 && (e.NewSize.Width < CompactWidth) != _compact)
+            {
+                Dispatcher.UIThread.Post(() => UseCompact(_table.Bounds.Width < CompactWidth));
+            }
+        };
         _table.SelectionChanged += (_, _) => UpdateButtons();
         _table.RowActivated += (_, row) =>
         {
@@ -599,7 +612,7 @@ public sealed class TweaksPage : UserControl, IPage
         var subtitle = run.BackupState == BackupState.Backed && run.BackupExpiresAt is { } expiry
             ? $"Jeder Wert davor liegt bis {Texts.Until(expiry)} in der Sicherung – „Rückgängig machen“ stellt ihn wieder her."
             : run.HasBackup ? Texts.BackupSentence(run)
-            : changed.Count > 0 ? "Ohne Sicherung – das lässt sich nicht im Verlauf rückgängig machen; „Auf Standard zurücksetzen“ bleibt möglich."
+            : changed.Count > 0 ? $"Ohne Sicherung – das lässt sich nicht im Verlauf rückgängig machen; {TweakService.OtherWayOf(result.Side)} bleibt möglich."
             : "Es wurde nichts geändert.";
         var content = new List<Control>();
         if (changed.Count > 0)
@@ -712,7 +725,7 @@ public sealed class TweaksPage : UserControl, IPage
             BackupState = BackupState.Backed,
             BackupExpiresAt = now.AddDays(SettingsService.Get().BackupRetentionDays),
             Outcome = RunOutcome.Completed,
-            Summary = tweaks.Count == 1 ? $"„{tweaks[0].Name}“ angewendet" : $"{Texts.Tweaks(tweaks.Count)} angewendet",
+            Summary = tweaks.Count == 1 ? $"{GermanText.Quoted(tweaks[0].Name)} angewendet" : $"{Texts.Tweaks(tweaks.Count)} angewendet",
         };
         var items = plan.Steps.Select(step => new RunItem
         {
@@ -724,7 +737,7 @@ public sealed class TweaksPage : UserControl, IPage
             Revertible = true,
             BackedUp = true,
         }).ToList();
-        ShowDone(new TweakResult(run, items, [.. plan.Effects.Order()]));
+        ShowDone(new TweakResult(run, items, [.. plan.Effects.Order()], plan.Side));
     }
 
     // ---- The list -------------------------------------------------------------------------------------------------------
@@ -1080,16 +1093,37 @@ public sealed class TweaksPage : UserControl, IPage
         });
     }
 
-    /// <summary>The name with its badges right after it and what it does under it (one line each, the whole in the tool tip).</summary>
-    private static Control NameCell(TweakEntry entry)
+    /// <summary>
+    /// The name with its badges right after it and what it does under it (the whole in the tool tip). The name comes first and keeps the line:
+    /// where the column is too narrow for the name and its badges (the smallest window), the badges go under it – a name is never cut to nothing and
+    /// a badge never loses its word.
+    /// </summary>
+    internal static StackPanel NameCell(TweakEntry entry, bool withHints = false)
     {
-        var cell = ReviewSteps.TwoLines(entry.Tweak.Name, entry.Tweak.Description);
-        // a badge is put in front of the name and docked right: the last one added stands next to the name
-        foreach (var badge in BadgesOf(entry).Reverse())
+        var name = new TextBlock
         {
-            DataTable.AddBadge(cell, badge);
+            Text = entry.Tweak.Name,
+            FontWeight = FontWeight.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var top = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 4, Children = { name } };
+        foreach (var badge in withHints ? BadgesOf(entry).Concat(HintsOf(entry)) : BadgesOf(entry))
+        {
+            badge.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(badge);
         }
 
+        var cell = new StackPanel { Spacing = 2, Children = { top } };
+        if (entry.Tweak.Description.Length > 0)
+        {
+            var line = new TextBlock { Text = entry.Tweak.Description, FontSize = MatTokens.Type.FsXs, TextTrimming = TextTrimming.CharacterEllipsis }.Themed("MatText.Muted");
+            line.TextWrapping = TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
+            cell.Children.Add(line);
+        }
+
+        ToolTip.SetTip(cell, $"{entry.Tweak.Name}\n{entry.Tweak.Description}");
         return cell;
     }
 
@@ -1097,17 +1131,39 @@ public sealed class TweaksPage : UserControl, IPage
     private static Control HintsCell(TweakEntry entry)
     {
         var hints = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        hints.Children.AddRange(HintsOf(entry));
+        return hints;
+    }
+
+    private static List<Control> HintsOf(TweakEntry entry)
+    {
+        var hints = new List<Control>();
         if (entry.Tweak.Effect != TweakEffect.Immediately)
         {
-            hints.Children.Add(Chips.Quiet(Texts.HintOf(entry.Tweak.Effect), Texts.IconOf(entry.Tweak.Effect), Texts.Of(entry.Tweak.Effect), "Mat.TextMuted"));
+            hints.Add(Chips.Quiet(Texts.HintOf(entry.Tweak.Effect), Texts.IconOf(entry.Tweak.Effect), Texts.Of(entry.Tweak.Effect), "Mat.TextMuted"));
         }
 
         if (entry.Tweak.RequiresAdmin)
         {
-            hints.Children.Add(Chips.Quiet("Admin", "shield", "Braucht Administratorrechte – Windows fragt beim Anwenden nach.", "Mat.TextMuted"));
+            hints.Add(Chips.Quiet("Admin", "shield", "Braucht Administratorrechte – Windows fragt beim Anwenden nach.", "Mat.TextMuted"));
         }
 
         return hints;
+    }
+
+    /// <summary>
+    /// Below <see cref="CompactWidth"/> (the smallest window) the column "Hinweise" is left out and its marks stand under the name with the badges –
+    /// the name and every badge keep their words; from that width on, the column is there again.
+    /// </summary>
+    private void UseCompact(bool compact)
+    {
+        if (compact == _compact)
+        {
+            return;
+        }
+
+        _compact = compact;
+        _table.SetColumnHidden(2, compact);
     }
 
     private static Control StateCell(TweakEntry entry)

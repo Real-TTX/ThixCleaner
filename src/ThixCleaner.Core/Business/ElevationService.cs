@@ -42,6 +42,21 @@ public static class ElevationService
         "Run", "RunOnce", "App Paths", "Uninstall", "SharedDLLs", @"Explorer\StartupApproved",
     ];
 
+    /// <summary>
+    /// Which feature changes which of those places (the cleaner id of its items): the startup manager the Run and RunOnce values and their
+    /// StartupApproved state, the registry fix each kind its own place, the programs the uninstall entries. A job or an item of another id
+    /// (a tweak's, a forged one) changes nothing there.
+    /// </summary>
+    private static readonly (string CleanerId, string[] Places)[] FeaturePlaces =
+    [
+        (StartupService.CleanerId, ["Run", "RunOnce", @"Explorer\StartupApproved"]),
+        (RegistryScanService.CleanerIdOf(RegistryIssueType.InvalidStartupEntry), ["Run"]),
+        (RegistryScanService.CleanerIdOf(RegistryIssueType.InvalidAppPath), ["App Paths"]),
+        (RegistryScanService.CleanerIdOf(RegistryIssueType.ObsoleteUninstallEntry), ["Uninstall"]),
+        (RegistryScanService.CleanerIdOf(RegistryIssueType.MissingSharedDll), ["SharedDLLs"]),
+        (ProgramService.EntryCleanerId, ["Uninstall"]),
+    ];
+
     /// <summary>Tests: the program the elevated run starts (default: this program).</summary>
     internal static string? ProgramPathForTests { get; set; }
 
@@ -266,32 +281,57 @@ public static class ElevationService
     }
 
     /// <summary>The places of the registry fix, the startup manager and the programs (the tweaks' places are the catalog's own).</summary>
-    private static bool IsFeatureRegistryKey(string normalized) =>
+    private static bool IsFeatureRegistryKey(string normalized) => PlacesOf(JobRegistryPlaces).Any(place => RegistryPath.IsAtOrInside(normalized, place));
+
+    /// <summary>Whether the key lies at a place of the registry fix, the startup manager or the programs (HKLM, both views).</summary>
+    internal static bool IsFeaturePlace(string key)
+    {
+        try
+        {
+            return IsFeatureRegistryKey(RegistryPath.Normalize(key));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether the feature of the cleaner id changes the registry at this key (<see cref="FeaturePlaces"/>).</summary>
+    private static bool IsPlaceOfFeature(string cleanerId, string normalized) =>
+        FeaturePlaces.Any(feature => feature.CleanerId.Equals(cleanerId, StringComparison.Ordinal)
+                                     && PlacesOf(feature.Places).Any(place => RegistryPath.IsAtOrInside(normalized, place)));
+
+    private static IEnumerable<string> PlacesOf(IEnumerable<string> places) =>
         new[] { @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion" }
-            .SelectMany(version => JobRegistryPlaces.Select(place => version + "\\" + place))
-            .Any(place => RegistryPath.IsAtOrInside(normalized, place));
+            .SelectMany(version => places.Select(place => version + "\\" + place));
 
     /// <summary>
-    /// A registry operation at a place that is the helper's only because of a tweak must be exactly what the catalog's tweak does
-    /// (<see cref="TweakCatalog.AllowsElevated"/>: the key, the value name, the data).
+    /// A registry operation of a job: at a place of a feature only with the cleaner id of that feature, at a place that is the helper's only because
+    /// of a tweak exactly what the catalog's tweak does (<see cref="TweakCatalog.AllowsElevated"/>: the key, the value name, the data).
     /// </summary>
-    private static void EnsureTweakOperation(JobOperation operation)
+    private static void EnsureOperationOfItsFeature(JobOperation operation)
     {
-        if (!IsFeatureRegistryKey(RegistryPath.Normalize(operation.Key)) && !TweakCatalog.AllowsElevated(operation))
+        var key = RegistryPath.Normalize(operation.Key);
+        if (IsFeatureRegistryKey(key) ? !IsPlaceOfFeature(operation.CleanerId, key) : !TweakCatalog.AllowsElevated(operation))
         {
             throw new BusinessException($"„{operation.Key}“ ändert der Hilfsprozess so nicht.");
         }
     }
 
     /// <summary>
-    /// A registry item the helper puts back at a place that is its own only because of a tweak must be exactly what the catalog's tweak changed
-    /// (<see cref="TweakCatalog.AllowsElevatedRestore"/>); the places of the features keep their own checks.
+    /// Whether a process with administrator rights (the helper, or a ThixCleaner that runs elevated) may put this registry item back below HKLM: at a
+    /// place of a feature only an item of that feature whose change an elevated ThixCleaner made and recorded (<see cref="HelperReceipts"/> – a job or
+    /// a journal a process of the user forged has no receipt, so no value or key of its own goes there as administrator), at a place that is the
+    /// helper's only because of a tweak exactly what the catalog's tweak changed (<see cref="TweakCatalog.AllowsElevatedRestore"/>). Nothing else.
     /// </summary>
     internal static bool AllowsRestore(string cleanerId, RegistryItemData data)
     {
         try
         {
-            return IsFeatureRegistryKey(RegistryPath.Normalize(data.Key)) || TweakCatalog.AllowsElevatedRestore(cleanerId, data);
+            var key = RegistryPath.Normalize(data.Key);
+            return IsFeatureRegistryKey(key)
+                ? IsPlaceOfFeature(cleanerId, key) && HelperReceipts.Holds(data)
+                : TweakCatalog.AllowsElevatedRestore(cleanerId, data);
         }
         catch (ArgumentException)
         {
@@ -325,12 +365,12 @@ public static class ElevationService
                 break;
             case JobOperationKind.RemoveRegistryValue:
                 EnsureJobRegistryKey(operation.Key);
-                EnsureTweakOperation(operation);
+                EnsureOperationOfItsFeature(operation);
                 session.RemoveRegistryValue(operation.Key, operation.ValueName, options);
                 break;
             case JobOperationKind.RemoveRegistryKey:
                 EnsureJobRegistryKey(operation.Key);
-                EnsureTweakOperation(operation);
+                EnsureOperationOfItsFeature(operation);
                 session.RemoveRegistryKey(operation.Key, options);
                 break;
             case JobOperationKind.SetRegistryValue:
@@ -342,6 +382,7 @@ public static class ElevationService
                 }
 
                 EnsureJobRegistryKey(operation.Key);
+                EnsureOperationOfItsFeature(operation);
                 session.SetRegistryValue(operation.Key, operation.Value ?? throw new BusinessException("Dem Auftrag fehlt der Wert."), options);
                 break;
             case JobOperationKind.RunCommand:

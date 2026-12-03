@@ -1,4 +1,5 @@
 using ThixCleaner.Core.Business;
+using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 
@@ -215,7 +216,7 @@ internal static partial class Texts
     public static string QuestionOf(TweakPlan plan)
     {
         var tweaks = plan.Tweaks;
-        var what = tweaks.Count == 1 ? $"„{tweaks[0].Name}“" : Tweaks(tweaks.Count);
+        var what = tweaks.Count == 1 ? GermanText.Quoted(tweaks[0].Name) : Tweaks(tweaks.Count);
         return plan.Side == TweakSide.Applied ? $"{what} anwenden?" : $"{what} auf Standard zurücksetzen?";
     }
 
@@ -223,7 +224,7 @@ internal static partial class Texts
     public static string NothingToDo(TweakPlan plan) => plan.Skipped.Count switch
     {
         0 => plan.Side == TweakSide.Applied ? "Schon so eingestellt – es gibt nichts anzuwenden." : "Steht schon auf Standard – es gibt nichts zurückzusetzen.",
-        1 => $"„{plan.Skipped[0].Tweak.Name}“: {plan.Skipped[0].Reason}",
-        _ => string.Join(" ", plan.Skipped.Select(skip => $"„{skip.Tweak.Name}“: {skip.Reason}")),
+        1 => $"{GermanText.Quoted(plan.Skipped[0].Tweak.Name)}: {plan.Skipped[0].Reason}",
+        _ => string.Join(" ", plan.Skipped.Select(skip => $"{GermanText.Quoted(skip.Tweak.Name)}: {skip.Reason}")),
     };
 }

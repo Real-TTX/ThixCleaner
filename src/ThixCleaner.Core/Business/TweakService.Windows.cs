@@ -30,6 +30,16 @@ public static partial class TweakService
             return new TweakChangeState(change, ChangeSide.Unreadable, "lässt sich nicht lesen", null, null);
         }
 
+        if (now is not null && IsOfAnotherKind(change, now))
+        {
+            // a REG_BINARY where the catalog knows a DWORD …: neither the tweak's nor Windows' own – never written over
+            var kind = KindName(now);
+            return new TweakChangeState(change, ChangeSide.Unreadable, $"{ValueText(now)} ({kind})", now, null)
+            {
+                Problem = $"„{NameOf(change)}“ hat einen anderen Typ ({kind}) – ThixCleaner ändert diesen Wert nicht.",
+            };
+        }
+
         var keyMissing = !KeyExists(change.KeyToRemove ?? change.Place);
         bool applied, standard;
         if (change.KeyToRemove is not null)
@@ -39,7 +49,8 @@ public static partial class TweakService
         }
         else
         {
-            applied = change.Applied is null ? now is null : RegistrySnapshots.SameData(now, change.Applied);
+            applied = (change.Applied is null ? now is null : RegistrySnapshots.SameData(now, change.Applied))
+                      || change.AlsoApplied.Any(value => RegistrySnapshots.SameData(now, value));
             standard = change.AnyIsDefault || (now is null
                 ? change.Default is null || change.AbsentIsDefault
                 : RegistrySnapshots.SameData(now, change.Default) || change.AlsoDefault.Any(value => RegistrySnapshots.SameData(now, value)));
@@ -47,7 +58,9 @@ public static partial class TweakService
 
         return new TweakChangeState(change, SideFrom(applied, standard), NowText(now, keyMissing), now, null)
         {
-            AppliedText = change.Applied is { } value ? ValueText(value) : "nicht gesetzt",
+            // what "Anwenden" writes first, then what counts as applied too: "nicht gesetzt oder 0"
+            AppliedText = string.Join(" oder ", new[] { change.Applied is { } value ? ValueText(value) : "nicht gesetzt" }
+                .Concat(change.AlsoApplied.Select(ValueText)).Distinct()),
             DefaultText = change.KeyToRemove is not null ? "Schlüssel fehlt" : change.AnyIsDefault ? "beliebig" : change.Default is { } standardValue ? ValueText(standardValue) : "nicht gesetzt",
         };
     }
@@ -62,7 +75,11 @@ public static partial class TweakService
         var nowText = now is null ? $"nicht gesetzt ({change.DefaultNumber.ToString(CultureInfo.InvariantCulture)})" : ValueText(now);
         if ((now is null ? change.DefaultNumber : NumberOf(now)) is not { } number)
         {
-            return new TweakChangeState(change, ChangeSide.Other, nowText, now, null);
+            // hex text, binary …: no number whose bit could be changed – never written over
+            return new TweakChangeState(change, ChangeSide.Unreadable, nowText, now, null)
+            {
+                Problem = $"„{NameOf(change)}“ ist keine Zahl ({nowText}) – ThixCleaner ändert diesen Wert nicht.",
+            };
         }
 
         var applied = ((number & change.Mask) != 0) == change.AppliedHasBit;
@@ -192,7 +209,7 @@ public static partial class TweakService
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             foreach (var item in group)
             {
-                var updated = item with { Message = MessageOf(tweak, item, side), Bytes = item.Outcome == RunItemOutcome.Removed ? 0 : item.Bytes };
+                var updated = item with { Message = MessageOf(session, tweak, item, side), Bytes = item.Outcome == RunItemOutcome.Removed ? 0 : item.Bytes };
                 if (RunSession.DataOf(item) is { } data)
                 {
                     var own = created.Where(key => RegistryPath.IsAtOrInside(data.Key, key)).ToList();
@@ -207,7 +224,7 @@ public static partial class TweakService
         }
     }
 
-    private static string MessageOf(TweakDefinition tweak, RunItem item, TweakSide side)
+    private static string MessageOf(RunSession session, TweakDefinition tweak, RunItem item, TweakSide side)
     {
         if (item.Outcome == RunItemOutcome.Skipped && item.Message == "Administratorrechte nötig." && item.Location.StartsWith(@"HKCU\", StringComparison.OrdinalIgnoreCase))
         {
@@ -220,12 +237,28 @@ public static partial class TweakService
         }
 
         var verb = side == TweakSide.Applied ? "Angewendet" : "Auf Standard gesetzt";
-        var backup = item.BackedUp
-            ? Machine.IsWindows ? " – der Wert davor steht im Verlauf und in registry.reg." : " – der Wert davor steht im Verlauf."
-            : " – ohne Sicherung (Einstellung „Nichts sichern“); „Auf Standard zurücksetzen“ bleibt möglich.";
         var effect = EffectSentence(tweak.Effect);
+        var backup = BackupNote(session, item.BackedUp, side);
         return effect.Length > 0 ? $"{verb}{backup} {effect}" : verb + backup;
     }
+
+    /// <summary>
+    /// Where the value before is, after the verb of an item: in the backup (" – der Wert davor steht im Verlauf und in registry.reg."), or without one
+    /// with the real reason – the setting "Nichts sichern" or the full limit or drive of the backup the person went on without – and the other way
+    /// that stays possible ("Auf Standard zurücksetzen" after applying, "Anwenden" after setting back).
+    /// </summary>
+    private static string BackupNote(RunSession session, bool backedUp, TweakSide side)
+    {
+        if (backedUp)
+        {
+            return Machine.IsWindows ? " – der Wert davor steht im Verlauf und in registry.reg." : " – der Wert davor steht im Verlauf.";
+        }
+
+        return $" – ohne Sicherung ({session.WithoutBackupReason}); {OtherWayOf(side)} bleibt möglich.";
+    }
+
+    /// <summary>The way that stays possible when a run of tweaks cannot go back through Verlauf: "„Auf Standard zurücksetzen“" or "„Anwenden“".</summary>
+    public static string OtherWayOf(TweakSide side) => side == TweakSide.Applied ? "„Auf Standard zurücksetzen“" : "„Anwenden“";
 
     /// <summary>Von der Organisation verwaltet: a value of one of the tweak's policies is there (a policy that cannot be read counts too).</summary>
     private static string? ManagedByPolicy(TweakDefinition tweak)
@@ -248,7 +281,8 @@ public static partial class TweakService
         return null;
     }
 
-    private static TweakSide RegistrySideOf(TweakDefinition tweak, RegistryItemData data)
+    /// <summary>The way an item of a run went (null: it does not tell – a value removed both ways, like the feedback's period).</summary>
+    private static TweakSide? RegistrySideOf(TweakDefinition tweak, RegistryItemData data)
     {
         if (data.KeyBefore is not null)
         {
@@ -261,13 +295,40 @@ public static partial class TweakService
         return change switch
         {
             RegistryChange value when data.After is { } after => RegistrySnapshots.SameData(after, value.Applied) ? TweakSide.Applied : TweakSide.Default,
+            RegistryChange { Applied: null, Default: null } => null,
             RegistryChange value => value.Applied is null ? TweakSide.Applied : TweakSide.Default,
             RegistryBitChange bits => data.After is { } written && NumberOf(written) is { } number && ((number & bits.Mask) != 0) == bits.AppliedHasBit
                 ? TweakSide.Applied
                 : TweakSide.Default,
-            _ => TweakSide.Applied,
+            _ => null,
         };
     }
+
+    /// <summary>A value of a kind none of the change's data has (only where the catalog knows a kind: "any value" takes every kind).</summary>
+    private static bool IsOfAnotherKind(RegistryChange change, RegistryValue now)
+    {
+        if (change.AnyIsDefault)
+        {
+            return false;
+        }
+
+        var kinds = new[] { change.Applied, change.Default }.Concat(change.AlsoDefault).Concat(change.AlsoApplied).OfType<RegistryValue>()
+            .Select(value => value.Kind).ToList();
+        return kinds.Count > 0 && !kinds.Contains(now.Kind);
+    }
+
+    /// <summary>"REG_DWORD", "REG_SZ", "REG_BINARY" … – the type of a value as regedit names it.</summary>
+    private static string KindName(RegistryValue value) => value.Kind switch
+    {
+        RegistryKind.String => "REG_SZ",
+        RegistryKind.ExpandString => "REG_EXPAND_SZ",
+        RegistryKind.MultiString => "REG_MULTI_SZ",
+        RegistryKind.DWord => "REG_DWORD",
+        RegistryKind.QWord => "REG_QWORD",
+        RegistryKind.Binary => "REG_BINARY",
+        RegistryKind.None => "REG_NONE",
+        _ => $"Typ {(value.RawType ?? 0).ToString(CultureInfo.InvariantCulture)}",
+    };
 
     private static bool TryRead(string key, string name, out RegistryValue? value)
     {

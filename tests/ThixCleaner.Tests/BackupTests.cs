@@ -1076,6 +1076,77 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void At_the_features_places_administrator_rights_put_back_only_what_an_elevated_ThixCleaner_changed_there()
+    {
+        const string run = @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+        const string runOnce = @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce";
+        Registry.Seed(run, RegistryValue.String("Gone", @"C:\Program Files\Gone\gone.exe"));
+        Registry.Seed(runOnce, RegistryValue.String("x", "y"));
+        static RunItem Item(string cleanerId, RegistryItemData data) => new()
+        {
+            Kind = RunItemKind.RegistryValue,
+            CleanerId = cleanerId,
+            Location = data.Key,
+            Outcome = RunItemOutcome.Removed,
+            Revertible = true,
+            BackedUp = true,
+            Data = JsonSerializer.Serialize(data, CleanerStore.Json),
+        };
+
+        // the helper removes a startup entry: the change gets its receipt where only administrators write
+        var session = BackupService.BeginRun(new RunStart(RunKind.Startup));
+        Files.IsElevated = Registry.IsElevated = true;
+        var removed = ElevationService.Execute(ElevationService.CreateJob(session,
+        [
+            JobOperation.RemoveRegistryValue(run, "Gone", ItemOptions.For("tweak.win.explorer.file-extensions")), // a place of the startup, not of a tweak
+            JobOperation.RemoveRegistryValue(run, "Gone", ItemOptions.For(StartupService.CleanerId)),
+        ]));
+        var own = Assert.Single(removed.Items, item => item.Outcome == RunItemOutcome.Removed);
+        Assert.Contains("so nicht", Assert.Single(removed.Items, item => item.Outcome == RunItemOutcome.Skipped).Message, StringComparison.Ordinal);
+        Assert.Single(Registry.Values(HelperReceipts.Key));
+
+        // a forged Restore: a Run value for every user (under a tweak's id and under the startup's own), one at RunOnce, a value it would delete
+        // together with "its" key – none of them has a receipt; the helper's own change goes back, and its receipt with it
+        var evil = new RegistryItemData { Key = run, ValueName = "Evil", Before = RegistryValue.String("Evil", @"C:\Users\Anna\AppData\Local\evil.exe") };
+        var restored = ElevationService.Execute(ElevationService.CreateJob(session,
+        [
+            new JobOperation
+            {
+                Kind = JobOperationKind.Restore,
+                Items =
+                [
+                    Item("tweak.win.explorer.file-extensions", evil),
+                    Item(StartupService.CleanerId, evil),
+                    Item(StartupService.CleanerId, evil with { Key = runOnce }),
+                    Item(StartupService.CleanerId, new RegistryItemData { Key = runOnce, ValueName = "x", After = RegistryValue.String("x", "y"), CreatedKeys = [runOnce] }),
+                    own,
+                ],
+            },
+        ]));
+        Files.IsElevated = Registry.IsElevated = false;
+        session.Complete();
+
+        Assert.Equal(4, restored.Items.Count(item => item.Outcome == RunItemOutcome.RestoreFailed));
+        Assert.Contains(restored.Items, item => item.Message.Contains("fehlt der Beleg", StringComparison.Ordinal));
+        Assert.Single(restored.Items, item => item.Outcome == RunItemOutcome.Restored);
+        Assert.Null(Registry.GetValue(run, "Evil"));
+        Assert.Null(Registry.GetValue(runOnce, "Evil"));
+        Assert.Equal("y", Registry.GetValue(runOnce, "x")!.Text);
+        Assert.Equal(@"C:\Program Files\Gone\gone.exe", Registry.GetValue(run, "Gone")!.Text);
+        Assert.Empty(Registry.Values(HelperReceipts.Key));
+
+        // a ThixCleaner run as administrator keeps the same rule: the journal is the user's, a forged item of it writes nothing below HKLM
+        var forged = BackupService.BeginRun(new RunStart(RunKind.Startup));
+        forged.Record(Item(StartupService.CleanerId, evil));
+        var forgedRun = forged.Complete();
+        Files.IsElevated = Registry.IsElevated = true;
+        var reverted = RevertService.RevertRun(forgedRun.Id);
+        Files.IsElevated = Registry.IsElevated = false;
+        Assert.Equal(RunItemOutcome.RestoreFailed, Assert.Single(reverted.Items).Outcome);
+        Assert.Null(Registry.GetValue(run, "Evil"));
+    }
+
+    [Fact]
     public void On_macOS_the_helper_gives_back_only_the_folders_it_made_never_recursively_and_never_a_file()
     {
         Machine.Use(MachineContext.InMemory(OsPlatform.MacOS));

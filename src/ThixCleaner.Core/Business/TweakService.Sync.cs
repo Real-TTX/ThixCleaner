@@ -14,13 +14,64 @@ namespace ThixCleaner.Core.Business;
 /// </summary>
 public static partial class TweakService
 {
-    /// <summary>The row of this device: the same id after a reinstall (from the system and the computer's name).</summary>
-    public static Guid ThisDeviceSetId => DeviceSetId(Machine.Platform, Machine.ComputerName);
+    /// <summary>
+    /// The row of this device: the same id after a reinstall and after the computer was renamed – from the system and the id of the machine
+    /// (Windows' MachineGuid, the IOPlatformUUID of a Mac; only its hash leaves the device). Where that cannot be read, from the computer's name.
+    /// </summary>
+    public static Guid ThisDeviceSetId => MachineIdOfThisDevice() is { } machineId ? MachineSetId(Machine.Platform, machineId) : DeviceSetId(Machine.Platform, Machine.ComputerName);
 
-    internal static Guid DeviceSetId(OsPlatform platform, string computerName)
+    /// <summary>The id of a row from the system and the computer's name (where the machine's id cannot be read; the rows of older versions).</summary>
+    internal static Guid DeviceSetId(OsPlatform platform, string computerName) => SetIdOf($"thixcleaner.tweaks|{platform}|{computerName.Trim().ToUpperInvariant()}");
+
+    /// <summary>The id of a row from the system and the id of the machine.</summary>
+    internal static Guid MachineSetId(OsPlatform platform, string machineId) => SetIdOf($"thixcleaner.tweaks|{platform}|machine|{machineId.Trim().ToUpperInvariant()}");
+
+    private static Guid SetIdOf(string text) => new(SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 16));
+
+    private static (MachineContext Machine, string? Id)? _macMachineId;
+
+    /// <summary>
+    /// The id of the machine (null: it cannot be read): Windows' MachineGuid (HKLM\SOFTWARE\Microsoft\Cryptography, readable by every user), the
+    /// IOPlatformUUID of a Mac (ioreg, kept per machine).
+    /// </summary>
+    internal static string? MachineIdOfThisDevice()
     {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"thixcleaner.tweaks|{platform}|{computerName.Trim().ToUpperInvariant()}"));
-        return new Guid(hash.AsSpan(0, 16));
+        if (Machine.IsWindows)
+        {
+            try
+            {
+                return Machine.Registry.GetValue(@"HKLM\SOFTWARE\Microsoft\Cryptography", "MachineGuid")?.Text is { } text && Guid.TryParse(text, out var guid)
+                    ? guid.ToString("D")
+                    : null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return null;
+            }
+        }
+
+        var current = Machine.Current;
+        if (_macMachineId is { } cached && ReferenceEquals(cached.Machine, current))
+        {
+            return cached.Id;
+        }
+
+        var id = MacPlatformUuid();
+        _macMachineId = (current, id);
+        return id;
+    }
+
+    private static string? MacPlatformUuid()
+    {
+        const string ioreg = "/usr/sbin/ioreg";
+        if (!Machine.IsMacOS || Machine.Commands.Find(ioreg) is null)
+        {
+            return null;
+        }
+
+        var result = Machine.Commands.RunAsync(ioreg, ["-rd1", "-c", "IOPlatformExpertDevice"]).GetAwaiter().GetResult();
+        var match = System.Text.RegularExpressions.Regex.Match(result.Output, "\"IOPlatformUUID\"\\s*=\\s*\"([0-9A-Fa-f-]{36})\"");
+        return result.Succeeded && match.Success && Guid.TryParse(match.Groups[1].Value, out var guid) ? guid.ToString("D") : null;
     }
 
     /// <summary>
@@ -30,9 +81,11 @@ public static partial class TweakService
     public static IReadOnlyList<TweakOffer> Offers(TweakList list)
     {
         var own = ThisDeviceSetId;
+        var older = DeviceSetId(Machine.Platform, Machine.ComputerName); // this device's row of an older version (from its name)
         var hidden = SettingsService.Get().HiddenTweakOffers;
         var offers = new List<TweakOffer>();
-        foreach (var set in CleanerStore.Load<TweakSet>().Where(set => set.Id != own && set.Platform == Machine.Platform).OrderBy(set => set.DeviceName, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var set in CleanerStore.Load<TweakSet>().Where(set => set.Id != own && set.Id != older && set.Platform == Machine.Platform)
+                     .OrderBy(set => set.DeviceName, StringComparer.CurrentCultureIgnoreCase))
         {
             if (hidden.TryGetValue(set.Id, out var hiddenAt) && hiddenAt >= set.UpdateDate)
             {
@@ -95,9 +148,9 @@ public static partial class TweakService
             var list = await ReadAsync(TweakCatalog.ForThisMachine(), cancellationToken).ConfigureAwait(false);
             UpdateThisDevice(list.Entries, createRow: true);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or BusinessException
-                                              or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // never thrown: it follows a run or a revert that is done (and must never hide that run's own error)
             Log.Warning($"The tweak set of this device could not be written: {exception.Message}");
         }
     }
@@ -110,6 +163,7 @@ public static partial class TweakService
     {
         var applied = entries.Where(entry => entry.State == TweakState.Applied).Select(entry => entry.Id).Order(StringComparer.Ordinal).ToList();
         var id = ThisDeviceSetId;
+        ForgetOlderRow(id);
         var row = CleanerStore.Find<TweakSet>(id);
         if (row is null && (!createRow || applied.Count == 0))
         {
@@ -131,5 +185,22 @@ public static partial class TweakService
         };
         CleanerStore.Save(set, SyncState.Pending);
         DataEvents.Raise(EntityKind.TweakSet, id);
+    }
+
+    /// <summary>
+    /// The row an older version wrote for this device under its name, now that the row's id comes from the machine: it goes (with its tombstone for
+    /// the cloud), so no device – this one included – keeps it as an offer.
+    /// </summary>
+    private static void ForgetOlderRow(Guid id)
+    {
+        var older = DeviceSetId(Machine.Platform, Machine.ComputerName);
+        if (older == id || CleanerStore.Find<TweakSet>(older) is not { } row || row.Platform != Machine.Platform
+            || !row.DeviceName.Equals(Machine.ComputerName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        CleanerStore.Delete(EntityKind.TweakSet, older, AppClock.Stamp(), keepTombstone: true);
+        DataEvents.Raise(EntityKind.TweakSet, older);
     }
 }
