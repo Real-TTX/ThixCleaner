@@ -97,20 +97,42 @@ internal static partial class Texts
     };
 
     /// <summary>
-    /// The note of an effect after a run or in the confirmation: what still has to happen and that ThixCleaner restarts only on a click (and never
-    /// signs out or restarts the computer).
+    /// The note of an effect after a run or in the confirmation, with the tweaks it is about: "„Dateiendungen anzeigen“ zeigt sich nach einem Neustart
+    /// des Explorers – „Explorer neu starten“ erledigt das, nur auf Klick. …" – what still has to happen and that ThixCleaner restarts only on a click
+    /// (and never signs out or restarts the computer).
     /// </summary>
-    public static string EffectNote(TweakEffect effect) => effect switch
+    public static string EffectNote(TweakEffect effect, IReadOnlyList<TweakDefinition> tweaks)
     {
-        TweakEffect.ExplorerRestart => "Die Änderung zeigt sich nach einem Neustart des Explorers – „Explorer neu starten“ erledigt das, nie von selbst. " +
-                                       "Offene Explorer-Fenster schließen sich dabei.",
-        TweakEffect.FinderRestart => "Die Änderung zeigt sich nach einem Neustart des Finders – „Finder neu starten“ erledigt das, nie von selbst. Seine " +
-                                     "Fenster schließen sich dabei, laufende Kopiervorgänge brechen ab.",
-        TweakEffect.DockRestart => "Die Änderung zeigt sich nach einem Neustart des Docks – „Dock neu starten“ erledigt das, nie von selbst.",
-        TweakEffect.MenuBarRestart => "Die Änderung zeigt sich nach einem Neustart der Menüleiste – „Menüleiste neu starten“ erledigt das, nie von selbst.",
-        TweakEffect.SignOut => "Die Änderung wirkt nach dem nächsten Abmelden – ThixCleaner meldet nicht selbst ab.",
-        TweakEffect.Restart => "Die Änderung wirkt nach einem Neustart des Computers – ThixCleaner startet ihn nicht selbst neu.",
-        _ => "",
+        var who = tweaks.Count > 0 ? TweakService.NamesOf(tweaks) : "Die Änderung";
+        var one = tweaks.Count <= 1;
+        var shows = one ? "zeigt sich" : "zeigen sich";
+        var works = one ? "wirkt" : "wirken";
+        return effect switch
+        {
+            TweakEffect.ExplorerRestart => $"{who} {shows} nach einem Neustart des Explorers – „Explorer neu starten“ erledigt das, nur auf Klick. Offene " +
+                                           "Explorer-Fenster schließen sich dabei, laufende Kopiervorgänge im Explorer brechen ab.",
+            TweakEffect.FinderRestart => $"{who} {shows} nach einem Neustart des Finders – „Finder neu starten“ erledigt das, nur auf Klick. Seine " +
+                                         "Fenster schließen sich dabei, laufende Kopiervorgänge brechen ab.",
+            TweakEffect.DockRestart => $"{who} {shows} nach einem Neustart des Docks – „Dock neu starten“ erledigt das, nur auf Klick.",
+            TweakEffect.MenuBarRestart => $"{who} {shows} nach einem Neustart der Menüleiste – „Menüleiste neu starten“ erledigt das, nur auf Klick.",
+            TweakEffect.SignOut => $"{who} {works} nach dem nächsten Abmelden – ThixCleaner meldet nicht selbst ab.",
+            TweakEffect.Restart => $"{who} {works} nach einem Neustart des Computers – ThixCleaner startet ihn nicht selbst neu.",
+            _ => "",
+        };
+    }
+
+    /// <summary>What a restart left in the result card: "Neu gestartet – die Änderungen sind jetzt zu sehen."</summary>
+    public const string RestartDone = "Neu gestartet – die Änderungen sind jetzt zu sehen.";
+
+    /// <summary>What an effect is about in the result: "Explorer", "Finder", "Dock", "Menüleiste", "Abmelden", "Neustart".</summary>
+    public static string WhatOf(TweakEffect effect) => effect switch
+    {
+        TweakEffect.ExplorerRestart => "Explorer",
+        TweakEffect.FinderRestart => "Finder",
+        TweakEffect.DockRestart => "Dock",
+        TweakEffect.MenuBarRestart => "Menüleiste",
+        TweakEffect.SignOut => "Abmelden",
+        _ => "Neustart",
     };
 
     /// <summary>The icon of an effect (the hint of a row, the notes).</summary>
@@ -161,6 +183,26 @@ internal static partial class Texts
 
     /// <summary>"1 Tweak", "12 Tweaks".</summary>
     public static string Tweaks(int count) => Count(count, "Tweak", "Tweaks");
+
+    /// <summary>
+    /// The rule of the way back for the effects of these items' tweaks (Verlauf's question and explanation): "Seinen alten Wert zeigt „Dateiendungen
+    /// anzeigen“ erst nach einem Neustart des Explorers – neu gestartet wird dabei nichts." Only the effects of this run, each with its tweaks; empty
+    /// when every one shows at once.
+    /// </summary>
+    public static string EffectRule(IEnumerable<RunItem> items)
+    {
+        var tweaks = items.Select(item => TweakCatalog.FromCleanerId(item.CleanerId)).OfType<TweakDefinition>()
+            .Where(tweak => tweak.Effect != TweakEffect.Immediately).DistinctBy(tweak => tweak.Id).ToList();
+        if (tweaks.Count == 0)
+        {
+            return "";
+        }
+
+        var parts = tweaks.GroupBy(tweak => tweak.Effect).OrderBy(group => group.Key)
+            .Select(group => $"{TweakService.NamesOf([.. group])} erst {char.ToLowerInvariant(WhenOf(group.Key)[0])}{WhenOf(group.Key)[1..]}");
+        var start = tweaks.Count == 1 ? "Seinen alten Wert zeigt" : "Ihre alten Werte zeigen";
+        return $"{start} {string.Join(", ", parts)} – neu gestartet wird dabei nichts.";
+    }
 
     /// <summary>What a change is called in a line: "HKCU\…\Explorer\Advanced › HideFileExt", "com.apple.finder › ShowPathbar".</summary>
     public static string PlaceOf(TweakStep step, bool shorten = true) =>

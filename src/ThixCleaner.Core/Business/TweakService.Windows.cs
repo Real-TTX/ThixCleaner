@@ -14,7 +14,7 @@ namespace ThixCleaner.Core.Business;
 public static partial class TweakService
 {
     /// <summary>The reason of a refused HKCU write (a key Windows protects from programs): never tried with administrator rights.</summary>
-    internal const string ProtectedByWindows = "Windows lässt diesen Wert nicht von Programmen ändern – er bleibt, wie er ist.";
+    internal const string ProtectedByWindows = RevertService.ProtectedByWindows;
 
     private static TweakChangeState EvaluateRegistry(TweakChange change) => change switch
     {

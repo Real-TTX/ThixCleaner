@@ -40,8 +40,12 @@ public sealed class InfoBar : Border
     /// <summary>The message shown (tests).</summary>
     public string? Text => _text.Text;
 
+    /// <summary>How the message is shown (tests).</summary>
+    public InfoSeverity Severity { get; private set; }
+
     public void Show(string message, InfoSeverity severity)
     {
+        Severity = severity;
         var (state, icon) = severity switch
         {
             InfoSeverity.Success => ("Success", "check-circle"),

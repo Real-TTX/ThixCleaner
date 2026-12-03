@@ -124,13 +124,20 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   names is one folder and a file is never its own other copy, both demo computers, the page), `TweakTests` (exactly the vetted tweaks, a
   standard for every change, nothing SafetyGuard protects or that lowers security, German texts; the states and their precedence; apply /
   Standard as one run and back through Verlauf – keys a tweak made go again in any order, a value written since never overwritten, the exact
-  type of a macOS value; BackupMode None and RequireBackup; DisableTweaks; forged ids and plans, managed tweaks; HKLM through the in-process
-  helper and its allow-list with a test catalog, a forged job refused, a protected HKCU key never escalated; a BusinessException of
-  BeginRun / BeginRevert passed on; the restarts; two computers sharing their tweak sets against FakeCloud; both demo computers) + `TweakUiTests`
+  type of a macOS value; BackupMode None and RequireBackup; DisableTweaks – a run of "Standard" never goes back under it, an unreadable policy
+  file of macOS sets it –; forged ids and plans, managed tweaks; HKLM through the in-process helper and its allow-list with a test catalog, a
+  forged job and a forged Restore refused (`AllowsElevatedRestore`), a protected HKCU key never escalated, also on the way back; Windows' own
+  2 of "Personalisierte Angebote" as standard; a tweak applied in part and the summary in values; a BusinessException of BeginRun /
+  BeginRevert passed on; the restarts – only this session's Explorer, refused when elevated –; macOS: a write not confirmed or kept at another
+  value still recorded and revertible, unreadable managed preferences count as managed, a domain that does not exist answered either way, the
+  Desktop of the Screenshot app as standard; two computers sharing their tweak sets against FakeCloud; both demo computers) + `TweakUiTests`
   (the page on both demo computers: the menu entry after Autostart, the toolbar above the table grouped by area, filter / search / area /
-  order, the states and hints – "Admin" only for HKLM –, the choice never managed, the confirmation sheet with the exact values and "Abbrechen",
-  the run with its result, a restart only on a click, the way back; a BusinessException of BeginRun and DisableTweaks set meanwhile shown with
-  no run; DisableTweaks only shows; the detail with its tabs and buttons; the offer of another device; a run of tweaks in Verlauf and back).
+  order, the states and hints – "Admin" only for HKLM –, the choice never managed, the confirmation sheet with the exact values (each key once,
+  every value name whole, the notes naming their tweaks) and "Abbrechen", at the smallest window's width with many notes, the run with its
+  result (a restart only on a click, at its note in the card, the card updated after it; a tweak applied in part), the way back; the table
+  keeps its height in a short window; a BusinessException of BeginRun and DisableTweaks set meanwhile shown with no run; DisableTweaks only
+  shows (no check box column); the detail with its tabs, facts and buttons; the offer of another device; a run of tweaks in Verlauf – "Geändert",
+  the value names, no sizes, its own restart rule – and back).
   `ReadOnlyEndToEndTests` is **opt-in** (`THIXCLEANER_E2E_READONLY=1`, Windows; without it the test returns at once): the read-only
   analyses against THIS computer – every cleaner of the catalog, the health check, the registry scan, the value kinds .NET cannot read
   (HARDWARE\DESCRIPTION\System), the startup list with the real `schtasks /query` and the Get-AppxPackage listing (a state Windows keeps for a
@@ -187,7 +194,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          both systems), IFileSystem + FileEntry + DriveSpace (DriveOf: the drive of a path with its free space) + UnixOwner
                          (PhysicalFileSystem + VerifiedPaths: the checked handles of the helper, MemoryFileSystem), IRegistry + RegistryValue +
                          RegistryPath + RegistrySnapshots + IncompleteSnapshotException (WindowsRegistry: the kinds .NET cannot read raw through
-                         RegQueryValueEx / RegSetValueEx, MemoryRegistry), IProcessList (SystemProcessList, MemoryProcessList),
+                         RegQueryValueEx / RegSetValueEx, MemoryRegistry), IProcessList (the session of this process and what runs in it;
+                         SystemProcessList, MemoryProcessList),
                          ICommandRunner (ProcessCommandRunner, ScriptedCommandRunner), KnownFolder + KnownPaths, DemoMachine (+ .Windows, .Mac,
                          .History; DemoBuilder, DemoHistory, DemoBrowserData: real SQLite cookie/history databases; one seed file per area:
                          .Clean (SeedClean: Brave, Vivaldi, Opera, Opera GX with their Mac apps, sessions, Yarn, Teams/Discord/VS Code on the Mac,
@@ -197,7 +205,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          (x86), pagefile / hiberfil as system files in use, an unreadable folder, a junction / symlink; SeedDuplicates),
                          .Tweaks (SeedTweaks: the version of Windows / macOS, tweak values applied, in part, of their own, managed, one not
                          available; the Mac's defaults in memory)), Preferences (PreferenceValue: a macOS preference with its exact type),
-                         MemoryDefaults (the defaults tool in memory, routed by ScriptedCommandRunner.Route)
+                         MemoryDefaults (the defaults tool in memory, routed by ScriptedCommandRunner.Route; MissingDomainFails: the
+                         export of a missing domain answered like defaults read)
   Models/                CleanerEntity (Id, CreateDate, UpdateDate, SyncState, SortName() – the base of every own row), CleanerDefinition (+ FileRule,
                          Category, Risk, Revertibility, CleanerAction, CleanerGroup, CleanerCategory), CleanProfile (+ IncludeFolder, Schedule,
                          ScheduleKind, ProfileInput, ExclusionRule, ExclusionKind, ExclusionInput, CookieKeep, CookieKeepInput), CleanRun (+ RunKind,
@@ -259,7 +268,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          streamed whole file; SelectAllBut, Toggle, CheckSelection: never a whole group; SelectedBytes, PlanRemoval, Remove = one
                          RunSession of kind Duplicates, a file stays when it changed or no other copy is left; AfterRemoval, Refresh, ShowInFolder)
                          Tweaks: TweakCatalog (+ .Windows, .Mac: the vetted tweaks as data; ById, FromCleanerId, CategoryName; IsElevatedPlace +
-                         AllowsElevated: the elevated helper's allow-list from the compiled catalog), TweakService (+ .State: the states and their
+                         AllowsElevated + AllowsElevatedRestore: the elevated helper's allow-list from the compiled catalog), TweakService
+                         (RevertRefusal: the guard of DisableTweaks for a run of "Standard", RevertService.RegisterGuard; + .State: the states and their
                          precedence, the targets; .Windows: the registry through RunSession, HKLM as one elevated job, a refused HKCU write never
                          escalated, Polish: name, no bytes, CreatedKeys of the tweak on each of its values; .Mac: defaults read / write / delete /
                          read back, items of kind Preference, the way back registered by a module initializer; .Sync: ThisDeviceSetId, Offers,
@@ -308,8 +318,10 @@ src/ThixCleaner          (Avalonia app)
                          Erweitert) with Settings/ BackupSettingsView, ExclusionsView + ExclusionForm, CookiesView + CookieForm,
                          ScheduleSettingsView, SettingsParts; Confirmation (the question a view asks through its Confirm – tests answer it),
                          TableCells (one-line cells), AboutPage
-  Controls/              ListToolbar (search, filter, sort, extras), DataTable (+ TableColumn, TableGroup, Pager; cells Text/TwoLines/Badge),
-                         PageLayout (List, Form, Header, Tab, EmptyState, buttons, ShowError) + FormFields, ActionBar (one line: buttons lose their words
+  Controls/              ListToolbar (search, filter, sort, extras), DataTable (+ TableColumn, TableGroup, Pager; cells Text/TwoLines/Badge;
+                         SetColumnHidden: a column left out with its room),
+                         PageLayout (List, Form, Header, Tab, EmptyState, buttons, ShowError) + FormFields, FitOrScroll (a page that scrolls only
+                         when the window is too short for its table's least height), ActionBar (one line: buttons lose their words
                          from the right when needed), RowsEditor (generic), StatePill, LogView (AvaloniaEdit), LineChart, BarChart, ChartPaint,
                          DataColors, SegmentedBar, StatTile, TilePanel, IconLabel, InfoBar, FormErrors, Chips (a word in a tinted pill, a quiet mark –
                          the cleaner tree and the tweaks), CleanerTree (shared by Reinigung and the
@@ -325,11 +337,12 @@ src/ThixCleaner          (Avalonia app)
   Texts                  static partial class: the German words of the model values (Texts.Of(value) for every enum, BackupLine), one file per area:
                          Texts.Clean (findings, states, the confirmation, the health check, the notification), Texts.History (icons and colours of
                          run kinds / item kinds / states, the run title, the revert explanation, question and rules, the name of an item,
+                         OutcomeOf ("Geändert" for a changed setting), HasNoSizes / RemovedOf / ChangedOf (runs of values without "0 B"),
                          DoesNotFit (the limit or the full drive of the backup), NextExpiry, the backup mode hints, the weekdays, the lock
                          text), Texts.Registry (kinds, areas of ~/Library, icons), Texts.Startup, Texts.Disk (Of(FileCategory),
                          IconOf, ColorOf, Share, Of(DuplicateCriteria), Describe, Of(DuplicateKeep), DiskRemovalLine, DiskPlanLine), Texts.Tweaks
-                         (StateOf an entry or a change, IconOf an area or effect, the effects and restarts, StandardOf, SystemOf / BuildOf,
-                         PlaceOf a step, QuestionOf a plan)
+                         (StateOf an entry or a change, IconOf an area or effect, the effects and restarts – EffectNote with the tweaks it is
+                         about, EffectRule of a run's way back –, StandardOf, SystemOf / BuildOf, PlaceOf a step, QuestionOf a plan)
 tests/ThixCleaner.Tests  UiTests, ControlTests, SyncTests, PlatformTests, MachineTests (+ Links: junction / symlink), BackupTests, OwnershipTests, FoundationTests,
                          CatalogTests, CleanTests (+ CleanUiTests), HistoryTests (+ PageDriver), ProfileSettingsTests, RegistryTests (+ PageWindow),
                          LeftoverTests, StartupTests, ProgramTests, SoftwareUpdateTests, DiskTests, DuplicateTests, TweakTests (+ TweakUiTests);
@@ -425,9 +438,12 @@ file, one test file per area.
 - **Tweaks:** built and tested in memory and on both demo computers (core and page). Not in the catalog although vetted,
   because SafetyGuard never lets a feature write a Policies key or HKU: the web search of Start (DisableSearchBoxSuggestions), only required
   diagnostic data (AllowTelemetry), the activity history. The macOS `defaults` path (export of NSGlobalDomain, cfprefsd, the managed
-  preferences) has never run on a real Mac; the restart of the Explorer (taskkill + AutoRestartShell, `cmd /c start explorer.exe` as the
-  fallback) and of Finder / Dock were never tried on this computer (nothing may be changed here). Windows' UCPD may refuse more HKCU keys over
-  time: such a write stays a skipped item, never escalated. The demo history has no tweak run yet (`SeedHistory` is still free), so the
+  preferences) has never run on a real Mac – to try there: how `defaults export` answers a domain that does not exist yet (an empty plist or
+  "Domain … does not exist"; both are taken as empty, any other refusal as unknown), e.g. with "Keine .DS_Store-Dateien auf Netzlaufwerken" on
+  a fresh account, and the read back right after a write. The restart of the Explorer (taskkill of this session + AutoRestartShell,
+  `cmd /c start explorer.exe` as the fallback; refused while ThixCleaner runs elevated) and of Finder / Dock were never tried on this computer
+  (nothing may be changed here). Windows' UCPD may refuse more HKCU keys over time: such a write stays a skipped item, never escalated – on the
+  way back too. The demo history has no tweak run yet (`SeedHistory` is still free), so the
   tab "Verlauf" of a tweak is empty in the pictures. The menu has eleven sections now: Profile has no Ctrl/Cmd key (0 is Verlauf). The tray's
   "Letzten Lauf rückgängig machen" of a run of tweaks updates this device's tweak set only at the next reading of the tweaks (Verlauf and
   the page do it at once).

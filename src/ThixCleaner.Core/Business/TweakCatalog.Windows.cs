@@ -51,7 +51,8 @@ public static partial class TweakCatalog
         Windows("win.privacy.tailored-experiences", TweakCategory.Privacy, "Personalisierte Angebote aus",
             "Windows nutzt Informationen über dein Gerät und seine Nutzung nicht mehr für persönlich zugeschnittene Tipps, Werbung und Empfehlungen.") with
         {
-            Changes = [DWord(CurrentVersion + @"\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0, 1, absentIsStandard: true)],
+            // 2 is what Windows writes itself while diagnostic data is "required" only (the feature is off): its own value, standard – never set back to 1
+            Changes = [DWord(CurrentVersion + @"\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0, 1, absentIsStandard: true, alsoStandard: 2)],
             Recommended = true,
             MinVersion = Windows10Version1703,
             Policies = [new(@"HKCU\Software\Policies\Microsoft\Windows\CloudContent", "DisableTailoredExperiencesWithDiagnosticData")],

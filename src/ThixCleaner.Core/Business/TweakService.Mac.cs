@@ -15,11 +15,18 @@ namespace ThixCleaner.Core.Business;
 /// </summary>
 public static partial class TweakService
 {
-    /// <summary>The way back of a macOS preference item (registered once, when the module loads – a revert from Verlauf needs it too).</summary>
+    /// <summary>
+    /// The way back of a macOS preference item and the guard of DisableTweaks (registered once, when the module loads – a revert from Verlauf needs
+    /// them too).
+    /// </summary>
 #pragma warning disable CA2255 // the feature's way back must be known before any page of it was opened
     [ModuleInitializer]
 #pragma warning restore CA2255
-    internal static void RegisterWayBack() => RevertService.RegisterHandler(RunItemKind.Preference, RevertPreference);
+    internal static void RegisterWayBack()
+    {
+        RevertService.RegisterHandler(RunItemKind.Preference, RevertPreference);
+        RevertService.RegisterGuard(RunKind.Tweak, RevertRefusal);
+    }
 
     private static async Task<TweakChangeState> EvaluatePreferenceAsync(PreferenceChange change, Reader reader, CancellationToken cancellationToken)
     {
@@ -47,16 +54,34 @@ public static partial class TweakService
         }
 
         var appliedValue = AppliedValueOf(change);
-        var applied = appliedValue is not null ? PreferenceValue.SameMeaning(now, appliedValue) : change.AppliedHomeFolder.Length == 0 && !present;
+        var applied = appliedValue is not null
+            ? PreferenceValue.SameMeaning(now, appliedValue) || IsHomeFolder(now, change.AppliedHomeFolder)
+            : change.AppliedHomeFolder.Length == 0 && !present;
         var standard = !present
             ? change.Default is null
-            : PreferenceValue.SameMeaning(now, change.Default) || change.AlsoDefault.Any(value => PreferenceValue.SameMeaning(now, value));
+            : PreferenceValue.SameMeaning(now, change.Default) || change.AlsoDefault.Any(value => PreferenceValue.SameMeaning(now, value))
+              || IsHomeFolder(now, change.DefaultHomeFolder);
+        var standardFolder = change.DefaultHomeFolder.Length > 0 ? HomePathOf(change.DefaultHomeFolder) : null;
         return new TweakChangeState(change, SideFrom(applied, standard), PreferenceText(now), null, now)
         {
             AppliedText = PreferenceText(appliedValue),
-            DefaultText = PreferenceText(change.Default),
+            DefaultText = standardFolder is null
+                ? PreferenceText(change.Default)
+                : $"{PreferenceText(change.Default)} oder {PreferenceText(PreferenceValue.String(standardFolder))}",
         };
     }
+
+    /// <summary>
+    /// Whether a value is the path of that folder of the person – with or without the "/" at its end, as the Screenshot app writes it ("Desktop" →
+    /// "/Users/anna/Desktop/").
+    /// </summary>
+    private static bool IsHomeFolder(PreferenceValue? value, string relative) =>
+        relative.Length > 0 && value is { Kind: PreferenceKind.String, Text: { Length: > 1 } text } && HomePathOf(relative) is { } folder
+        && string.Equals(text.TrimEnd('/'), folder.TrimEnd('/'), StringComparison.Ordinal);
+
+    /// <summary>The path of a folder below the person's home ("Desktop" → /Users/anna/Desktop), whether it exists or not (null: no home).</summary>
+    private static string? HomePathOf(string relative) =>
+        Machine.Paths[KnownFolder.Home] is { } home ? MachinePath.Combine(home, [.. relative.Split('/', StringSplitOptions.RemoveEmptyEntries)]) : null;
 
     /// <summary>The value "Anwenden" writes: the catalog's, or the full path of the person's folder (the screenshots' folder; null when it is missing).</summary>
     private static PreferenceValue? AppliedValueOf(PreferenceChange change) =>
@@ -123,14 +148,15 @@ public static partial class TweakService
             return item with { Outcome = RunItemOutcome.Skipped, Message = "Der Wert hat einen anderen Typ – ThixCleaner ändert ihn nicht." };
         }
 
-        var result = target.Action == TargetAction.WritePreference
-            ? await MacDefaults.WriteAsync(domain, key, target.Preference!, cancellationToken).ConfigureAwait(false)
+        var written = target.Action == TargetAction.WritePreference ? target.Preference : null;
+        var result = written is not null
+            ? await MacDefaults.WriteAsync(domain, key, written, cancellationToken).ConfigureAwait(false)
             : await MacDefaults.DeleteAsync(domain, key, cancellationToken).ConfigureAwait(false);
-        var after = await MacDefaults.ExportAsync(domain, CancellationToken.None).ConfigureAwait(false);
-        var nowPresent = after?.ContainsKey(key) == true;
-        var now = nowPresent ? after![key] : null;
-        var reached = target.Action == TargetAction.WritePreference ? PreferenceValue.SameData(now, target.Preference) : after is not null && !nowPresent;
-        var data = JsonSerializer.Serialize(new PreferenceItemData
+
+        // read back (a second time when cfprefsd does not answer at once)
+        var after = await MacDefaults.ExportAsync(domain, CancellationToken.None).ConfigureAwait(false)
+                    ?? await MacDefaults.ExportAsync(domain, CancellationToken.None).ConfigureAwait(false);
+        string Data(PreferenceValue? now) => JsonSerializer.Serialize(new PreferenceItemData
         {
             Domain = domain,
             Key = key,
@@ -138,13 +164,35 @@ public static partial class TweakService
             After = now,
             Name = target.Tweak.Name,
         }, CleanerStore.Json);
-        if (!reached)
+
+        if (after is null)
         {
-            var problem = result.Succeeded ? $"macOS hat den Wert nicht übernommen (jetzt: {PreferenceText(now)})." : $"Fehlgeschlagen: {result.Message}";
-            return item with { Outcome = RunItemOutcome.Failed, Message = problem, Data = data };
+            // defaults wrote and then could not be asked: the change is recorded as written – the way back still writes nothing over a newer value
+            return result.Succeeded
+                ? Done(item, target, side, keep, Data(written), " (nicht bestätigt: macOS ließ sich danach nicht fragen)")
+                : item with { Outcome = RunItemOutcome.Failed, Message = $"Fehlgeschlagen: {result.Message}" };
         }
 
-        var verb = side == TweakSide.Applied ? "Angewendet" : "Auf Standard gesetzt";
+        var nowPresent = after.TryGetValue(key, out var now);
+        if (written is not null ? PreferenceValue.SameData(now, written) : !nowPresent)
+        {
+            return Done(item, target, side, keep, Data(now), "");
+        }
+
+        if (!(nowPresent && now is null) && !PreferenceValue.SameData(now, old))
+        {
+            // the key changed, but not to the target: it is recorded as it is now, so the way back can still put the old value back
+            return Done(item, target, side, keep, Data(now), $" (macOS hat einen anderen Wert gespeichert: {PreferenceText(now)})");
+        }
+
+        var problem = result.Succeeded ? $"macOS hat den Wert nicht übernommen (jetzt: {PreferenceText(now)})." : $"Fehlgeschlagen: {result.Message}";
+        return item with { Outcome = RunItemOutcome.Failed, Message = problem, Data = Data(now) };
+    }
+
+    /// <summary>A key that changed: the item with the way it went, the backup (or none) and when it shows; <paramref name="note"/> after the verb.</summary>
+    private static RunItem Done(RunItem item, Target target, TweakSide side, bool keep, string data, string note)
+    {
+        var verb = (side == TweakSide.Applied ? "Angewendet" : "Auf Standard gesetzt") + note;
         var backup = keep ? " – der Wert davor steht im Verlauf." : " – ohne Sicherung (Einstellung „Nichts sichern“); „Auf Standard zurücksetzen“ bleibt möglich.";
         var effect = EffectSentence(target.Tweak.Effect);
         return item with
@@ -157,15 +205,20 @@ public static partial class TweakService
         };
     }
 
-    /// <summary>Von der Organisation verwaltet: a configuration profile sets one of the keys.</summary>
+    /// <summary>
+    /// Von der Organisation verwaltet: a configuration profile sets one of the keys – or managed preferences of its domain are there but cannot be
+    /// read (they count as set, never as free).
+    /// </summary>
     private static async Task<string?> ManagedByProfileAsync(IEnumerable<PreferenceChange> changes, CancellationToken cancellationToken)
     {
-        foreach (var change in changes)
+        foreach (var change in changes.Where(change => MacDefaults.IsValidDomain(change.Place) && MacDefaults.IsValidKey(change.Name)))
         {
-            if (MacDefaults.IsValidDomain(change.Place) && MacDefaults.IsValidKey(change.Name)
-                && await MacDefaults.IsManagedAsync(change.Place, change.Name, cancellationToken).ConfigureAwait(false))
+            switch (await MacDefaults.IsManagedAsync(change.Place, change.Name, cancellationToken).ConfigureAwait(false))
             {
-                return $"Von der Organisation verwaltet – ein Konfigurationsprofil legt „{change.Name}“ fest.";
+                case true:
+                    return $"Von der Organisation verwaltet – ein Konfigurationsprofil legt „{change.Name}“ fest.";
+                case null:
+                    return "Von der Organisation verwaltet – die verwalteten Einstellungen ließen sich nicht lesen.";
             }
         }
 

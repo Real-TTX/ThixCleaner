@@ -2,13 +2,13 @@
                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                xmlns:mat="using:MatDesktop"
                x:Class="ThixCleaner.MainWindow"
-               Title="ThixCleaner" Width="1360" Height="860" MinWidth="900" MinHeight="560"
+               Title="ThixCleaner" Width="1360" Height="860" MinWidth="900" MinHeight="640"
                WindowStartupLocation="CenterScreen">
   <!--
     The one window of ThixCleaner in MatDesktop's chrome: the title bar (DESK-03: logo and word mark, the computer in the middle, the caption
     buttons on Windows, the traffic lights on macOS), the menu (DESK-04: Übersicht, Reinigung, Registry (Windows) / App-Reste (macOS),
-    Autostart, Programme, Software-Updates, Speicher, Duplikate, Verlauf, Profile, Einstellungen below a line, at its foot the cloud state,
-    the version = About and the fold to a rail) and the page.
+    Autostart, Tweaks, Programme, Software-Updates, Speicher, Duplikate, Verlauf, Profile, Einstellungen below a line, at its foot the cloud
+    state, the version = About and the fold to a rail) and the page. MinHeight: the eleven sections and the foot of the menu never overlap.
   -->
   <Grid RowDefinitions="Auto,*">
     <mat:MatTitleBar x:Name="TitleBar" AppName="ThixCleaner">

@@ -160,6 +160,9 @@ public sealed record PreferenceChange : TweakChange
 
     /// <summary>The applied value is the path of this folder below the home folder ("Pictures").</summary>
     public string AppliedHomeFolder { get; init; } = "";
+
+    /// <summary>The path of this folder below the home folder counts as standard too ("Desktop": what the Screenshot app writes for macOS' own place).</summary>
+    public string DefaultHomeFolder { get; init; } = "";
 }
 
 /// <summary>

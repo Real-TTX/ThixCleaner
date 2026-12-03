@@ -161,11 +161,13 @@ public static partial class TweakCatalog
         Mac("mac.screenshot.location-pictures", TweakCategory.Screenshots, "Bildschirmfotos im Ordner „Bilder“ sichern",
             "Neue Bildschirmfotos landen im Ordner „Bilder“ statt auf dem Schreibtisch. Der Schreibtisch bleibt aufgeräumt.") with
         {
-            Changes = [new PreferenceChange { Place = ScreenCapture, Name = "location", AppliedHomeFolder = "Pictures" }],
+            // the Desktop chosen in the Screenshot app is macOS' own place: standard, not a value of its own
+            Changes = [new PreferenceChange { Place = ScreenCapture, Name = "location", AppliedHomeFolder = "Pictures", DefaultHomeFolder = "Desktop" }],
             Effect = TweakEffect.MenuBarRestart,
             Recommended = true,
             Requires = new TweakCondition { HomeFolder = "Pictures", Reason = "Der Ordner „Bilder“ fehlt." },
-            Note = "Die App „Bildschirmfoto“ (⇧⌘5 › Optionen › „Sichern unter“) schreibt dieselbe Einstellung – eine Wahl dort ersetzt den Tweak.",
+            Note = "Die App „Bildschirmfoto“ (⇧⌘5 › Optionen › „Sichern unter“) schreibt dieselbe Einstellung – eine Wahl dort ersetzt den Tweak. Er " +
+                   "wirkt nur, solange Bildschirmfotos als Datei gesichert werden, nicht in die Zwischenablage oder die Vorschau.",
         },
         Mac("mac.screenshot.no-shadow", TweakCategory.Screenshots, "Fensterfotos ohne Schatten",
             "Bildschirmfotos einzelner Fenster (⇧⌘4, dann Leertaste) haben keinen Schlagschatten und keinen transparenten Rand mehr.") with

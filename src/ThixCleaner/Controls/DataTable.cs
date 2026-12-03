@@ -26,7 +26,9 @@ public sealed record TableGroup(string Key, string Title, string Detail, string 
 public sealed class DataTable : Grid
 {
     private readonly IReadOnlyList<TableColumn> _columns;
+    private readonly HashSet<int> _hidden = [];
     private readonly ListBox _list = new();
+    private Grid _header;
     private readonly TextBlock _empty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 18), HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Pager _pager;
     private IReadOnlyList<object> _items = [];
@@ -38,16 +40,8 @@ public sealed class DataTable : Grid
         _columns = columns;
         _pager = new Pager(pageSize);
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
-        var header = Row(columns.Select(column => (Control)new TextBlock
-        {
-            Text = column.Header,
-            FontSize = MatTokens.Type.FsXs,
-            FontWeight = FontWeight.SemiBold,
-            HorizontalAlignment = column.Alignment,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        }.Themed("MatText.Muted")).ToList());
-        header.Margin = new Thickness(MatTokens.Size.Space4 + 1, 0, MatTokens.Size.Space4 + 1, 6);
-        Children.Add(header);
+        _header = Header();
+        Children.Add(_header);
 
         _list.Theme = Ui.Theme("MatList");
         _list.ItemContainerTheme = Ui.Theme("MatCardRow");
@@ -150,7 +144,42 @@ public sealed class DataTable : Grid
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Leaves a column out of the header and every row, or shows it again (a column of check boxes where nothing can be chosen takes no room, not
+    /// even its gap).
+    /// </summary>
+    public void SetColumnHidden(int index, bool hidden)
+    {
+        if (!(hidden ? _hidden.Add(index) : _hidden.Remove(index)))
+        {
+            return;
+        }
+
+        Children.Remove(_header);
+        _header = Header();
+        Children.Insert(0, _header);
+        _list.ItemsSource = null;
+        ShowPage();
+    }
+
+    /// <summary>Whether a column is left out (<see cref="SetColumnHidden"/>).</summary>
+    public bool IsColumnHidden(int index) => _hidden.Contains(index);
+
     private object KeyFor(object item) => KeyOf?.Invoke(item) ?? item;
+
+    private Grid Header()
+    {
+        var header = Row(_columns.Select(column => (Control)new TextBlock
+        {
+            Text = column.Header,
+            FontSize = MatTokens.Type.FsXs,
+            FontWeight = FontWeight.SemiBold,
+            HorizontalAlignment = column.Alignment,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        }.Themed("MatText.Muted")).ToList());
+        header.Margin = new Thickness(MatTokens.Size.Space4 + 1, 0, MatTokens.Size.Space4 + 1, 6);
+        return header;
+    }
 
     /// <summary>
     /// The pages: <paramref name="pageSize"/> rows each – headings (<see cref="TableGroup"/>) do not count, so "1–50 von 139" means rows.
@@ -245,8 +274,13 @@ public sealed class DataTable : Grid
             return title;
         }
 
-        var cells = _columns.Select(column =>
+        var cells = _columns.Select((column, index) =>
         {
+            if (_hidden.Contains(index))
+            {
+                return new Panel();
+            }
+
             var cell = column.Cell(item);
             cell.HorizontalAlignment = column.Alignment;
             cell.VerticalAlignment = VerticalAlignment.Center;
@@ -255,17 +289,19 @@ public sealed class DataTable : Grid
         return Row(cells);
     }
 
+    /// <summary>A row of cells in the widths of the columns (a hidden column is left out with its cell).</summary>
     private Grid Row(IReadOnlyList<Control> cells)
     {
         var grid = new Grid { ColumnSpacing = 14 };
-        foreach (var column in _columns)
-        {
-            grid.ColumnDefinitions.Add(new ColumnDefinition(column.Width));
-        }
-
         for (var index = 0; index < cells.Count; index++)
         {
-            SetColumn(cells[index], index);
+            if (_hidden.Contains(index))
+            {
+                continue;
+            }
+
+            grid.ColumnDefinitions.Add(new ColumnDefinition(_columns[index].Width));
+            SetColumn(cells[index], grid.ColumnDefinitions.Count - 1);
             grid.Children.Add(cells[index]);
         }
 

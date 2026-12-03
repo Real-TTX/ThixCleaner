@@ -187,6 +187,9 @@ public sealed class RunDetailView : UserControl
         try
         {
             _itemToolbar.Search.Text = "";
+            // a run of tweaks changed settings: its filter says "Geändert" where a clean says "Entfernt"
+            _itemToolbar.Filter!.ItemsSource = (string[])["Alle Ergebnisse", "Wiederherstellbar",
+                .. OutcomeFilters.Select(outcome => outcome == RunItemOutcome.Removed && run.Kind == RunKind.Tweak ? Texts.Changed : Texts.Of(outcome))];
             _itemToolbar.FilterIndex = 0;
             _itemSort.SelectedIndex = 0;
             _itemKinds = [.. HistoryService.Items(run.Id).Select(item => item.Kind).Distinct().Order()];
@@ -452,9 +455,14 @@ public sealed class RunDetailView : UserControl
 
     private void ShowOverview(CleanRun run)
     {
-        _removedTile.Value = Ui.FormatSize(run.RemovedBytes);
-        _removedTile.Detail = Texts.Count(Texts.RemovedCountOf(run), "Element", "Elemente");
-        _backupTile.Value = run.IsRemote ? "–" : Ui.FormatSize(run.BackedUpBytes);
+        // a run of values (tweaks, startup entries) has no sizes: what it changed, and what of it is in the backup, counted
+        var noSizes = Texts.HasNoSizes(run);
+        _removedTile.Label = noSizes ? Texts.Changed : "Bereinigt";
+        _removedTile.Value = noSizes ? Texts.ChangedOf(run, Texts.RemovedCountOf(run)) : Ui.FormatSize(run.RemovedBytes);
+        _removedTile.Detail = noSizes ? Texts.Of(run.Kind) : Texts.Count(Texts.RemovedCountOf(run), "Element", "Elemente");
+        _backupTile.Value = run.IsRemote ? "–"
+            : noSizes ? Texts.ChangedOf(run, HistoryService.Items(run.Id).Count(item => item.BackedUp && Texts.IsChoosable(item)))
+            : Ui.FormatSize(run.BackedUpBytes);
         _backupTile.Detail = run.IsRemote
             ? "auf dem anderen Gerät"
             : run.HasBackup && run.BackupExpiresAt is { } until ? $"{Texts.Of(run.BackupState)} · bis {Texts.Until(until)}" : Texts.Of(run.BackupState);
@@ -473,7 +481,9 @@ public sealed class RunDetailView : UserControl
         facts.Add(new MatFact("Gerät", run.IsRemote ? $"{run.DeviceName} (über die Cloud)" : $"{run.DeviceName} (dieses Gerät)"));
         facts.Add(new MatFact("Ergebnis", run.Summary.Length > 0 ? $"{Texts.Of(run.Outcome)} – {run.Summary}" : Texts.Of(run.Outcome)));
         facts.Add(new MatFact("Sicherung", run.IsRemote ? "Liegt auf dem anderen Gerät" : Texts.Of(run.BackupState) +
-            (run.HasBackup && run.BackupExpiresAt is { } expiry ? $" – {Ui.FormatSize(run.BackedUpBytes)} bis {Texts.Until(expiry)}" : "")));
+            (run.HasBackup && run.BackupExpiresAt is { } expiry
+                ? run.BackedUpBytes > 0 ? $" – {Ui.FormatSize(run.BackedUpBytes)} bis {Texts.Until(expiry)}" : $" bis {Texts.Until(expiry)}"
+                : "")));
         if (!run.IsRemote && run.BackupFolder.Length > 0)
         {
             facts.Add(new MatFact("Sicherungsordner", run.BackupFolder, IsMono: true));
@@ -657,7 +667,7 @@ public sealed class RunDetailView : UserControl
 
     /// <summary>The outcome as a word with its dot; the message column says the rest (an item that did not go back is still in the backup).</summary>
     private static StackPanel OutcomeCell(RunItem item) =>
-        TableCells.Pair(new StatePill().Show(Texts.Of(item.Outcome), Texts.ColorOf(item.Outcome)),
+        TableCells.Pair(new StatePill().Show(Texts.OutcomeOf(item), Texts.ColorOf(item.Outcome)),
             item.Outcome == RunItemOutcome.RestoreFailed ? "noch in der Sicherung" : "", indent: 17);
 
     private async Task<string?> ChooseFileAsync(string suggestedName)

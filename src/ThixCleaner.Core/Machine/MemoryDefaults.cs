@@ -17,6 +17,12 @@ public sealed class MemoryDefaults
     private readonly Dictionary<string, Dictionary<string, object>> _domains = new(StringComparer.Ordinal);
     private readonly HashSet<string> _denied = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// <c>export</c> of a domain that does not exist answers like <c>defaults read</c>: "Domain … does not exist", exit code 1 (tests: whichever way the
+    /// real tool answers, such a domain is empty, not unknown). Off: an empty plist, exit code 0.
+    /// </summary>
+    public bool MissingDomainFails { get; set; }
+
     /// <summary>A key with its value (demo, tests).</summary>
     public void Seed(string domain, string key, PreferenceValue value)
     {
@@ -85,6 +91,11 @@ public sealed class MemoryDefaults
 
     private ProcessResult Export(string domain)
     {
+        if (MissingDomainFails && DomainOf(domain, create: false) is null)
+        {
+            return new ProcessResult(1, "", $"\nDomain {domain} does not exist\n");
+        }
+
         var text = new StringBuilder("""
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

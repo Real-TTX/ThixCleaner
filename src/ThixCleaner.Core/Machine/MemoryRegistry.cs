@@ -197,6 +197,15 @@ public sealed class MemoryRegistry : IRegistry
         }
     }
 
+    /// <summary>Writes into the key are allowed again (<see cref="DenyWrites"/>).</summary>
+    public void AllowWrites(string key)
+    {
+        lock (_gate)
+        {
+            _writeProtected.Remove(RegistryPath.Normalize(key));
+        }
+    }
+
     private readonly HashSet<string> _writeProtected = new(StringComparer.OrdinalIgnoreCase);
 
     private void EnsureWritable(string key)

@@ -1486,10 +1486,19 @@ public sealed class RunSession
         }
     }
 
+    /// <summary>
+    /// The item changed a setting instead of removing something: a macOS preference, a value of a tweak (written or deleted), a registry value
+    /// written with new data – "Geändert" in Verlauf and the protocol, never "Entfernt".
+    /// </summary>
+    public static bool IsChange(RunItem item) =>
+        item.Kind == RunItemKind.Preference || item.CleanerId.StartsWith(TweakDefinition.CleanerPrefix, StringComparison.Ordinal)
+                                            || DataOf(item) is { After: not null, KeyBefore: null };
+
     private static string LineOf(RunItem item)
     {
         var what = item.Outcome switch
         {
+            RunItemOutcome.Removed when IsChange(item) => item.BackedUp ? "Gesichert und geändert" : "Geändert",
             RunItemOutcome.Removed => item.BackedUp ? "Gesichert und entfernt" : "Entfernt",
             RunItemOutcome.Skipped => "Übersprungen",
             RunItemOutcome.Failed => "Fehlgeschlagen",

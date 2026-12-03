@@ -85,13 +85,14 @@ public sealed class TweakUiTests : IDisposable
         string Word(string id) => Texts.StateOf(list.Available.Single(entry => entry.Id == id)).Word;
         Assert.Equal("Geändert", Word("win.contextmenu.classic"));
         Assert.Equal("Teilweise", Word("win.privacy.settings-suggestions"));
-        Assert.Equal("Eigener Wert", Word("win.privacy.tailored-experiences"));
+        Assert.Equal("Eigener Wert", Word("win.performance.menu-show-delay"));
+        Assert.Equal("Standard", Word("win.privacy.tailored-experiences")); // Windows' own 2
         Assert.Equal("Verwaltet", Word("win.privacy.feedback-frequency"));
         Assert.Equal("Standard", Word("win.explorer.file-extensions"));
 
         // Geändert: applied, in part or with a value of its own
         page.Toolbar.FilterIndex = 1;
-        Assert.Equal(["win.privacy.tailored-experiences", "win.privacy.settings-suggestions", "win.contextmenu.classic", "win.taskbar.task-view"],
+        Assert.Equal(["win.privacy.settings-suggestions", "win.contextmenu.classic", "win.taskbar.task-view", "win.performance.menu-show-delay"],
             Entries(page).Select(entry => entry.Id));
         Assert.Equal("4 von 29 Tweaks", page.CountText.Text);
         page.Toolbar.FilterIndex = 2;
@@ -168,7 +169,7 @@ public sealed class TweakUiTests : IDisposable
         // "Empfohlene auswählen": the recommended ones not applied yet – never an applied or a managed one
         page.ChooseRecommended();
         Assert.Contains("win.explorer.file-extensions", page.Chosen);
-        Assert.Contains("win.privacy.tailored-experiences", page.Chosen); // a value of its own
+        Assert.Contains("win.privacy.tailored-experiences", page.Chosen); // Windows' own 2: standard, still to apply
         Assert.DoesNotContain("win.privacy.feedback-frequency", page.Chosen);
         Assert.DoesNotContain("win.contextmenu.classic", page.Chosen);
         Assert.All(page.Chosen, id => Assert.True(TweakCatalog.ById(id)!.Recommended));
@@ -204,7 +205,10 @@ public sealed class TweakUiTests : IDisposable
             @"HKCU\…\Explorer\Advanced › HideFileExt: 1 → 0",
         ], sheet.Lines);
         Assert.Contains(sheet.Notes, note => note.StartsWith("Jeder Wert davor kommt als Schnappschuss und in registry.reg in die Sicherung", StringComparison.Ordinal));
-        Assert.Contains(sheet.Notes, note => note.Contains("„Explorer neu starten“", StringComparison.Ordinal));
+        // the restart names the tweak that needs it – not the advertising ID, which shows at once
+        var restartNote = Assert.Single(sheet.Notes, note => note.Contains("„Explorer neu starten“", StringComparison.Ordinal));
+        Assert.StartsWith("„Dateiendungen anzeigen“ zeigt sich nach einem Neustart des Explorers", restartNote, StringComparison.Ordinal);
+        Assert.Contains("Kopiervorgänge", restartNote, StringComparison.Ordinal);
         Assert.DoesNotContain(sheet.Notes, note => note.Contains("Administratorrechte", StringComparison.Ordinal));
         Assert.Equal("Anwenden", ((IconLabel)sheet.ConfirmButton!.Content!).Text);
         PageDriver.Save(window, "tweaks-confirm");
@@ -228,6 +232,10 @@ public sealed class TweakUiTests : IDisposable
         Assert.True(page.RestartButton(TweakEffect.ExplorerRestart).IsVisible);
         Assert.False(page.RestartButton(TweakEffect.FinderRestart).IsVisible);
         Assert.True(page.HistoryButton.IsVisible && page.UndoButton.IsVisible && page.BackToListButton.IsVisible);
+        // the restart stands at its note in the card; the row below keeps Zur Liste, Im Verlauf ansehen, Rückgängig machen with their words
+        Assert.Contains(page.RestartButton(TweakEffect.ExplorerRestart), page.ResultCard!.GetVisualDescendants());
+        Assert.DoesNotContain(page.RestartButton(TweakEffect.ExplorerRestart), ((ActionBar)page.UndoButton.Parent!).Children);
+        Assert.Contains(NamesIn(page.ResultCard), name => name.StartsWith("Explorer „Dateiendungen anzeigen“ zeigt sich", StringComparison.Ordinal));
         Assert.False(page.ApplyButton.IsVisible);
         Assert.DoesNotContain(Commands.Calls, call => call.Program.EndsWith("taskkill.exe", StringComparison.OrdinalIgnoreCase));
         Assert.Empty(page.Chosen);
@@ -238,6 +246,9 @@ public sealed class TweakUiTests : IDisposable
         WaitUntil(window, () => !page.RestartButton(TweakEffect.ExplorerRestart).IsVisible);
         Assert.Single(Commands.Calls, call => call.Program.EndsWith("taskkill.exe", StringComparison.OrdinalIgnoreCase) && !call.Elevated);
         Assert.StartsWith("Der Explorer wurde neu gestartet", page.Message.Text, StringComparison.Ordinal);
+        // the card no longer asks for the click it got
+        Assert.Contains(NamesIn(page.ResultCard!), name => name == $"Explorer {Texts.RestartDone}");
+        Assert.DoesNotContain(NamesIn(page.ResultCard!), name => name.Contains("„Explorer neu starten“ erledigt das", StringComparison.Ordinal));
 
         // "Rückgängig machen": every value as before, the list again
         await page.UndoAsync();
@@ -246,6 +257,88 @@ public sealed class TweakUiTests : IDisposable
         Assert.Null(page.Result);
         Assert.True(page.ApplyButton.IsVisible);
         Assert.Equal(BackupState.Restored, HistoryService.Get(result.Run.Id)!.BackupState);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task The_confirmation_shows_every_value_name_whole_and_stays_usable_in_a_small_window()
+    {
+        var (page, window) = await OpenAsync(OsPlatform.Windows);
+        page.Choose(["win.privacy.settings-suggestions", "win.tips.windows-tips"]);
+        var task = page.ApplyChosenAsync();
+        PageDriver.Settle(window);
+        var sheet = TweakConfirmSheet.Current(page.Host)!;
+
+        // each key once per tweak, its values under it – their names whole: they are what tells the values of one key apart
+        var texts = sheet.GetVisualDescendants().OfType<TextBlock>().ToList();
+        Assert.Equal(2, texts.Count(text => text.Text == @"HKCU\…\CurrentVersion\ContentDeliveryManager"));
+        var names = texts.Where(text => text.Text?.StartsWith("SubscribedContent-", StringComparison.Ordinal) == true).ToList();
+        Assert.Equal(sheet.Plan.Steps.Count, names.Count);
+        Assert.All(names, name => Assert.True(name.TextTrimming == Avalonia.Media.TextTrimming.None && name.TextWrapping == Avalonia.Media.TextWrapping.Wrap));
+        Click(sheet.CancelButton);
+        PageDriver.Complete(task);
+        window.Close();
+
+        // the Mac demo at the page's width of the smallest window, every tweak that can be applied: the card never wider than the page, the exact
+        // values keep their room and the many notes scroll under them
+        var (mac, small) = await OpenAsync(OsPlatform.MacOS, 652, 600);
+        mac.Choose([.. mac.List!.Available.Where(entry => entry.CanApply).Select(entry => entry.Id)]);
+        task = mac.ApplyChosenAsync();
+        PageDriver.Settle(small);
+        var big = TweakConfirmSheet.Current(mac.Host)!;
+        var card = (Border)big.Children[0];
+        var well = big.GetVisualDescendants().OfType<Border>().First(border => Avalonia.Automation.AutomationProperties.GetName(border) == "Änderungen");
+        Assert.True(big.Notes.Count >= 5);
+        Assert.True(well.Bounds.Height >= 150, $"the list of the exact values is {well.Bounds.Height} px high");
+        Assert.True(card.Bounds.Width <= mac.Host.Bounds.Width - 48 + 0.5, $"the card is {card.Bounds.Width} px wide on {mac.Host.Bounds.Width} px");
+        Assert.True(card.Bounds.Height <= mac.Host.Bounds.Height - 48 + 0.5);
+        PageDriver.Save(small, "tweaks-confirm-small");
+        Click(big.CancelButton);
+        PageDriver.Complete(task);
+        small.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task In_a_short_window_the_table_keeps_its_height_and_the_page_scrolls()
+    {
+        // the page at the width and below the height of the smallest window: the table never shrinks to a slit
+        var (page, window) = await OpenAsync(OsPlatform.Windows, 652, 480);
+        var shortScroll = window.GetVisualDescendants().OfType<FitOrScroll>().Single();
+        Assert.True(page.Table.Bounds.Height >= TweaksPage.MinTableHeight - 1, $"the table is {page.Table.Bounds.Height} px high");
+        Assert.True(shortScroll.Extent.Height > shortScroll.Viewport.Height); // the page scrolls instead
+        PageDriver.Save(window, "tweaks-short");
+        window.Close();
+
+        // in a window of normal size nothing scrolls: the table takes the rest
+        (page, window) = await OpenAsync(OsPlatform.Windows);
+        var scroll = window.GetVisualDescendants().OfType<FitOrScroll>().Single();
+        Assert.True(scroll.Extent.Height <= scroll.Viewport.Height + 0.5, $"extent {scroll.Extent.Height} in a viewport of {scroll.Viewport.Height}");
+        Assert.True(page.Table.Bounds.Height > TweaksPage.MinTableHeight);
+        window.Close();
+
+        // the intro promises no backup that "Nichts sichern" would not keep, and the window is never so short that the menu runs into its foot
+        Assert.Contains("wie unter „Reinigung & Sicherung“ eingestellt", TweaksPage.Intro, StringComparison.Ordinal);
+        var main = PageDriver.Open();
+        Assert.True(main.MinHeight >= 620);
+        main.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_tweak_applied_only_in_part_is_marked_so_in_the_result()
+    {
+        var (page, window) = await OpenAsync(OsPlatform.Windows);
+        // Windows protects the advertising ID's mirror: one of its two values stays
+        ((MemoryRegistry)Machine.Registry).DenyWrites(@"HKCU\Software\Microsoft\Windows\CurrentVersion\CPSS\Store\AdvertisingInfo");
+        page.Choose(["win.privacy.advertising-id"]);
+        page.Confirm = _ => Task.FromResult(TweakDecision.Confirm);
+
+        await page.ApplyChosenAsync();
+
+        var name = TweakCatalog.ById("win.privacy.advertising-id")!.Name;
+        Assert.Equal($"„{name}“ teilweise angewendet · 1 Wert übersprungen", page.Result!.Run.Summary);
+        var notes = NamesIn(page.ResultCard!);
+        Assert.Contains($"{name} Nur teilweise geändert – was nicht ging, steht darunter.", notes);
+        Assert.Contains(notes, note => note.StartsWith($"{name} {TweakService.ProtectedByWindows}", StringComparison.Ordinal));
         window.Close();
     }
 
@@ -295,12 +388,21 @@ public sealed class TweakUiTests : IDisposable
         Assert.Empty(page.Chosen); // no check box
         PageDriver.Settle(window);
         Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(), box => box.IsEffectivelyVisible);
+        Assert.True(page.Table.IsColumnHidden(0)); // and its column takes no room
 
         page.ShowTweak("win.explorer.file-extensions");
         Assert.True(page.IsDetailShown);
         Assert.False(page.Detail.ApplyButton.IsVisible);
         Assert.False(page.Detail.ResetButton.IsVisible);
         Assert.Contains("DisableTweaks", page.Detail.Message.Text, StringComparison.Ordinal);
+        Assert.Equal(page.Notice.Severity, page.Detail.Message.Severity); // the same fact in the same colour
+        Assert.Null(page.Detail.Facts.ValueOf("Rückgängig")); // nothing to set back here
+
+        // the policy gone: the check boxes and their column are back
+        AccessPolicy.UsePolicyReaderForTests(_ => false);
+        page.ShowList();
+        await page.LoadAsync();
+        Assert.False(page.Table.IsColumnHidden(0));
         window.Close();
     }
 
@@ -328,15 +430,26 @@ public sealed class TweakUiTests : IDisposable
         var bar = (ActionBar)detail.ApplyButton.Parent!;
         Assert.Equal([detail.ApplyButton, detail.BackButton, detail.ResetButton], bar.Children.OfType<Button>().Where(button => button.IsVisible));
         Assert.True(ActionBar.GetSeparated(detail.ResetButton));
+        Assert.NotNull(detail.Facts.ValueOf("Rückgängig"));
         detail.SelectTab(TweakDetailView.ChangesTab);
         Assert.Equal(1, detail.Tabs.SelectedIndex);
+        PageDriver.Settle(window);
+        // a value cut in a narrow column is whole in its tool tip
+        var standard = window.GetVisualDescendants().OfType<TextBlock>().First(text => text.Text == "nicht gesetzt oder 1");
+        Assert.Equal("nicht gesetzt oder 1", ToolTip.GetTip(standard));
         PageDriver.Save(window, "tweak-changes");
 
-        // managed: only shown, the organisation named
+        // managed: only shown, the organisation named – the state said once, nothing about a way back
         page.ShowTweak("win.privacy.feedback-frequency");
         Assert.Equal("Verwaltet", detail.StateWord);
         Assert.False(detail.ApplyButton.IsVisible || detail.ResetButton.IsVisible);
         Assert.Contains("Organisation", detail.Message.Text, StringComparison.Ordinal);
+        Assert.StartsWith("Von der Organisation verwaltet – die Richtlinie", detail.Facts.ValueOf("Zustand"), StringComparison.Ordinal);
+        Assert.Null(detail.Facts.ValueOf("Rückgängig"));
+
+        // a value of its own: the reason says the state
+        page.ShowTweak("win.performance.menu-show-delay");
+        Assert.StartsWith("Eigener Wert bei „MenuShowDelay“", detail.Facts.ValueOf("Zustand"), StringComparison.Ordinal);
 
         // applied and careful: only "Auf Standard zurücksetzen", the badge and the note "Vorsicht"
         page.ShowTweak("win.contextmenu.classic");
@@ -415,7 +528,7 @@ public sealed class TweakUiTests : IDisposable
 
         // what is missing here (not what is applied here already), what this version does not know counted
         Assert.True(page.OfferCard.IsVisible);
-        Assert.Equal("„ANNA-LAPTOP“ hat 2 Tweaks angewendet, die hier fehlen: „Dateiendungen anzeigen“, „Versteckte Dateien anzeigen“. Dazu kommt 1 " +
+        Assert.Equal("„ANNA-LAPTOP“ hat 2 Tweaks angewendet, die hier fehlen: „Dateiendungen anzeigen“ und „Versteckte Dateien anzeigen“. Dazu kommt 1 " +
                      "Tweak, den diese Version von ThixCleaner noch nicht kennt.", page.OfferText);
 
         // "Übernehmen …": the plan of this machine's own catalog, then the normal confirmation – "Abbrechen" changes nothing
@@ -451,15 +564,38 @@ public sealed class TweakUiTests : IDisposable
         var detail = window.HistoryPage.Detail;
         Assert.Equal("Tweaks", detail.Facts.ValueOf("Art"));
         Assert.Equal("Abgeschlossen – 2 Tweaks angewendet", detail.Facts.ValueOf("Ergebnis"));
-        Assert.Contains("Dateiendungen anzeigen", HistoryService.Items(applied.Run.Id).Select(item => Texts.NameOf(item).Name));
+        var items = HistoryService.Items(applied.Run.Id);
+        Assert.Contains("Dateiendungen anzeigen", items.Select(item => Texts.NameOf(item).Name));
 
-        // the question names what goes back – no size of nothing, no file that would lie beside its place, the rule of the values written since
+        // every value written is "Geändert", never "Entfernt" – in the items, their filter and the protocol
+        Assert.All(items, item => Assert.Equal("Geändert", Texts.OutcomeOf(item)));
+        Assert.Contains("Geändert", detail.ItemToolbar.Filter!.Items.Cast<string>());
+        Assert.DoesNotContain("Entfernt", detail.ItemToolbar.Filter!.Items.Cast<string>());
+        var protocol = HistoryActions.ProtocolLines(applied.Run.Id).Select(line => line.Text).ToList();
+        Assert.Contains(protocol, line => line.Contains("Gesichert und geändert: ", StringComparison.Ordinal));
+        Assert.DoesNotContain(protocol, line => line.Contains("Gesichert und entfernt", StringComparison.Ordinal));
+
+        // the two values of the advertising ID tell apart by their names
+        var advertising = items.Where(item => item.CleanerId == "tweak.win.privacy.advertising-id").Select(item => Texts.NameOf(item).Where).ToList();
+        Assert.Equal([@"HKCU\…\CurrentVersion\AdvertisingInfo › Enabled", @"HKCU\…\Store\AdvertisingInfo › Value"], advertising.Order());
+
+        // a run of values has no sizes: what it changed, counted, and no "0 B" anywhere
+        Assert.Equal(("Geändert", "3 Werte"), (detail.RemovedTile.Label, detail.RemovedTile.Value));
+        Assert.DoesNotContain("0 B", Texts.BackupLine(applied.Run), StringComparison.Ordinal);
+        Assert.DoesNotContain("0 B", detail.Facts.ValueOf("Sicherung"), StringComparison.Ordinal);
+        Assert.Equal("–", Texts.RemovedOf(applied.Run));
+
+        // the question names what goes back – no size of nothing, no file that would lie beside its place, the rule of the values written since,
+        // and when exactly this run's tweaks show their old values (only the Explorer of Windows – no Finder, no Dock)
         var question = RunDetailView.RevertQuestion(applied.Run);
         Assert.Contains("3 Elemente kommen aus der Sicherung an ihren Platz zurück.", question.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("(0 B)", question.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Datei daneben", question.Message, StringComparison.Ordinal);
         Assert.Contains("nie überschrieben", question.Message, StringComparison.Ordinal);
-        Assert.Contains("neu gestartet wird dabei nichts", question.Message, StringComparison.Ordinal);
+        Assert.Contains("Seinen alten Wert zeigt „Dateiendungen anzeigen“ erst nach einem Neustart des Explorers – neu gestartet wird dabei nichts.",
+            question.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Finder", question.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Dock", question.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Datei daneben", Texts.RevertExplanation(applied.Run), StringComparison.Ordinal);
 
         Assert.Contains("win.explorer.file-extensions", CleanerStore.Find<TweakSet>(TweakService.ThisDeviceSetId)!.Applied);
@@ -487,12 +623,12 @@ public sealed class TweakUiTests : IDisposable
         Changes = [new RegistryChange { Place = @"HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting", Name = "Disabled", Applied = RegistryValue.DWord("Disabled", 1) }],
     };
 
-    /// <summary>The page on the demo computer of <paramref name="platform"/>, read once.</summary>
-    private static async Task<(TweaksPage Page, Window Window)> OpenAsync(OsPlatform platform)
+    /// <summary>The page on the demo computer of <paramref name="platform"/>, read once (in a window of that size).</summary>
+    private static async Task<(TweaksPage Page, Window Window)> OpenAsync(OsPlatform platform, double width = 1360, double height = 860)
     {
         Machine.UseDemo(platform);
         var page = new TweaksPage();
-        var window = new Window { Content = page, Width = 1360, Height = 860 };
+        var window = new Window { Content = page, Width = width, Height = height };
         window.Show();
         await page.LoadAsync();
         PageDriver.Settle(window);
@@ -536,4 +672,8 @@ public sealed class TweakUiTests : IDisposable
     /// <summary>Every text shown in the window.</summary>
     private static List<string> TextsOf(Window window) =>
         [.. window.GetVisualDescendants().OfType<TextBlock>().Where(text => text.IsEffectivelyVisible).Select(text => text.Text ?? "")];
+
+    /// <summary>The names of the parts of a control (a note of a card is named "title text").</summary>
+    private static List<string> NamesIn(Control root) =>
+        [.. root.GetVisualDescendants().OfType<Control>().Select(Avalonia.Automation.AutomationProperties.GetName).OfType<string>().Where(name => name.Length > 0)];
 }

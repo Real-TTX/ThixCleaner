@@ -277,6 +277,22 @@ public static class ElevationService
         }
     }
 
+    /// <summary>
+    /// A registry item the helper puts back at a place that is its own only because of a tweak must be exactly what the catalog's tweak changed
+    /// (<see cref="TweakCatalog.AllowsElevatedRestore"/>); the places of the features keep their own checks.
+    /// </summary>
+    internal static bool AllowsRestore(string cleanerId, RegistryItemData data)
+    {
+        try
+        {
+            return IsFeatureRegistryKey(RegistryPath.Normalize(data.Key)) || TweakCatalog.AllowsElevatedRestore(cleanerId, data);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private static void Execute(RunSession session, JobOperation operation, List<RunItem> restored)
     {
         var options = new ItemOptions { CleanerId = operation.CleanerId, Recreatable = operation.Recreatable, Kind = operation.ItemKind };

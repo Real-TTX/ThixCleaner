@@ -98,8 +98,10 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   zeigt nur die Tweaks des eigenen Systems, nach Bereich gruppiert, mit Suche, Filter (Alle, Geändert, Standard, Empfohlen), Bereich und
   Sortierung; jeder Tweak mit seinem Zustand (Standard, Geändert, Teilweise, Eigener Wert, Verwaltet), „Empfohlen“ / „Vorsicht“ und wann er
   wirkt („nach Explorer-Neustart“, „nach dem Abmelden“). „Empfohlene auswählen“, „Anwenden“ und „Auf Standard zurücksetzen“ fragen vorher
-  mit jedem Wert (vorher → nachher), der Sicherung und – wo nötig – den Administratorrechten; danach „Explorer / Finder / Dock neu starten“
-  (nur auf Klick, nie von selbst), „Im Verlauf ansehen“ und „Rückgängig machen“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
+  mit jedem Wert (vorher → nachher, jeder Name ganz), der Sicherung, welcher Tweak einen Neustart braucht und – wo nötig – den
+  Administratorrechten; danach steht bei jedem Neustart sein Knopf „Explorer / Finder / Dock neu starten“ (nur auf Klick, nie von selbst, nur
+  der Explorer dieser Sitzung), dazu „Im Verlauf ansehen“ und „Rückgängig machen“. Ein Tweak, von dem Windows einen Wert schützt, heißt
+  „teilweise angewendet“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
   jetzt, angewendet, Standard) und Verlauf. Nie etwas, das die Sicherheit senkt, nie eine Richtlinie; was eine Organisation festlegt, bleibt.
   Mit der ThixCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
@@ -198,7 +200,8 @@ im Konfigurationsprofil `info.schmoldt.thixcleaner`:
 - `DisableRegistryCleaner` lässt die Registry nur anzeigen.
 - `DisableUninstall` verbietet das Deinstallieren und das Entfernen von Deinstallations-Einträgen (auch in der Registry-Reinigung).
 - `RequireBackup` sichert immer alles vorher.
-- `DisableTweaks` lässt Tweaks nur anzeigen (Rückgängigmachen im Verlauf bleibt möglich).
+- `DisableTweaks` lässt Tweaks nur anzeigen. Angewendete Tweaks lassen sich im Verlauf weiter rückgängig machen, ein „Auf Standard
+  zurücksetzen“ nicht (das würde die Tweaks wieder anwenden).
 
 ## Sync mit der ThixCloud
 
@@ -278,4 +281,5 @@ Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
 - **Tweaks:** „Websuche im Startmenü aus“, „Nur erforderliche Diagnosedaten“ und „Aktivitätsverlauf nicht speichern“ fehlen bewusst – sie
   bräuchten einen Richtlinien-Schlüssel, und den schreibt ThixCleaner nie. Die Einstellungen von macOS (`defaults`) und der Neustart von
   Finder und Dock sind nur auf dem Demo-Mac geprüft, der Neustart des Explorers nur im Speicher (auf diesem Computer wird nichts geändert).
-  Der Verlauf des Demo-Computers hat noch keinen Lauf mit Tweaks.
+  Wie `defaults export` auf einem echten Mac eine Domain beantwortet, die es noch nicht gibt, ist nicht belegt – ThixCleaner nimmt beide
+  Antworten (leere Liste oder „does not exist“) als „nicht gesetzt“. Der Verlauf des Demo-Computers hat noch keinen Lauf mit Tweaks.

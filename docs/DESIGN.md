@@ -171,7 +171,8 @@ hide the class from all code in `ThixCleaner.Core.*`):
   its `defaults write` arguments, `SameData` (exact) and `SameMeaning` (true = 1 = "YES", for the state only). `MemoryDefaults` is the
   `defaults` tool in memory (export as XML, read, typed write, delete, a domain that refuses writes), routed into a `ScriptedCommandRunner`
   (`Route(program, handler)`: a program with a state of its own).
-- `IProcessList` – running process names (a browser that must be closed). `SystemProcessList` / `MemoryProcessList`.
+- `IProcessList` – running process names (a browser that must be closed), the session of this process and whether a program runs in it (the
+  Explorer of this session, never another signed-in user's). `SystemProcessList` / `MemoryProcessList` (`StartElsewhere`: another session).
 - `ICommandRunner` – external commands (`winget`, `brew`, `mas`, `ipconfig /flushdns`, `osascript`, `launchctl`, `mdfind`, `powershell`
   Get-AppxPackage) with output,
   `Find` (installed?), `RunElevatedAsync` (runas / osascript; a declined prompt is `DeclinedExitCode`). `ProcessCommandRunner` (through
@@ -215,7 +216,8 @@ merges them into the run. Declining the prompt skips those items with "Administr
 must be no links, a rule is the catalog's own rule of an administrator cleaner with a root the helper resolves itself (never the job's
 rule), a registry change must lie in the places of the features (`ElevationService.IsJobRegistryKey`: CurrentVersion's Run, RunOnce,
 App Paths, Uninstall, SharedDLLs, StartupApproved of HKLM, and exactly the HKLM places of the tweak catalog – there each operation must be
-exactly the catalog tweak's key, value name and data, `TweakCatalog.AllowsElevated`), a command is one of `ElevationService.AllowedCommands` – a fixed program with
+exactly the catalog tweak's key, value name and data, `TweakCatalog.AllowsElevated`, and each item it puts back exactly what the catalog
+tweak changed, `TweakCatalog.AllowsElevatedRestore`), a command is one of `ElevationService.AllowedCommands` – a fixed program with
 fixed arguments (`ipconfig /flushdns`, `dscacheutil -flushcache`, `killall -HUP mDNSResponder`). On Windows the helper turns on the
 system's redirection guard and moves and deletes through handles whose final path it checked (`PhysicalFileSystem.VerifyEveryPath`): a
 junction swapped in after the check leads nowhere. It writes its items as they happen (`<job>.partial.json`), stops between operations when
@@ -328,9 +330,10 @@ its run). The app is not live yet: no migrations, schema version 1.
   `WindowsCommand`.
 - `DiskAnalyzerService`, `DuplicateService`.
 - `TweakCatalog` (+ .Windows, .Mac; `All`, `For(platform)`, `ForThisMachine`, `ById`, `FromCleanerId`, `CategoryName`, `IsElevatedPlace`,
-  `AllowsElevated`), `TweakService` (+ .State, .Windows, .Mac, .Sync; `ListAsync`, `GetAsync`, `Query`, `PlanAsync`, `ApplyAsync`, `ResetAsync`,
-  `RevertAsync`, `HistoryOf`, `RestartAsync`, `SystemVersionAsync`, `Offers`, `HideOffer`, `PlanOfferAsync`), `MacDefaults` (the `defaults`
-  tool: export, typed write, delete, managed preferences).
+  `AllowsElevated`, `AllowsElevatedRestore`), `TweakService` (+ .State, .Windows, .Mac, .Sync; `ListAsync`, `GetAsync`, `Query`, `PlanAsync`,
+  `ApplyAsync`, `ResetAsync`, `RevertAsync` (+ the guard `RevertRefusal`), `HistoryOf`, `RestartAsync`, `SystemVersionAsync`, `Offers`,
+  `HideOffer`, `PlanOfferAsync`), `MacDefaults` (the `defaults` tool: export – a domain that does not exist yet is empty –, typed write, delete,
+  managed preferences – a file there that cannot be read counts as managed).
 - `ProfileService`, `ExclusionService`, `CookieKeepService`.
 
 Validation and permission checks live in the business layer; errors are `BusinessException(message, field)`.
@@ -493,7 +496,8 @@ Details as built:
 A **tweak** is a named, catalogued setting of the system made of one or more changes (`TweakDefinition`, `TweakCatalog`): on Windows a
 registry value or a key the tweak makes (`RegistryChange`, `RegistryBitChange` for one bit of a number such as the sticky keys' flags), on macOS
 a key of the person's preferences (`PreferenceChange`, written with `defaults`). Every change knows its applied data and the system's standard
-(absent, a value, other values Windows treats as standard, "any value" for a value the tweak only removes). Ids are stable
+(absent, a value, other values the system writes itself and treats as standard – Windows' 2 of "Personalisierte Angebote" while diagnostic
+data is "required" only, the Desktop chosen in the Screenshot app –, "any value" for a value the tweak only removes). Ids are stable
 (`win.explorer.file-extensions`, `mac.finder.show-path-bar`); the items of a run carry `tweak.<id>`.
 
 - **The catalog** holds exactly the vetted tweaks (TweakCatalog.Windows.cs: 30, TweakCatalog.Mac.cs: 23) with German names, descriptions and
@@ -509,8 +513,10 @@ a key of the person's preferences (`PreferenceChange`, written with `defaults`).
   `TweakTests` holds these rules on the catalog.
 - **States** (`TweakService.ListAsync`, `TweakEntry`), in this precedence: *Nicht verfügbar* (another system, the version unknown or out of
   range, a missing class or folder, no change applies) → *Von der Organisation verwaltet* (a value of one of the tweak's policies, or on
-  macOS a key in the managed preferences of the device or the user – a policy that cannot be read counts as set) → *Unbekannt* (a value of its
-  own, "Eigener Wert bei „…“: 2", or one that cannot be read or has another type – never written) → *Geändert* / *Standard* / *Teilweise*.
+  macOS a key in the managed preferences of the device or the user – a policy or managed preferences that cannot be read count as set) →
+  *Unbekannt* (a value of its own, "Eigener Wert bei „MenuShowDelay“: \"0\"", or one that cannot be read or has another type – never
+  written) → *Geändert* / *Standard* / *Teilweise*. A domain of macOS that does not exist yet is empty ("not set"), whether `defaults export`
+  answers with an empty plist or with "Domain … does not exist"; any other refusal leaves its keys unknown.
   Managed and unavailable tweaks can be neither applied nor set back; the page hides the unavailable ones and counts them.
   `TweakService.Query` filters (Alle | Geändert | Standard | Empfohlen), searches (name, description, area, value names) and sorts (area,
   name, state).
@@ -518,11 +524,15 @@ a key of the person's preferences (`PreferenceChange`, written with `defaults`).
   at their target yet ("HKCU\…\Advanced › HideFileExt: 1 → 0"), the tweaks left out with their reason, the restarts, the backup's pre-check
   and whether Windows asks for administrator rights. The run reads every tweak again (the page names ids, never keys) and makes only the
   confirmed changes that are still to do: ONE run of kind `Tweak`, one item per change, summary "„Dateiendungen anzeigen“ angewendet" /
-  "3 Tweaks auf Standard zurückgesetzt" (never a path). Windows writes only through `RunSession.SetRegistryValue` / `RemoveRegistryValue` /
-  `RemoveRegistryKey` (with its snapshot); HKLM goes as one job of the elevated helper. A write Windows refuses below HKCU stays a skipped
-  item "Windows lässt diesen Wert nicht von Programmen ändern" and is never escalated. macOS reads the key right before (type and value, or
-  not set), writes it typed (`-bool`, `-int`, `-float`, `-string`) or deletes it, reads it back and records an item of kind `Preference` with
-  both values (`PreferenceItemData`; the same precedent as the login items: no plist file is copied, cfprefsd caches them). The items carry
+  "3 Tweaks auf Standard zurückgesetzt" / "„Werbe-ID ausschalten“ teilweise angewendet · 1 Wert übersprungen" (tweaks counted as tweaks, a
+  tweak with only some values changed "teilweise", what was skipped or failed counted as values; never a path). Windows writes only through
+  `RunSession.SetRegistryValue` / `RemoveRegistryValue` / `RemoveRegistryKey` (with its snapshot); HKLM goes as one job of the elevated
+  helper. A write Windows refuses below HKCU stays a skipped item "Windows lässt diesen Wert nicht von Programmen ändern" and is never
+  escalated. macOS reads the key right before (type and value, or not set), writes it typed (`-bool`, `-int`, `-float`, `-string`) or deletes
+  it, reads it back (a second time when that fails) and records an item of kind `Preference` with both values (`PreferenceItemData`; the same
+  precedent as the login items: no plist file is copied, cfprefsd caches them). A write `defaults` took but macOS does not confirm is recorded
+  with the value written ("nicht bestätigt"), a key macOS keeps at another value with that value – both revertible, as the way back never
+  writes over anything else. The items carry
   the tweak's name (`RegistryItemData.Name`) and no bytes ("Bereinigt" counts nothing of a tweak). A BusinessException of `BeginRun` (another
   run in progress, RequireBackup) goes to the page unchanged and leaves no run. A tweak is never applied by the health check, "Alles
   bereinigen", a schedule or the command line.
@@ -532,17 +542,25 @@ a key of the person's preferences (`PreferenceChange`, written with `defaults`).
   tweak in such a key carries them, so the last one that goes back removes them, whatever the order (the classic context menu comes back to
   Windows' own). macOS: the preference handler (`RevertService.RegisterHandler(RunItemKind.Preference, …)`) writes the value before in its
   exact type or deletes the key – only while the key is still what the run left, else final. Under BackupMode None the items are not
-  revertible (the confirmation says "Endgültig – „Auf Standard zurücksetzen“ bleibt möglich"); RequireBackup forces the backup. A revert
-  cannot restart Explorer or Finder: the item's message says when the change shows.
-- **Restarts** (`RestartAsync`): only on the person's click – Windows `taskkill /f /im explorer.exe` (Windows starts the shell again; when not
-  within 5 s, `cmd /c start "" explorer.exe`), macOS `/usr/bin/killall Finder | Dock | SystemUIServer`. Fixed commands, never elevated, no
-  run. Signing out or restarting the computer is never done by ThixCleaner.
+  revertible (the confirmation says "Endgültig – „Auf Standard zurücksetzen“ bleibt möglich"); RequireBackup forces the backup. A write
+  Windows refuses below HKCU on the way back (a value it protects since) is "Windows lässt diesen Wert nicht von Programmen ändern" and never
+  asks for administrator rights (the helper never writes HKCU). A revert cannot restart Explorer or Finder: the item's message says when the
+  change shows.
+- **Restarts** (`RestartAsync`): only on the person's click – Windows `taskkill /f /fi "SESSION eq <this session>" /im explorer.exe` (only the
+  Explorer of this session; Windows starts the shell again; when no Explorer of this session runs within 5 s – another user's never counts –,
+  `cmd /c start "" explorer.exe`), macOS `/usr/bin/killall Finder | Dock | SystemUIServer`. Fixed commands, never elevated, no run: while
+  ThixCleaner itself runs with administrator rights it refuses (taskkill and killall would reach every session, and a shell it started would
+  be elevated). Signing out or restarting the computer is never done by ThixCleaner.
 - **The elevated helper** takes a tweak's HKLM change only when it is exactly the catalog's: `TweakCatalog.IsElevatedPlace` (the HKLM keys of
-  the catalog's changes and the trees of their keys to remove) extends `ElevationService.IsJobRegistryKey`, and `TweakCatalog.AllowsElevated`
-  checks the cleaner id, key, value name and data of each operation – from the compiled catalog, never from the job. The vetted catalog has no
-  HKLM change today, so the list is empty; the tests run it with a catalog of their own.
+  the catalog's changes and the trees of their keys to remove) extends `ElevationService.IsJobRegistryKey`, `TweakCatalog.AllowsElevated`
+  checks the cleaner id, key, value name and data of each operation, and `TweakCatalog.AllowsElevatedRestore` each item it puts back there
+  (the change's key and value name with the catalog's data before – absent only where absent is allowed –, or exactly its key to remove
+  holding nothing but that change's value) – from the compiled catalog, never from the job. The vetted catalog has no HKLM change today, so
+  the list is empty; the tests run it with a catalog of their own.
 - **Policy** `DisableTweaks`: the page only shows; applying, "Standard" and "Übernehmen" are refused in the business layer. A revert from
-  Verlauf stays possible (it only puts back what was there before).
+  Verlauf of a run that applied tweaks stays possible (it puts back the system's values); a run that set tweaks to their standard does not go
+  back (`TweakService.RevertRefusal`, registered with `RevertService.RegisterGuard`: it would apply them again). A policy file of macOS that
+  cannot be read sets DisableTweaks too (`AccessPolicy.LockedWhenUnreadable`).
 - **Sync** (collection `tweaks`, `TweakSet`): one row per device with the ids of the applied tweaks – never a key, a value or a path; its id
   comes from the system and the computer's name (`TweakService.ThisDeviceSetId`, a reinstall keeps it). The row is written after a run of
   tweaks or a revert and kept up to date once it exists; the cloud never changes it (`CleanerSyncItems`, the rule of the own runs). The rows of
@@ -553,34 +571,48 @@ a key of the person's preferences (`PreferenceChange`, written with `defaults`).
   confirmation.
 - **The page** (`TweaksPage`, section "Tweaks" after "Autostart" on both systems, icon `sliders`): only the tweaks of the machine's system (the
   ones it does not have are hidden and counted on the tile "System": "Windows 11 24H2 · Build 26100.4349 · 1 nicht verfügbar", the reasons in
-  its tool tip). Above: a notice for DisableTweaks, "Nichts sichern" and the notes of the reading (a version that cannot be read); the tiles
-  System | Geändert ("2 ganz, 1 teilweise, 1 eigener Wert") | Empfohlen offen | Verwaltet (hidden at 0); the offer card of another device
-  ("„ANNA-LAPTOP“ hat 2 Tweaks angewendet, die hier fehlen: …" with "Übernehmen …" and "Ausblenden"; never under DisableTweaks). The toolbar:
+  its tool tip). The intro promises the backup only "wie unter „Reinigung & Sicherung“ eingestellt". Above: a notice for DisableTweaks,
+  "Nichts sichern" and the notes of the reading (a version that cannot be read); the tiles System | Geändert ("2 ganz, 1 teilweise, 1 eigener
+  Wert") | Empfohlen offen | Verwaltet (hidden at 0; the four in one row from about 1000 px on); the offer card of another device
+  ("„ANNA-LAPTOP“ hat 2 Tweaks angewendet, die hier fehlen: „A“, „B“ und 2 weitere" with "Übernehmen …" and "Ausblenden"; never under
+  DisableTweaks). The table keeps at least 220 px: in a window too short for that the page scrolls (`FitOrScroll`), in a normal one nothing
+  but the table does. The toolbar:
   search "Tweaks durchsuchen", filter Alle | Geändert | Standard | Empfohlen, area, order Nach Bereich | Nach Name | Nach Status (`Query`); by area
   the table is grouped (a heading per area with its icon and "8 Tweaks · 2 geändert"), the other orders are flat. A row: its check box (only
-  where it can be applied or set back – never a managed one, none under DisableTweaks), the name with the badges right after it (chips with
+  where it can be applied or set back – never a managed one; under DisableTweaks none, and their column takes no room –
+  `DataTable.SetColumnHidden`), the name with the badges right after it (chips with
   their words: "Empfohlen", "Vorsicht", "Wirkung nicht garantiert", "Nicht geprüft") and the description under it, the hints (quiet marks:
   "nach Explorer-Neustart" / "nach dem Abmelden" …, "Admin" only for a change below HKLM), the state as a word with its dot (Standard,
   Geändert, Teilweise, Eigener Wert / Unbekannt, Verwaltet; the reason is the tool tip). Below, left-aligned, positive to negative: Anwenden,
   Empfohlene auswählen, Auswahl aufheben (while something is chosen), Details, Neu einlesen, &lt;gap&gt; Auf Standard zurücksetzen – the
   changing ones hidden under DisableTweaks. Pagination below when there are more than 50 tweaks.
-  The confirmation (`TweakConfirmSheet`, a sheet over the page, Esc cancels): "3 Tweaks anwenden?", "4 Änderungen in der Registry – genau
-  diese:", per tweak every value as "HKCU\…\Explorer\Advanced › HideFileExt   1 → 0" (the whole key in the tool tip), then the notes – the
-  backup ("Jeder Wert davor kommt als Schnappschuss und in registry.reg in die Sicherung – bis 7.12. …"; "Endgültig" under "Nichts sichern";
-  over the limit "Ohne Sicherung fortfahren" where RequireBackup allows it), the prompt for administrator rights only where a change needs it,
-  each effect (a restart only on the click after the run, signing out never by ThixCleaner), "Vorsicht" of a careful tweak, what is left out
-  and why. The run shows its result as a card (the summary, the backup until when, every tweak with when it shows, what was skipped or failed,
-  what still has to happen) with "Explorer / Finder / Dock / Menüleiste neu starten" (one per pending effect, a click each, never automatic),
-  Zur Liste, Im Verlauf ansehen, Rückgängig machen (`RevertAsync`). An error of the business layer (BeginRun refusing – another run, RequireBackup
-  –, DisableTweaks set meanwhile) stands in the message and nothing changes.
+  The confirmation (`TweakConfirmSheet`, a sheet over the page, never wider than it – at most 660 px –, Esc cancels): "3 Tweaks anwenden?",
+  "4 Änderungen in der Registry – genau diese:", per tweak each key once ("HKCU\…\Explorer\Advanced", muted, the whole key in the tool tip)
+  with its values under it – the value name whole (it tells the values of one key apart; a very long one wraps, it is never cut) and
+  "1 → 0" (the scroll bar of a long list stands beside the values) –, then the notes – the backup ("Jeder Wert davor kommt als Schnappschuss
+  und in registry.reg in die Sicherung – bis 7.12. …"; "Endgültig" under "Nichts sichern"; over the limit "Ohne Sicherung fortfahren" where
+  RequireBackup allows it), the prompt for administrator rights only where a change needs it, each effect with the tweaks it is about
+  ("„Dateiendungen anzeigen“ zeigt sich nach einem Neustart des Explorers – „Explorer neu starten“ erledigt das, nur auf Klick. Offene
+  Explorer-Fenster schließen sich dabei, laufende Kopiervorgänge im Explorer brechen ab."; signing out never by ThixCleaner), "Vorsicht" of a
+  careful tweak, what is left out and why. Between the question and the buttons, the list and the notes scroll when the window is short: the
+  list of the exact values keeps its height. The run shows its result as a card (the summary, the backup until when, every tweak with when it
+  shows – one changed only in part with "alert" and "Nur teilweise geändert" –, what was skipped or failed, and what still has to happen: each
+  effect's note with its tweaks and, for a restart, its button "Explorer / Finder / Dock / Menüleiste neu starten" right under it – a click
+  each, never automatic; once done, the note says "Neu gestartet – die Änderungen sind jetzt zu sehen."); below it Zur Liste, Im Verlauf
+  ansehen, Rückgängig machen (`RevertAsync`). An error of the business layer (BeginRun refusing – another run, RequireBackup –, DisableTweaks
+  set meanwhile) stands in the message and nothing changes.
   The detail (`TweakDetailView`): icon of the area, name, state and badges, "Datenschutz · Wirkt sofort."; tabs Übersicht (the description and
-  what to know – "Vorsicht" / "Gut zu wissen", an uncertain effect, a newer macOS – and the facts Zustand, Bereich, Wirkt, Empfohlen, Risiko,
-  Rechte, Gibt es ab, Richtlinie, Rückgängig, Kennung, each only where it applies) | Änderungen (every value with its place, now, applied,
-  the standard with every value the system treats as standard – "nicht gesetzt oder 1" – and its side) | Verlauf (`HistoryOf`: the runs that
-  changed it, a double click or "Im Verlauf ansehen" opens one). Buttons in one line: Anwenden, Im Verlauf ansehen (tab Verlauf), Zurück,
-  &lt;gap&gt; Auf Standard zurücksetzen – each only where it applies. In Verlauf a run of tweaks is "Tweaks" with the icon `sliders`, its items are
-  named by their tweak (a macOS setting "Im aktuellen Ordner suchen" in "com.apple.finder › FXDefaultSearchScope"), its question and explanation
-  name no size and no file "daneben" for runs of values only, and say that a value written since stays and that a restart is not done.
+  what to know – "Vorsicht" / "Gut zu wissen", an uncertain effect, a newer macOS – and the facts Zustand (a reason that says the state stands
+  alone: "Von der Organisation verwaltet – …", "Eigener Wert bei …"), Bereich, Wirkt, Empfohlen, Risiko, Rechte, Gibt es ab, Richtlinie,
+  Rückgängig (only where ThixCleaner may change the tweak), Kennung, each only where it applies; the policy DisableTweaks as a warning, as on
+  the list) | Änderungen (every value with its place, now, applied, the standard with every value the system treats as standard – "nicht
+  gesetzt oder 1" – and its side; each value whole in its tool tip) | Verlauf (`HistoryOf`: the runs that changed it, a double click or "Im
+  Verlauf ansehen" opens one). Buttons in one line: Anwenden, Im Verlauf ansehen (tab Verlauf), Zurück, &lt;gap&gt; Auf Standard zurücksetzen
+  – each only where it applies. In Verlauf a run of tweaks is "Tweaks" with the icon `sliders`, its items are named by their tweak with their
+  key and value name ("Werbe-ID … / HKCU\…\CurrentVersion\AdvertisingInfo › Enabled"; a macOS setting "Im aktuellen Ordner suchen" in
+  "com.apple.finder › FXDefaultSearchScope") and are "Geändert"; its question and explanation name no size and no file "daneben" for runs of
+  values only, say that a value written since stays, and when exactly this run's tweaks show their old values ("Seinen alten Wert zeigt
+  „Dateiendungen anzeigen“ erst nach einem Neustart des Explorers – neu gestartet wird dabei nichts.").
   Pictures: `main-tweaks`, `main-tweak`, `main-tweak-changes`, `main-tweaks-confirm`, `main-tweaks-done` (drawn from the plan of three tweaks –
   nothing is changed, no run recorded), `main-tweaks-mac`, `main-tweak-mac`, `main-tweaks-confirm-mac`, each on the demo of its system.
 
@@ -655,7 +687,11 @@ Einstellungen (MatNav's settings slot):
    filtered by Ergebnis, where "Wiederherstellbar" is one of the choices. "Im Verlauf ansehen" of every page and the notification open
    the run's detail (`MainWindow.ShowRun`). On the demo computer an exported protocol and "Sicherung öffnen" stay in memory (the message
    says so). A recycle bin / Trash item is named by its original file and folder ("Papierkorb · …"); its `$I` file has no check box (it
-   goes back with its entry). The tile "Bereinigt" counts what was removed, as the summary does (not the skipped and failed items).
+   goes back with its entry). The tile "Bereinigt" counts what was removed, as the summary does (not the skipped and failed items). A run
+   whose items have no size (tweaks, switched startup entries – `Texts.HasNoSizes`) never shows "0 B": its tile is "Geändert" with "5 Werte",
+   the backup tile counts what is still in the backup, the list's "Bereinigt" says "–", the subtitle "in der Sicherung bis 7.12.". An item that
+   changed a setting (a value of a tweak, a macOS preference, a registry value written anew – `RunSession.IsChange`) is "Geändert", never
+   "Entfernt" – in its result, the filter "Ergebnis" of a run of tweaks and the protocol ("Gesichert und geändert: …").
    The words: a **Lauf** is a run of any kind (Verlauf, Übersicht "Letzter Lauf", tray "Letzten Lauf rückgängig machen", "N Läufe lassen sich
    rückgängig machen"); **Reinigung** is a run of kind Clean and the page; a **Sicherung** is the backup of a run. Every backup deadline is
    written one way, "bis 7.12." (`Texts.Until`), table dates as "12.11.2026" (`Ui.FormatDate`); the next expiry of all backups one way on the
@@ -664,7 +700,8 @@ Einstellungen (MatNav's settings slot):
 12. **Einstellungen** – tabs Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. Ausnahmen and
     Cookies are list + create/update with delete (CRUD rule).
 
-Foot of the menu: cloud state, version → About page. No command palette.
+Foot of the menu: cloud state, version → About page. No command palette. The window is at least 900 × 640: the eleven sections of the menu
+never run into its foot.
 UI rules of the Thix apps: toolbar above every list (search, filter, sort – `ListToolbar`); tables with `DataTable`, pagination below;
 actions below, left-aligned, one line, positive to negative, delete with a gap; icons where they help; tabs for areas of one item; hide what
 does not apply (Windows-only things on macOS and vice versa, the time of a schedule "Bei der Anmeldung"); cards keep their distance; colours

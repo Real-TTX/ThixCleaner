@@ -9,7 +9,8 @@ namespace ThixCleaner.Core.Business;
 ///
 /// The edge of the catalog is <see cref="SafetyGuard"/>, which stays as it is: no tweak writes a Policies key, HKLM\SYSTEM, Winlogon, HKU or HKCR,
 /// and none lowers the security of the system (Gatekeeper, quarantine, SIP, Defender, UAC, updates). The catalog is also the elevated helper's
-/// allow-list: <see cref="IsElevatedPlace"/> and <see cref="AllowsElevated"/> come from the compiled catalog, never from a job.
+/// allow-list: <see cref="IsElevatedPlace"/>, <see cref="AllowsElevated"/> and <see cref="AllowsElevatedRestore"/> come from the compiled catalog,
+/// never from a job.
 /// </summary>
 public static partial class TweakCatalog
 {
@@ -106,12 +107,75 @@ public static partial class TweakCatalog
         });
     }
 
+    /// <summary>
+    /// Whether the elevated helper may put back this registry item of a run (a Restore of a job): its cleaner id names a catalog tweak, and the item
+    /// puts back exactly one of that tweak's HKLM changes – the change's key and value name with a value before that is the change's applied or
+    /// standard data (none only where the change knows an absent value), or the change's key to remove holding nothing but that change's value on
+    /// the way down to it. Everything else is refused, whatever the journal says (a forged item would write any value there as administrator).
+    /// </summary>
+    public static bool AllowsElevatedRestore(string cleanerId, RegistryItemData data)
+    {
+        if (FromCleanerId(cleanerId) is not { } tweak)
+        {
+            return false;
+        }
+
+        try
+        {
+            return tweak.Changes.OfType<RegistryChange>().Where(IsMachineChange)
+                .Any(change => data.KeyBefore is { } snapshot ? RestoresKey(change, data, snapshot) : RestoresValue(change, data));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Tests: a catalog of their own (null: the compiled one) – the helper in the same process follows it too.</summary>
     internal static void UseForTests(IReadOnlyList<TweakDefinition>? catalog) => _forTests = catalog;
 
     private static IEnumerable<RegistryChange> MachineChanges() => All.SelectMany(tweak => tweak.Changes).OfType<RegistryChange>().Where(IsMachineChange);
 
     private static bool IsMachineChange(RegistryChange change) => RegistryPath.Hive(change.Place) == "HKLM";
+
+    /// <summary>A value back: the change's key and name, the data before one the catalog knows for it (or none where an absent value is allowed).</summary>
+    private static bool RestoresValue(RegistryChange change, RegistryItemData data)
+    {
+        if (!RegistryPath.AreEqual(change.Place, data.Key) || !data.ValueName.Equals(change.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return data.Before is { } before
+            ? IsCatalogData(change, before)
+            : change.Applied is null || change.Default is null || change.AbsentIsDefault || change.AnyIsDefault;
+    }
+
+    /// <summary>A key back: exactly the change's key to remove, every key of it on the way down to the change's key, no value but the change's own.</summary>
+    private static bool RestoresKey(RegistryChange change, RegistryItemData data, RegistryKeySnapshot snapshot)
+    {
+        if (change.KeyToRemove is not { } top || !RegistryPath.AreEqual(top, data.Key) || !RegistryPath.AreEqual(top, snapshot.Key))
+        {
+            return false;
+        }
+
+        var keys = KeysOf(snapshot).ToList();
+        if (keys.Any(key => !RegistryPath.IsAtOrInside(change.Place, key.Key)))
+        {
+            return false;
+        }
+
+        var values = keys.SelectMany(key => key.Values.Select(value => (key.Key, Value: value))).ToList();
+        return values.Count == 0
+               || values is [var only] && RegistryPath.AreEqual(only.Key, change.Place) && IsCatalogData(change, only.Value);
+    }
+
+    private static bool IsCatalogData(RegistryChange change, RegistryValue value) =>
+        value.Name.Equals(change.Name, StringComparison.OrdinalIgnoreCase)
+        && (RegistrySnapshots.SameData(value, change.Applied) || RegistrySnapshots.SameData(value, change.Default)
+            || change.AlsoDefault.Any(standard => RegistrySnapshots.SameData(value, standard)));
+
+    private static IEnumerable<RegistryKeySnapshot> KeysOf(RegistryKeySnapshot snapshot) => [snapshot, .. snapshot.SubKeys.SelectMany(KeysOf)];
 
     // ---- Helpers of the data files ------------------------------------------------------------------------------------
 

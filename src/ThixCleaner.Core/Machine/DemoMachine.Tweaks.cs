@@ -2,8 +2,9 @@ namespace ThixCleaner.Core.Machines;
 
 /// <summary>
 /// The tweaks of the demo computers. ANNA-PC is Windows 11 24H2 (build 26100): file extensions hidden and the advertising ID on (Standard, both
-/// recommended), the classic context menu applied, the suggestions in the settings in part, the task view button hidden, a value of its own for
-/// "Personalisierte Angebote", the feedback managed by a policy, the Gallery registered but "Start" not (not available). Annas MacBook Pro is
+/// recommended), Windows' own 2 for "Personalisierte Angebote" (Standard), the classic context menu applied, the suggestions in the settings in
+/// part, the task view button hidden, a value of its own for "Menüs schneller öffnen" (0), the feedback managed by a policy, the Gallery
+/// registered but "Start" not (not available). Annas MacBook Pro is
 /// macOS 15.5 with <c>defaults</c> in memory: all file extensions shown, the path bar on, the Dock's delay in part, a minimise effect of its own,
 /// the Dock's recent apps managed by a profile, no iCloud Drive (not available).
 /// </summary>
@@ -52,6 +53,7 @@ public static partial class DemoMachine
 
         demo.DWordValue(DemoCurrentVersion + @"\AdvertisingInfo", "Enabled", 1);
         demo.DWordValue(DemoCurrentVersion + @"\CPSS\Store\AdvertisingInfo", "Value", 1);
+        // Windows' own 2 (diagnostic data "required" only): standard
         demo.DWordValue(DemoCurrentVersion + @"\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 2);
         demo.DWordValue(@"HKCU\Software\Microsoft\InputPersonalization", "RestrictImplicitInkCollection", 0);
         demo.DWordValue(@"HKCU\Software\Microsoft\InputPersonalization", "RestrictImplicitTextCollection", 0);
@@ -66,7 +68,8 @@ public static partial class DemoMachine
         // an organisation decides the feedback
         demo.DWordValue(@"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection", "DoNotShowFeedbackNotifications", 1);
 
-        demo.StringValue(@"HKCU\Control Panel\Desktop", "MenuShowDelay", "400");
+        // a value of its own: another tool made the menus open at once
+        demo.StringValue(@"HKCU\Control Panel\Desktop", "MenuShowDelay", "0");
         demo.StringValue(@"HKCU\Control Panel\Mouse", "MouseSpeed", "1");
         demo.StringValue(@"HKCU\Control Panel\Mouse", "MouseThreshold1", "6");
         demo.StringValue(@"HKCU\Control Panel\Mouse", "MouseThreshold2", "10");

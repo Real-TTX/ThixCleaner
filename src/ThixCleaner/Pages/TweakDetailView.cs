@@ -249,7 +249,8 @@ public sealed class TweakDetailView : UserControl
     {
         if (!AccessGuard.CanApplyTweaks)
         {
-            Message.Show("Ein Administrator hat Tweaks abgeschaltet (Richtlinie DisableTweaks) – hier steht nur, was eingestellt ist.", InfoSeverity.Info);
+            // the same fact as the notice of the list, in its colour
+            Message.Show("Ein Administrator hat Tweaks abgeschaltet (Richtlinie DisableTweaks) – hier steht nur, was eingestellt ist.", InfoSeverity.Warning);
             return;
         }
 
@@ -310,9 +311,11 @@ public sealed class TweakDetailView : UserControl
     {
         var tweak = entry.Tweak;
         var (word, _) = Texts.StateOf(entry);
+        // a reason that already says the state ("Von der Organisation verwaltet – …", "Eigener Wert bei …") stands alone
+        var says = entry.State == TweakState.Managed || entry.Reason.StartsWith(word, StringComparison.OrdinalIgnoreCase);
         var facts = new List<MatFact>
         {
-            new("Zustand", entry.Reason.Length > 0 ? $"{word} – {entry.Reason}" : word),
+            new("Zustand", entry.Reason.Length == 0 ? word : says ? entry.Reason : $"{word} – {entry.Reason}"),
             new("Bereich", TweakCatalog.CategoryName(tweak.Category)),
             new("Wirkt", Texts.WhenOf(tweak.Effect)),
             new("Empfohlen", entry.IsRecommended ? "Ja" : tweak.Recommended ? "Nein – für diese Version nicht geprüft" : "Nein"),
@@ -337,7 +340,12 @@ public sealed class TweakDetailView : UserControl
             facts.Add(new MatFact("Richtlinie", string.Join("\n", tweak.Policies.Select(policy => $"{policy.Place} › {policy.Name}")), IsMono: true));
         }
 
-        facts.Add(new MatFact("Rückgängig", "Im Verlauf, solange die Sicherung des Laufs da ist; „Auf Standard zurücksetzen“ geht immer."));
+        // only where ThixCleaner may change it (never a managed tweak, never under DisableTweaks)
+        if (AccessGuard.CanApplyTweaks && (entry.CanApply || entry.CanReset))
+        {
+            facts.Add(new MatFact("Rückgängig", "Im Verlauf, solange die Sicherung des Laufs da ist; „Auf Standard zurücksetzen“ geht immer."));
+        }
+
         facts.Add(new MatFact("Kennung", tweak.Id, IsMono: true));
         return facts;
     }
@@ -351,7 +359,13 @@ public sealed class TweakDetailView : UserControl
         return cell;
     }
 
-    private static TextBlock Mono(string text) => DataTable.Text(text, mono: true);
+    /// <summary>A value in the monospaced font – the whole always in the tool tip ("nicht gesetzt oder 1" is cut in a narrow window).</summary>
+    private static TextBlock Mono(string text)
+    {
+        var cell = DataTable.Text(text, mono: true);
+        ToolTip.SetTip(cell, text.Length > 0 ? text : null);
+        return cell;
+    }
 
     private static Control SideCell(TweakChangeState state)
     {

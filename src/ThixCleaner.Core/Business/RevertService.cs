@@ -21,6 +21,21 @@ public static class RevertService
 
     private static readonly Dictionary<RunItemKind, Func<RunItem, string?>> Handlers = [];
 
+    private static readonly Dictionary<RunKind, Func<IReadOnlyList<RunItem>, string?>> Guards = [];
+
+    /// <summary>
+    /// What a feature does not let go back (a policy: under DisableTweaks a run that set tweaks to their standard would apply them again): the guard
+    /// returns null when the items may go back, else the German reason – then the revert is refused as a whole and nothing changes. Register it
+    /// once, e.g. from a module initializer of the feature.
+    /// </summary>
+    public static void RegisterGuard(RunKind kind, Func<IReadOnlyList<RunItem>, string?> guard)
+    {
+        lock (Handlers)
+        {
+            Guards[kind] = guard;
+        }
+    }
+
     /// <summary>
     /// The way back for items of a kind that have neither a backup path nor registry data (a login item, a program): the handler returns null when
     /// it worked, else the German reason. Register it once, e.g. from a module initializer of the feature.
@@ -56,6 +71,7 @@ public static class RevertService
             throw new BusinessException("Keines der ausgewählten Elemente kann wiederhergestellt werden.");
         }
 
+        EnsureAllowed(run, items);
         var job = new ElevationJob
         {
             RunId = runId,
@@ -100,6 +116,7 @@ public static class RevertService
             throw new BusinessException("Keines der ausgewählten Elemente kann wiederhergestellt werden.");
         }
 
+        EnsureAllowed(run, chosen);
         var results = new List<RunItem>();
         var needsAdmin = new List<Guid>();
         foreach (var item in chosen)
@@ -137,7 +154,7 @@ public static class RevertService
             }
             else if (RunSession.DataOf(item) is { } data)
             {
-                outcome = RestoreRegistry(data, elevated);
+                outcome = RestoreRegistry(item.CleanerId, data, elevated);
             }
             else if (HandlerOf(item.Kind) is { } handler)
             {
@@ -207,6 +224,21 @@ public static class RevertService
         lock (Handlers)
         {
             return Handlers.GetValueOrDefault(kind);
+        }
+    }
+
+    /// <summary>The guard of the run's kind refuses the items (<see cref="RegisterGuard"/>): the whole revert is refused, nothing changes.</summary>
+    private static void EnsureAllowed(CleanRun run, IReadOnlyList<RunItem> items)
+    {
+        Func<IReadOnlyList<RunItem>, string?>? guard;
+        lock (Handlers)
+        {
+            guard = Guards.GetValueOrDefault(run.Kind);
+        }
+
+        if (guard?.Invoke(items) is { } refusal)
+        {
+            throw new BusinessException(refusal);
         }
     }
 
@@ -372,10 +404,47 @@ public static class RevertService
     }
 
     /// <summary>
+    /// A registry item back (<see cref="WriteRegistryBack"/>). The helper puts back at a place that is its own only because of a tweak exactly what the
+    /// catalog's tweak changed (<see cref="ElevationService.AllowsRestore"/>). A write Windows refuses below HKCU is a value it protects from programs:
+    /// administrator rights would not help (the helper never writes HKCU), so it is never escalated.
+    /// </summary>
+    private static Outcome RestoreRegistry(string cleanerId, RegistryItemData data, bool elevated)
+    {
+        if (elevated && !ElevationService.AllowsRestore(cleanerId, data))
+        {
+            return new Outcome($"„{data.Key}“ wird so nicht zurückgeschrieben.");
+        }
+
+        try
+        {
+            return WriteRegistryBack(data, elevated);
+        }
+        catch (Exception exception) when ((exception is UnauthorizedAccessException or System.Security.SecurityException) && IsUserKey(data.Key))
+        {
+            return new Outcome(ProtectedByWindows);
+        }
+    }
+
+    /// <summary>The reason of a value below HKCU that Windows does not let programs change (applying or putting back): never tried as administrator.</summary>
+    internal const string ProtectedByWindows = "Windows lässt diesen Wert nicht von Programmen ändern – er bleibt, wie er ist.";
+
+    private static bool IsUserKey(string key)
+    {
+        try
+        {
+            return RegistryPath.Hive(key) == "HKCU";
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// A registry value or key as it was before (a value that did not exist before a change is deleted again) – but only while the place is as the
     /// change left it: a value that was written again since (a program installed anew) is never overwritten, a key that exists again never merged.
     /// </summary>
-    private static Outcome RestoreRegistry(RegistryItemData data, bool elevated)
+    private static Outcome WriteRegistryBack(RegistryItemData data, bool elevated)
     {
         if (!Machine.IsWindows)
         {

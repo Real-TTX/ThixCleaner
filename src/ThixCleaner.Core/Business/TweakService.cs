@@ -13,7 +13,7 @@ namespace ThixCleaner.Core.Business;
 /// journal. Nothing is written beside the run. The way back is the one of Verlauf (<see cref="RevertAsync"/>): a value changed since is never
 /// overwritten. The page names tweaks by their ids only – keys and values always come from the catalog and the machine.
 ///
-/// Refused here, whatever the page shows: the policy DisableTweaks (a revert stays possible), tweaks an organisation manages, tweaks this system
+/// Refused here, whatever the page shows: the policy DisableTweaks (a revert of applied tweaks stays possible), tweaks an organisation manages, tweaks this system
 /// does not have, values that cannot be read. Restarting Explorer, Finder or Dock is the person's click (<see cref="RestartAsync"/>), never
 /// automatic.
 /// </summary>
@@ -165,12 +165,51 @@ public static partial class TweakService
         return new TweakResult(run, items, pending);
     }
 
-    /// <summary>"Rückgängig machen" of a run of tweaks (also under DisableTweaks: it only puts back what was there before).</summary>
+    /// <summary>
+    /// "Rückgängig machen" of a run of tweaks – also under DisableTweaks for a run that applied them (it puts back the system's values), never for
+    /// a run that set them to the standard (<see cref="RevertRefusal"/>: that would apply them again).
+    /// </summary>
     public static async Task<RevertResult> RevertAsync(Guid runId, CancellationToken cancellationToken = default)
     {
         var result = await RunRevert.AllAsync(runId, cancellationToken).ConfigureAwait(false);
         await RememberThisDeviceAsync(CancellationToken.None).ConfigureAwait(false);
         return result;
+    }
+
+    /// <summary>
+    /// The guard of every revert of a run of tweaks (Verlauf, the page, the tray – <see cref="RevertService.RegisterGuard"/>): under DisableTweaks the
+    /// items of a tweak a run set to its standard do not go back, because putting back what was there before would apply the tweak again.
+    /// </summary>
+    internal static string? RevertRefusal(IReadOnlyList<RunItem> items)
+    {
+        if (AccessGuard.CanApplyTweaks)
+        {
+            return null;
+        }
+
+        var reapplied = items.GroupBy(item => item.CleanerId)
+            .Select(group => TweakCatalog.FromCleanerId(group.Key) is { } tweak && SideOf(tweak, [.. group]) == TweakSide.Default ? tweak : null)
+            .OfType<TweakDefinition>()
+            .ToList();
+        return reapplied.Count == 0
+            ? null
+            : $"Tweaks wurden von einem Administrator deaktiviert (Richtlinie DisableTweaks) – {NamesOf(reapplied)} " +
+              (reapplied.Count == 1
+                  ? "bleibt auf Standard, denn Rückgängigmachen würde den Tweak wieder anwenden."
+                  : "bleiben auf Standard, denn Rückgängigmachen würde die Tweaks wieder anwenden.");
+    }
+
+    /// <summary>"„A“", "„A“ und „B“", "„A“, „B“ und 2 weitere" – the names of tweaks in a sentence.</summary>
+    internal static string NamesOf(IReadOnlyList<TweakDefinition> tweaks)
+    {
+        var names = tweaks.Select(tweak => $"„{tweak.Name}“").ToList();
+        return names.Count switch
+        {
+            0 => "",
+            1 => names[0],
+            2 or 3 => $"{string.Join(", ", names[..^1])} und {names[^1]}",
+            _ => $"{string.Join(", ", names[..2])} und {GermanText.Count(names.Count - 2)} weitere",
+        };
     }
 
     /// <summary>The runs of this device that changed the tweak (newest first), each with its way and how it ended.</summary>
@@ -211,9 +250,10 @@ public static partial class TweakService
     // ---- Restarts -----------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Restarts what a tweak needs to show (only when the person clicks it): Windows ends the Explorer (Windows starts it again; if not, ThixCleaner
-    /// does), macOS ends Finder, Dock or the menu bar (SystemUIServer) with killall – fixed commands, never with administrator rights, no data
-    /// changes (no run). Signing out or a restart of the computer is never done here.
+    /// Restarts what a tweak needs to show (only when the person clicks it): Windows ends the Explorer of this session (Windows starts it again; if
+    /// not, ThixCleaner does – refused while ThixCleaner itself runs with administrator rights), macOS ends Finder, Dock or the menu bar
+    /// (SystemUIServer) with killall – fixed commands, never with administrator rights, no data changes (no run). Signing out or a restart of the
+    /// computer is never done here.
     /// </summary>
     public static async Task RestartAsync(TweakEffect effect, CancellationToken cancellationToken = default)
     {
@@ -242,8 +282,19 @@ public static partial class TweakService
         }
     }
 
+    /// <summary>
+    /// The Explorer of this session only: <c>taskkill /f /fi "SESSION eq &lt;id&gt;" /im explorer.exe</c>, then the wait for an Explorer in this session
+    /// (another signed-in user's never counts and is never ended). Never from a ThixCleaner with administrator rights: taskkill would reach every
+    /// session, and a shell it started would run with those rights.
+    /// </summary>
     private static async Task RestartExplorerAsync(CancellationToken cancellationToken)
     {
+        if (Machine.IsElevated)
+        {
+            throw new BusinessException("ThixCleaner läuft mit Administratorrechten – so startet es den Explorer nicht neu (er liefe danach mit diesen " +
+                                        "Rechten). Bitte abmelden und wieder anmelden.");
+        }
+
         var system = Machine.Paths[KnownFolder.System];
         var taskkill = system is null ? "taskkill" : MachinePath.Combine(system, "taskkill.exe");
         if (Machine.Commands.Find(taskkill) is null)
@@ -252,7 +303,8 @@ public static partial class TweakService
         }
 
         // Windows starts the shell again by itself (AutoRestartShell); when it does not within a few seconds, ThixCleaner starts it
-        await Machine.Commands.RunAsync(taskkill, ["/f", "/im", "explorer.exe"], cancellationToken: cancellationToken).ConfigureAwait(false);
+        string[] session = Machine.Processes.ThisSession is { } id ? ["/fi", $"SESSION eq {id.ToString(CultureInfo.InvariantCulture)}"] : [];
+        await Machine.Commands.RunAsync(taskkill, ["/f", .. session, "/im", "explorer.exe"], cancellationToken: cancellationToken).ConfigureAwait(false);
         var wait = ExplorerRestartWait;
         var until = DateTimeOffset.UtcNow + wait;
         if (wait > TimeSpan.Zero)
@@ -260,12 +312,12 @@ public static partial class TweakService
             await Task.Delay(TimeSpan.FromTicks(Math.Min(wait.Ticks, TimeSpan.FromSeconds(1).Ticks)), cancellationToken).ConfigureAwait(false);
         }
 
-        while (!Machine.Processes.IsRunning("explorer") && DateTimeOffset.UtcNow < until)
+        while (!Machine.Processes.IsRunningInThisSession("explorer") && DateTimeOffset.UtcNow < until)
         {
             await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
 
-        if (Machine.Processes.IsRunning("explorer"))
+        if (Machine.Processes.IsRunningInThisSession("explorer"))
         {
             return;
         }
@@ -280,6 +332,12 @@ public static partial class TweakService
 
     private static async Task KillAllAsync(string process, CancellationToken cancellationToken)
     {
+        if (Machine.IsElevated)
+        {
+            // as root, killall would end that program of every signed-in user
+            throw new BusinessException($"ThixCleaner läuft mit Administratorrechten – so startet es „{process}“ nicht neu. Bitte abmelden und wieder anmelden.");
+        }
+
         const string killall = "/usr/bin/killall";
         if (Machine.Commands.Find(killall) is null)
         {
@@ -439,31 +497,41 @@ public static partial class TweakService
     private static bool SamePlace(TweakChange first, TweakChange second) =>
         first.Place.Equals(second.Place, StringComparison.OrdinalIgnoreCase) && first.Name.Equals(second.Name, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>"„Dateiendungen anzeigen“ angewendet", "3 Tweaks auf Standard zurückgesetzt · 1 übersprungen" – never a path.</summary>
+    /// <summary>
+    /// "„Dateiendungen anzeigen“ angewendet", "„Vorschläge in den Einstellungen aus“ teilweise angewendet · 1 Wert übersprungen", "3 Tweaks auf
+    /// Standard zurückgesetzt" – tweaks counted as tweaks, what was skipped or failed as values; never a path.
+    /// </summary>
     private static string SummaryOf(TweakSide side, IReadOnlyList<TweakDefinition> tweaks, IReadOnlyList<RunItem> items, bool cancelled)
     {
-        var done = tweaks.Where(tweak => items.Where(item => item.CleanerId == tweak.CleanerId).ToList() is { Count: > 0 } own
-                                         && own.All(item => item.Outcome == RunItemOutcome.Removed)).ToList();
+        var done = tweaks.Where(tweak => DoneOf(tweak, items) == true).ToList();
+        var partial = tweaks.Where(tweak => DoneOf(tweak, items) is null).ToList();
         var verb = side == TweakSide.Applied ? "angewendet" : "auf Standard zurückgesetzt";
-        var parts = new List<string>
+        var parts = new List<string>();
+        if (done.Count > 0)
         {
-            done.Count switch
-            {
-                0 => side == TweakSide.Applied ? "Kein Tweak angewendet" : "Kein Tweak zurückgesetzt",
-                1 => $"„{done[0].Name}“ {verb}",
-                _ => $"{GermanText.Count(done.Count)} Tweaks {verb}",
-            },
-        };
+            parts.Add(done.Count == 1 ? $"„{done[0].Name}“ {verb}" : $"{GermanText.Count(done.Count)} Tweaks {verb}");
+        }
+
+        if (partial.Count > 0)
+        {
+            parts.Add(partial.Count == 1 ? $"„{partial[0].Name}“ teilweise {verb}" : $"{GermanText.Count(partial.Count)} Tweaks teilweise {verb}");
+        }
+
+        if (parts.Count == 0)
+        {
+            parts.Add(side == TweakSide.Applied ? "Kein Tweak angewendet" : "Kein Tweak zurückgesetzt");
+        }
+
         var skipped = items.Count(item => item.Outcome == RunItemOutcome.Skipped);
         var failed = items.Count(item => item.Outcome == RunItemOutcome.Failed);
         if (skipped > 0)
         {
-            parts.Add($"{GermanText.Count(skipped)} übersprungen");
+            parts.Add($"{GermanText.Count(skipped, "Wert", "Werte")} übersprungen");
         }
 
         if (failed > 0)
         {
-            parts.Add($"{GermanText.Count(failed)} fehlgeschlagen");
+            parts.Add($"{GermanText.Count(failed, "Wert", "Werte")} fehlgeschlagen");
         }
 
         if (cancelled)
@@ -472,6 +540,17 @@ public static partial class TweakService
         }
 
         return string.Join(" · ", parts);
+    }
+
+    /// <summary>
+    /// How a run went for a tweak: true – every value of it changed; null – some did and some were skipped or failed (applied in part); false –
+    /// none did.
+    /// </summary>
+    internal static bool? DoneOf(TweakDefinition tweak, IReadOnlyList<RunItem> items)
+    {
+        var own = items.Where(item => item.CleanerId == tweak.CleanerId).ToList();
+        var changed = own.Count(item => item.Outcome == RunItemOutcome.Removed);
+        return changed == 0 ? false : changed == own.Count ? true : null;
     }
 
     /// <summary>"Wirkt nach einem Neustart des Explorers." – the sentence of an effect (empty: at once).</summary>

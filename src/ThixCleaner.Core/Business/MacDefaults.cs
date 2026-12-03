@@ -36,7 +36,8 @@ internal static partial class MacDefaults
 
     /// <summary>
     /// Every key of the domain with its value (a key of another type – an array, a date, data – is there with null). Empty when the domain does not
-    /// exist yet; null when <c>defaults</c> cannot be asked.
+    /// exist yet – whether <c>defaults</c> answers that with an empty plist or with "Domain … does not exist" and an exit code of its own (as
+    /// <c>defaults read</c> does; writing a key is what makes the domain); null when <c>defaults</c> cannot be asked.
     /// </summary>
     public static async Task<IReadOnlyDictionary<string, PreferenceValue?>?> ExportAsync(string domain, CancellationToken cancellationToken = default)
     {
@@ -47,8 +48,17 @@ internal static partial class MacDefaults
         }
 
         var result = await Machine.Commands.RunAsync(Program, ["export", domain, "-"], cancellationToken: cancellationToken).ConfigureAwait(false);
-        return result.Succeeded ? Parse(result.Output) : null;
+        if (result.Succeeded)
+        {
+            return Parse(result.Output);
+        }
+
+        return IsMissingDomain(result) ? new Dictionary<string, PreferenceValue?>(StringComparer.Ordinal) : null;
     }
+
+    /// <summary>The answer of <c>defaults</c> for a domain that does not exist yet ("Domain com.apple.desktopservices does not exist").</summary>
+    private static bool IsMissingDomain(ProcessResult result) =>
+        result.ExitCode is > 0 and < 128 && result.Message.Contains("does not exist", StringComparison.OrdinalIgnoreCase);
 
     /// <summary><c>defaults write &lt;domain&gt; &lt;key&gt; -bool true</c> (the type of the value decides the option).</summary>
     public static Task<ProcessResult> WriteAsync(string domain, string key, PreferenceValue value, CancellationToken cancellationToken = default)
@@ -66,9 +76,10 @@ internal static partial class MacDefaults
 
     /// <summary>
     /// Whether a configuration profile (MDM) sets the key: the managed preferences of the device and of this user
-    /// (/Library/Managed Preferences/[&lt;user&gt;/]&lt;domain&gt;.plist).
+    /// (/Library/Managed Preferences/[&lt;user&gt;/]&lt;domain&gt;.plist). True: a profile sets it; null: such a file is there but cannot be read
+    /// (plutil fails or is missing, the file is denied or no plist) – that counts as managed, never as free; false: no profile sets it.
     /// </summary>
-    public static async Task<bool> IsManagedAsync(string domain, string key, CancellationToken cancellationToken = default)
+    public static async Task<bool?> IsManagedAsync(string domain, string key, CancellationToken cancellationToken = default)
     {
         EnsureValid(domain, key);
         var file = domain == GlobalDomain ? ".GlobalPreferences" : domain;
@@ -76,20 +87,37 @@ internal static partial class MacDefaults
         string[] places = user is { Length: > 0 }
             ? [$"/Library/Managed Preferences/{file}.plist", $"/Library/Managed Preferences/{user}/{file}.plist"]
             : [$"/Library/Managed Preferences/{file}.plist"];
+        var unreadable = false;
         foreach (var place in places)
         {
-            if (!Machine.Files.FileExists(place))
+            Dictionary<string, object?>? plist;
+            try
             {
+                if (!Machine.Files.FileExists(place))
+                {
+                    continue;
+                }
+
+                plist = await Plist.ReadAsync(place, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                plist = null;
+            }
+
+            if (plist is null)
+            {
+                unreadable = true;
                 continue;
             }
 
-            if (await Plist.ReadAsync(place, cancellationToken).ConfigureAwait(false) is { } plist && plist.ContainsKey(key))
+            if (plist.ContainsKey(key))
             {
                 return true;
             }
         }
 
-        return false;
+        return unreadable ? null : false;
     }
 
     /// <summary>The top dictionary of an exported domain with each value in its exact type (null for another type); null when it is no plist.</summary>

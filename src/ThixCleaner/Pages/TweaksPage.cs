@@ -26,8 +26,11 @@ public sealed class TweaksPage : UserControl, IPage
 {
     public const string Heading = "Tweaks";
 
-    public const string Intro = "Versteckte Einstellungen des Systems – geprüft, einzeln erklärt und jederzeit umkehrbar. Jede Änderung kommt vorher in die " +
-                                "Sicherung und lässt sich im Verlauf rückgängig machen; „Auf Standard zurücksetzen“ stellt die Einstellung des Systems wieder her.";
+    public const string Intro = "Versteckte Einstellungen des Systems – geprüft, einzeln erklärt und umkehrbar: „Auf Standard zurücksetzen“ stellt die " +
+                                "Einstellung des Systems wieder her, und der Wert davor kommt – wie unter „Reinigung & Sicherung“ eingestellt – in die Sicherung.";
+
+    /// <summary>The least height of the table: in a shorter window the page scrolls, the table never shrinks to a slit.</summary>
+    public const double MinTableHeight = 220;
 
     public const string FilteredOutText = "Kein Tweak passt zur Suche oder zum Filter.";
 
@@ -47,6 +50,8 @@ public sealed class TweaksPage : UserControl, IPage
     private readonly Panel _root = new();
     private readonly ContentControl _view = new();
     private readonly Grid _listView;
+    private readonly FitOrScroll _listPage;
+    private readonly StackPanel _effects = new() { Spacing = 12 };
     private readonly StackPanel _top = new() { Spacing = 12 };
     private readonly ListToolbar _toolbar = new("Tweaks durchsuchen", Filters, Sorts);
     private readonly ComboBox _area = new() { MinWidth = 170 };
@@ -129,17 +134,20 @@ public sealed class TweaksPage : UserControl, IPage
             }
         };
 
-        // the tiles, an offer of another device, the policy and the backup mode – above the toolbar
-        var tiles = new TilePanel { MinTileWidth = 200, Children = { _systemTile, _changedTile, _recommendedTile, _managedTile } };
+        // the tiles, an offer of another device, the policy and the backup mode – above the toolbar (the four tiles in one row from about 1000 px on)
+        var tiles = new TilePanel { MinTileWidth = 160, Children = { _systemTile, _changedTile, _recommendedTile, _managedTile } };
         _offerCard = BuildOfferCard();
         _notice.Margin = new Thickness(0);
         _top.Children.Add(_notice);
         _top.Children.Add(tiles);
         _top.Children.Add(_offerCard);
 
+        // the restarts stand in the result card, each next to the note of its effect
         foreach (var effect in new[] { TweakEffect.ExplorerRestart, TweakEffect.FinderRestart, TweakEffect.DockRestart, TweakEffect.MenuBarRestart })
         {
             var button = PageLayout.Button("refresh", Texts.RestartOf(effect));
+            button.HorizontalAlignment = HorizontalAlignment.Left;
+            button.Margin = new Thickness(30, 8, 0, 0);
             button.Click += async (_, _) => await RestartAsync(effect);
             _restarts[effect] = button;
         }
@@ -167,12 +175,13 @@ public sealed class TweaksPage : UserControl, IPage
         _detail.BackRequested += (_, _) => ShowList();
         _detail.RunRequested += (_, runId) => (Ui.WindowOf(this) as MainWindow)?.ShowRun(runId);
 
-        // the list: positive to negative, "Auf Standard zurücksetzen" after the gap; a result: the restarts, Zur Liste, Im Verlauf ansehen, Rückgängig machen
+        // the list: positive to negative, "Auf Standard zurücksetzen" after the gap; a result: Zur Liste, Im Verlauf ansehen, Rückgängig machen
         var actions = new ActionBar();
-        actions.Children.AddRange([_apply, _chooseRecommended, _clearChoice, _details, _reload, .. _restarts.Values, _toList, _history, _undo, _reset]);
+        actions.Children.AddRange([_apply, _chooseRecommended, _clearChoice, _details, _reload, _toList, _history, _undo, _reset]);
         var body = new Grid { Children = { _table, _progress, _resultHost } };
         _listView = PageLayout.List(Heading, Intro, _toolbar, _message, body, actions, _count, _top);
-        _view.Content = _listView;
+        _listPage = new FitOrScroll(_listView, body, MinTableHeight);
+        _view.Content = _listPage;
         _root.Children.Add(_view);
         Content = _root;
         Show(Step.List);
@@ -435,7 +444,7 @@ public sealed class TweaksPage : UserControl, IPage
     /// <summary>The list again (from the detail; a result stays until "Zur Liste").</summary>
     public void ShowList()
     {
-        _view.Content = _listView;
+        _view.Content = _listPage;
         UpdateButtons();
     }
 
@@ -553,7 +562,7 @@ public sealed class TweaksPage : UserControl, IPage
         _progress.Show("sliders", plan.Side == TweakSide.Applied ? $"Wende {count} an …" : $"Setze {count} auf Standard zurück …",
             plan.IsFinal ? "Endgültig – ohne Sicherung." : "Erst kommt jeder Wert in die Sicherung, dann wird er geändert.");
         _message.Hide();
-        _view.Content = _listView;
+        _view.Content = _listPage;
         Show(Step.Working);
         try
         {
@@ -576,29 +585,33 @@ public sealed class TweaksPage : UserControl, IPage
 
     /// <summary>
     /// What a run did, as a card: the summary, where the values before are (the backup until when, or "ohne Sicherung"), the tweaks that changed with
-    /// when they show, what was left out and why, and what still has to happen (a restart – the buttons below –, signing out).
+    /// when they show (one changed only in part with its mark), what was left out and why, and what still has to happen – each restart with its
+    /// button right at its note (a click each, never automatic), signing out.
     /// </summary>
     internal void ShowDone(TweakResult result)
     {
         _result = result;
         _restarted.Clear();
         var run = result.Run;
-        var done = result.Items.Where(item => item.Outcome == RunItemOutcome.Removed)
+        var changed = result.Items.Where(item => item.Outcome == RunItemOutcome.Removed)
             .Select(item => TweakCatalog.FromCleanerId(item.CleanerId)).OfType<TweakDefinition>().DistinctBy(tweak => tweak.Id).ToList();
         var problems = result.Items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed).ToList();
         var subtitle = run.BackupState == BackupState.Backed && run.BackupExpiresAt is { } expiry
             ? $"Jeder Wert davor liegt bis {Texts.Until(expiry)} in der Sicherung – „Rückgängig machen“ stellt ihn wieder her."
             : run.HasBackup ? Texts.BackupSentence(run)
-            : done.Count > 0 ? "Ohne Sicherung – das lässt sich nicht im Verlauf rückgängig machen; „Auf Standard zurücksetzen“ bleibt möglich."
+            : changed.Count > 0 ? "Ohne Sicherung – das lässt sich nicht im Verlauf rückgängig machen; „Auf Standard zurücksetzen“ bleibt möglich."
             : "Es wurde nichts geändert.";
         var content = new List<Control>();
-        if (done.Count > 0)
+        if (changed.Count > 0)
         {
+            // a tweak of which only some values changed is not a success: its mark and its words say "teilweise"
             var lines = new StackPanel { Spacing = 10 };
-            lines.Children.AddRange(done.Take(6).Select(tweak => ReviewSteps.Note("check", "Mat.SuccessText", tweak.Name, Texts.Of(tweak.Effect))));
-            if (done.Count > 6)
+            lines.Children.AddRange(changed.Take(6).Select(tweak => TweakService.DoneOf(tweak, result.Items) == true
+                ? ReviewSteps.Note("check", "Mat.SuccessText", tweak.Name, Texts.Of(tweak.Effect))
+                : ReviewSteps.Note("alert", "Mat.WarningText", tweak.Name, "Nur teilweise geändert – was nicht ging, steht darunter.")));
+            if (changed.Count > 6)
             {
-                lines.Children.Add(new TextBlock { Text = $"… und {done.Count - 6} weitere (im Verlauf)." }.Themed("MatText.Muted"));
+                lines.Children.Add(new TextBlock { Text = $"… und {changed.Count - 6} weitere (im Verlauf)." }.Themed("MatText.Muted"));
             }
 
             content.Add(lines);
@@ -618,18 +631,63 @@ public sealed class TweaksPage : UserControl, IPage
             content.Add(ReviewSteps.Notes([.. lines]));
         }
 
-        var effects = result.PendingEffects.Order().ToList();
-        if (effects.Count > 0)
+        FillEffects();
+        if (_effects.Children.Count > 0)
         {
-            content.Add(ReviewSteps.Notes([.. effects.Select(effect => ReviewSteps.Note(Texts.IconOf(effect), "Mat.InfoText", WhatOf(effect), Texts.EffectNote(effect)))]));
+            content.Add(ReviewSteps.Notes(_effects.Parent is Panel old ? Detached(old) : _effects));
         }
 
-        var succeeded = done.Count > 0 && problems.Count == 0;
+        var succeeded = changed.Count > 0 && problems.Count == 0;
         var title = run.Summary.Length > 0 ? run.Summary : "Nichts geändert";
-        _resultHost.Content = ReviewSteps.Card(succeeded ? "check-circle" : done.Count > 0 ? "alert" : "info",
-            succeeded ? "Mat.SuccessText" : done.Count > 0 ? "Mat.WarningText" : "Mat.TextMuted", title, subtitle, [.. content]);
-        _view.Content = _listView;
+        _resultHost.Content = ReviewSteps.Card(succeeded ? "check-circle" : changed.Count > 0 ? "alert" : "info",
+            succeeded ? "Mat.SuccessText" : changed.Count > 0 ? "Mat.WarningText" : "Mat.TextMuted", title, subtitle, [.. content]);
+        _view.Content = _listPage;
         Show(Step.Done);
+    }
+
+    /// <summary>
+    /// The notes of what still has to happen, each with its tweaks and – for a restart ThixCleaner can do – its button under it; a restart done
+    /// since is a check: "Neu gestartet – die Änderungen sind jetzt zu sehen."
+    /// </summary>
+    private void FillEffects()
+    {
+        foreach (var button in _restarts.Values)
+        {
+            (button.Parent as Panel)?.Children.Remove(button);
+        }
+
+        _effects.Children.Clear();
+        if (_result is not { } result)
+        {
+            return;
+        }
+
+        foreach (var effect in result.PendingEffects.Order())
+        {
+            if (_restarted.Contains(effect))
+            {
+                _effects.Children.Add(ReviewSteps.Note("check", "Mat.SuccessText", Texts.WhatOf(effect), Texts.RestartDone));
+                continue;
+            }
+
+            var tweaks = result.Items.Where(item => item.Outcome == RunItemOutcome.Removed)
+                .Select(item => TweakCatalog.FromCleanerId(item.CleanerId)).OfType<TweakDefinition>()
+                .Where(tweak => tweak.Effect == effect).DistinctBy(tweak => tweak.Id).ToList();
+            var note = new StackPanel { Children = { ReviewSteps.Note(Texts.IconOf(effect), "Mat.InfoText", Texts.WhatOf(effect), Texts.EffectNote(effect, tweaks)) } };
+            if (_restarts.TryGetValue(effect, out var restart))
+            {
+                note.Children.Add(restart);
+            }
+
+            _effects.Children.Add(note);
+        }
+    }
+
+    /// <summary>The panel of the effects out of the card it was in (a new result builds a new card).</summary>
+    private StackPanel Detached(Panel old)
+    {
+        old.Children.Remove(_effects);
+        return _effects;
     }
 
     /// <summary>
@@ -687,13 +745,15 @@ public sealed class TweaksPage : UserControl, IPage
         _chosen.Clear();
         _list = null;
         _result = null;
-        _view.Content = _listView;
+        _view.Content = _listPage;
         Show(Step.List);
     }
 
     /// <summary>The table again: the tweaks the toolbar lets through, grouped by area when ordered by area (each group with its numbers).</summary>
     private void Fill()
     {
+        // under DisableTweaks no row has a check box: its column takes no room
+        _table.SetColumnHidden(0, !AccessGuard.CanApplyTweaks);
         if (_list is null)
         {
             _table.Items = [];
@@ -833,8 +893,8 @@ public sealed class TweaksPage : UserControl, IPage
             return;
         }
 
-        var names = offer.TweakIds.Select(id => _list.Entries.FirstOrDefault(entry => entry.Id == id)?.Tweak.Name).OfType<string>().ToList();
-        var shown = string.Join(", ", names.Take(3).Select(name => $"„{name}“")) + (names.Count > 3 ? " …" : "");
+        var tweaks = offer.TweakIds.Select(id => _list.Entries.FirstOrDefault(entry => entry.Id == id)?.Tweak).OfType<TweakDefinition>().ToList();
+        var shown = TweakService.NamesOf(tweaks);
         var unknown = offer.UnknownHere switch
         {
             0 => "",
@@ -944,6 +1004,7 @@ public sealed class TweaksPage : UserControl, IPage
         {
             await TweakService.RestartAsync(effect);
             _restarted.Add(effect);
+            FillEffects(); // the card no longer asks for the click it got
             _message.Show(Machine.IsThisComputer ? Texts.RestartedOf(effect) : $"{Texts.RestartedOf(effect)} (Auf dem Vorführrechner wird nichts neu gestartet.)",
                 InfoSeverity.Success);
         }
@@ -967,16 +1028,6 @@ public sealed class TweaksPage : UserControl, IPage
     private static bool IsChoosable(TweakEntry entry) =>
         AccessGuard.CanApplyTweaks && entry.State is not (TweakState.Managed or TweakState.NotAvailable) && (entry.CanApply || entry.CanReset);
 
-    private static string WhatOf(TweakEffect effect) => effect switch
-    {
-        TweakEffect.ExplorerRestart => "Explorer",
-        TweakEffect.FinderRestart => "Finder",
-        TweakEffect.DockRestart => "Dock",
-        TweakEffect.MenuBarRestart => "Menüleiste",
-        TweakEffect.SignOut => "Abmelden",
-        _ => "Neustart",
-    };
-
     // ---- The pictures -----------------------------------------------------------------------------------------------
 
     private static void Open(MainWindow window, Action<TweaksPage> then)
@@ -999,7 +1050,7 @@ public sealed class TweaksPage : UserControl, IPage
         CloseConfirmation();
         _chosen.Clear();
         _result = null;
-        _view.Content = _listView;
+        _view.Content = _listPage;
         Show(Step.List);
         Fill();
     }

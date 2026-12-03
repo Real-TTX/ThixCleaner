@@ -266,7 +266,7 @@ public sealed class TweakTests : IDisposable
     public async Task The_states_on_the_registry_in_memory_follow_the_catalog_and_their_precedence()
     {
         Registry.Seed(Advanced, RegistryValue.DWord("LaunchTo", 2)); // the other standard value
-        Registry.Seed(CurrentVersion + @"\Privacy", RegistryValue.DWord("TailoredExperiencesWithDiagnosticDataEnabled", 2));
+        Registry.Seed(CurrentVersion + @"\Privacy", RegistryValue.DWord("TailoredExperiencesWithDiagnosticDataEnabled", 5)); // neither Windows' nor the tweak's
         Registry.Seed(ContentDelivery, RegistryValue.DWord("SubscribedContent-338393Enabled", 0));
         Registry.Seed(Advanced, RegistryValue.DWord("ShowTaskViewButton", 0));
         Registry.Seed(@"HKCU\Software\Policies\Microsoft\Windows\Explorer", RegistryValue.DWord("HideTaskViewButton", 1));
@@ -282,7 +282,7 @@ public sealed class TweakTests : IDisposable
         Assert.Equal(TweakState.Default, Entry("win.explorer.open-this-pc").State);
         Assert.True(Entry("win.privacy.tailored-experiences") is { State: TweakState.Unknown, CanApply: true, CanReset: true });
         Assert.Contains("Eigener Wert", Entry("win.privacy.tailored-experiences").Reason, StringComparison.Ordinal);
-        Assert.Contains(": 2", Entry("win.privacy.tailored-experiences").Reason, StringComparison.Ordinal);
+        Assert.Contains(": 5", Entry("win.privacy.tailored-experiences").Reason, StringComparison.Ordinal);
         Assert.Equal(TweakState.Partial, Entry("win.privacy.settings-suggestions").State);
         Assert.Equal("1 von 3 Änderungen angewendet.", Entry("win.privacy.settings-suggestions").Reason);
         Assert.True(Entry("win.taskbar.task-view") is { State: TweakState.Managed, CanApply: false, CanReset: false });
@@ -676,7 +676,7 @@ public sealed class TweakTests : IDisposable
         var declined = await TweakService.ApplyAsync([MachineTweak.Id]);
         var item = Assert.Single(declined.Items);
         Assert.True(item is { Outcome: RunItemOutcome.Skipped, Message: "Administratorrechte abgelehnt." });
-        Assert.Equal("Kein Tweak angewendet · 1 übersprungen", declined.Run.Summary);
+        Assert.Equal("Kein Tweak angewendet · 1 Wert übersprungen", declined.Run.Summary);
         Assert.Null(Registry.GetValue(ErrorReporting, "Disabled"));
     }
 
@@ -704,22 +704,188 @@ public sealed class TweakTests : IDisposable
         Commands.Install("taskkill", @"C:\Windows\System32\taskkill.exe");
         Commands.Install("cmd", @"C:\Windows\System32\cmd.exe");
 
+        var processes = (MemoryProcessList)Machine.Processes;
+        // another signed-in user's Explorer: never ended (taskkill only in this session), never counted as this session's shell
+        processes.StartElsewhere("explorer");
+
         await TweakService.RestartAsync(TweakEffect.ExplorerRestart);
 
         Assert.Equal(2, Commands.Calls.Count);
-        Assert.Equal(["/f", "/im", "explorer.exe"], Commands.Calls[0].Arguments);
+        Assert.Equal(["/f", "/fi", "SESSION eq 1", "/im", "explorer.exe"], Commands.Calls[0].Arguments);
         Assert.EndsWith("taskkill.exe", Commands.Calls[0].Program, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(["/c", "start", "", "explorer.exe"], Commands.Calls[1].Arguments);
         Assert.DoesNotContain(Commands.Calls, call => call.Elevated);
 
-        // Windows started it again by itself: nothing more
-        ((MemoryProcessList)Machine.Processes).Start("explorer");
+        // Windows started it again by itself in this session: nothing more
+        processes.Start("explorer");
         await TweakService.RestartAsync(TweakEffect.ExplorerRestart);
+        Assert.Equal(3, Commands.Calls.Count);
+
+        // ThixCleaner itself runs with administrator rights: taskkill would reach every session and a shell it starts would be elevated – refused
+        Files.IsElevated = true;
+        var elevated = await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.ExplorerRestart));
+        Files.IsElevated = false;
+        Assert.Contains("Administratorrechten", elevated.Message, StringComparison.Ordinal);
         Assert.Equal(3, Commands.Calls.Count);
 
         await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.SignOut));
         await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.FinderRestart));
         await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.Immediately));
+    }
+
+    [Fact]
+    public async Task A_value_Windows_protects_is_never_escalated_on_the_way_back_either()
+    {
+        Registry.Seed(Advanced, RegistryValue.DWord("HideFileExt", 1));
+        var applied = await TweakService.ApplyAsync(["win.explorer.file-extensions"]);
+        Registry.DenyWrites(Advanced); // a Windows update protects the value since
+        RunElevatedInProcess();
+
+        var reverted = await TweakService.RevertAsync(applied.Run.Id);
+
+        var item = Assert.Single(reverted.Items);
+        Assert.True(item is { Outcome: RunItemOutcome.RestoreFailed, Revertible: true, Message: TweakService.ProtectedByWindows });
+        Assert.Empty(reverted.NeedsAdmin);
+        Assert.DoesNotContain(Commands.Calls, call => call.Elevated);
+        Assert.Equal(0, Registry.GetValue(Advanced, "HideFileExt")!.Number);
+
+        // trying again asks for nothing either – and once Windows lets it, the value comes back
+        await TweakService.RevertAsync(applied.Run.Id);
+        Assert.DoesNotContain(Commands.Calls, call => call.Elevated);
+        Registry.AllowWrites(Advanced);
+        Assert.Equal(1, (await TweakService.RevertAsync(applied.Run.Id)).Restored);
+        Assert.Equal(1, Registry.GetValue(Advanced, "HideFileExt")!.Number);
+    }
+
+    [Fact]
+    public void The_helper_puts_back_at_a_tweaks_place_only_what_the_catalog_changed()
+    {
+        const string top = @"HKLM\SOFTWARE\ThixCleanerTests\Handler";
+        var keyTweak = MachineTweak with
+        {
+            Id = "win.test.machine-key",
+            Changes = [new RegistryChange { Place = top + @"\InprocServer32", Name = "", Applied = RegistryValue.String("", ""), KeyToRemove = top }],
+        };
+        TweakCatalog.UseForTests([.. TweakCatalog.All, MachineTweak, keyTweak]);
+        static RegistryItemData Value(string name, RegistryValue? before) => new() { Key = ErrorReporting, ValueName = name, Before = before };
+        RegistryItemData Key(params RegistryValue[] values) => new()
+        {
+            Key = top,
+            KeyBefore = new RegistryKeySnapshot { Key = top, SubKeys = [new RegistryKeySnapshot { Key = top + @"\InprocServer32", Values = [.. values] }] },
+        };
+
+        // what the catalog changed: the value with its own data or absent where absent is its standard, the key holding its own value
+        Assert.True(TweakCatalog.AllowsElevatedRestore(MachineTweak.CleanerId, Value("Disabled", RegistryValue.DWord("Disabled", 1))));
+        Assert.True(TweakCatalog.AllowsElevatedRestore(MachineTweak.CleanerId, Value("Disabled", null)));
+        Assert.True(TweakCatalog.AllowsElevatedRestore(keyTweak.CleanerId, Key(RegistryValue.String("", ""))));
+        // anything else: another value name, other data, another tweak, a key with a value of its own or a key beside the way down
+        Assert.False(TweakCatalog.AllowsElevatedRestore(MachineTweak.CleanerId, Value("DontShowUI", RegistryValue.DWord("DontShowUI", 7))));
+        Assert.False(TweakCatalog.AllowsElevatedRestore(MachineTweak.CleanerId, Value("Disabled", RegistryValue.DWord("Disabled", 7))));
+        Assert.False(TweakCatalog.AllowsElevatedRestore("tweak.win.explorer.file-extensions", Value("Disabled", RegistryValue.DWord("Disabled", 1))));
+        Assert.False(TweakCatalog.AllowsElevatedRestore(keyTweak.CleanerId, Key(RegistryValue.String("", @"C:\Users\Anna\evil.dll"))));
+        Assert.False(TweakCatalog.AllowsElevatedRestore(keyTweak.CleanerId, Key(RegistryValue.String("", ""), RegistryValue.String("ThreadingModel", "Both"))));
+        Assert.False(TweakCatalog.AllowsElevatedRestore(keyTweak.CleanerId, new RegistryItemData
+        {
+            Key = top,
+            KeyBefore = new RegistryKeySnapshot { Key = top, SubKeys = [new RegistryKeySnapshot { Key = top + @"\Other", Values = [RegistryValue.String("", "")] }] },
+        }));
+
+        // a forged job of the helper: only the item the catalog knows goes back
+        static RunItem Item(string cleanerId, RegistryItemData data) => new()
+        {
+            Kind = data.KeyBefore is null ? RunItemKind.RegistryValue : RunItemKind.RegistryKey,
+            CleanerId = cleanerId,
+            Location = data.Key,
+            Outcome = RunItemOutcome.Removed,
+            Revertible = true,
+            Data = JsonSerializer.Serialize(data, CleanerStore.Json),
+        };
+        Registry.IsElevated = true;
+        var session = BackupService.BeginRun(new RunStart(RunKind.Tweak));
+        var job = ElevationService.CreateJob(session,
+        [
+            new JobOperation
+            {
+                Kind = JobOperationKind.Restore,
+                Items =
+                [
+                    Item(MachineTweak.CleanerId, Value("DontShowUI", RegistryValue.DWord("DontShowUI", 7))),
+                    Item(MachineTweak.CleanerId, Value("Disabled", RegistryValue.DWord("Disabled", 7))),
+                    Item(keyTweak.CleanerId, Key(RegistryValue.String("", @"C:\Users\Anna\evil.dll"))),
+                    Item(MachineTweak.CleanerId, Value("Disabled", RegistryValue.DWord("Disabled", 1))),
+                ],
+            },
+        ]);
+        var result = ElevationService.Execute(job);
+        Registry.IsElevated = false;
+        session.Complete();
+
+        Assert.Equal(3, result.Items.Count(item => item.Outcome == RunItemOutcome.RestoreFailed));
+        Assert.Equal(1, Registry.GetValue(ErrorReporting, "Disabled")!.Number);
+        Assert.Null(Registry.GetValue(ErrorReporting, "DontShowUI"));
+        Assert.False(Registry.KeyExists(top));
+    }
+
+    [Fact]
+    public async Task Under_DisableTweaks_a_run_that_set_tweaks_to_their_standard_never_goes_back()
+    {
+        Registry.Seed(Advanced, RegistryValue.DWord("HideFileExt", 1));
+        Registry.Seed(Advanced, RegistryValue.DWord("Hidden", 2));
+        await TweakService.ApplyAsync(["win.explorer.file-extensions"]);
+        var standard = await TweakService.ResetAsync(["win.explorer.file-extensions"]);
+        var applied = await TweakService.ApplyAsync(["win.explorer.hidden-files"]);
+        AccessPolicy.UsePolicyReaderForTests(name => name == "DisableTweaks");
+
+        // putting back what was there before "Standard" would apply the tweak again: refused in the business layer, every way
+        var refused = await Assert.ThrowsAsync<BusinessException>(() => TweakService.RevertAsync(standard.Run.Id));
+        Assert.Contains("DisableTweaks", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("„Dateiendungen anzeigen“ bleibt auf Standard", refused.Message, StringComparison.Ordinal);
+        Assert.Throws<BusinessException>(() => RevertService.RevertRun(standard.Run.Id));
+        Assert.Throws<BusinessException>(() => RevertService.RevertItems(standard.Run.Id, [standard.Items[0].Id]));
+        Assert.Equal(1, Registry.GetValue(Advanced, "HideFileExt")!.Number);
+
+        // a run that applied a tweak still goes back: that only puts back the system's value
+        Assert.Equal(1, (await TweakService.RevertAsync(applied.Run.Id)).Restored);
+        Assert.Equal(2, Registry.GetValue(Advanced, "Hidden")!.Number);
+
+        AccessPolicy.UsePolicyReaderForTests(_ => false);
+        Assert.Equal(1, (await TweakService.RevertAsync(standard.Run.Id)).Restored);
+        Assert.Equal(0, Registry.GetValue(Advanced, "HideFileExt")!.Number);
+
+        // an unreadable policy file of macOS locks DisableTweaks too
+        Assert.Contains("DisableTweaks", AccessPolicy.LockedWhenUnreadable);
+        Assert.Equal(["LockConfiguration", "RequireBackup", "DisableUninstall", "DisableTweaks"], AccessPolicy.LockedWhenUnreadable);
+    }
+
+    [Fact]
+    public async Task Windows_own_2_of_tailored_experiences_is_standard_and_never_set_back_to_1()
+    {
+        const string privacy = CurrentVersion + @"\Privacy";
+        Registry.Seed(privacy, RegistryValue.DWord("TailoredExperiencesWithDiagnosticDataEnabled", 2));
+
+        var entry = await TweakService.GetAsync("win.privacy.tailored-experiences");
+
+        Assert.True(entry is { State: TweakState.Default, CanApply: true, CanReset: false, IsChanged: false });
+        var plan = await TweakService.PlanAsync([entry.Id], TweakSide.Applied);
+        Assert.Equal(("2", "0"), (plan.Steps.Single().Before, plan.Steps.Single().After));
+        Assert.Empty((await TweakService.PlanAsync([entry.Id], TweakSide.Default)).Steps); // Windows' own value stays
+        Assert.Equal(2, Registry.GetValue(privacy, "TailoredExperiencesWithDiagnosticDataEnabled")!.Number);
+    }
+
+    [Fact]
+    public async Task A_tweak_applied_in_part_says_so_and_counts_values_not_tweaks()
+    {
+        const string cpss = CurrentVersion + @"\CPSS\Store\AdvertisingInfo";
+        Registry.Seed(CurrentVersion + @"\AdvertisingInfo", RegistryValue.DWord("Enabled", 1));
+        Registry.Seed(cpss, RegistryValue.DWord("Value", 1));
+        Registry.DenyWrites(cpss); // Windows protects the mirror
+
+        var result = await TweakService.ApplyAsync(["win.privacy.advertising-id", "win.explorer.file-extensions"]);
+
+        var name = TweakCatalog.ById("win.privacy.advertising-id")!.Name;
+        Assert.Equal($"„Dateiendungen anzeigen“ angewendet · „{name}“ teilweise angewendet · 1 Wert übersprungen", result.Run.Summary);
+        Assert.Null(TweakService.DoneOf(TweakCatalog.ById("win.privacy.advertising-id")!, result.Items));
+        Assert.True(TweakService.DoneOf(TweakCatalog.ById("win.explorer.file-extensions")!, result.Items));
     }
 
     // ---- macOS ------------------------------------------------------------------------------------------------------------
@@ -879,7 +1045,7 @@ public sealed class TweakTests : IDisposable
         var result = await TweakService.ApplyAsync(["mac.finder.show-path-bar", "mac.dock.hide-recents"]);
 
         Assert.Equal(RunOutcome.CompletedWithErrors, result.Run.Outcome);
-        Assert.Equal("„Zuletzt benutzte Apps nicht im Dock“ angewendet · 1 fehlgeschlagen", result.Run.Summary);
+        Assert.Equal("„Zuletzt benutzte Apps nicht im Dock“ angewendet · 1 Wert fehlgeschlagen", result.Run.Summary);
         var failed = result.Items.Single(item => item.Outcome == RunItemOutcome.Failed);
         Assert.StartsWith("Fehlgeschlagen: Could not write domain", failed.Message, StringComparison.Ordinal);
         Assert.False(failed.Revertible);
@@ -900,6 +1066,109 @@ public sealed class TweakTests : IDisposable
         Assert.DoesNotContain(Commands.Calls, call => call.Elevated);
         await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.ExplorerRestart));
         await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.Restart));
+
+        // as root, killall would end the Finder of every signed-in user: refused
+        Files.IsElevated = true;
+        await Assert.ThrowsAsync<BusinessException>(() => TweakService.RestartAsync(TweakEffect.FinderRestart));
+        Files.IsElevated = false;
+        Assert.Equal(3, Commands.Calls.Count(call => call.Program == "/usr/bin/killall"));
+    }
+
+    [Fact]
+    public async Task On_macOS_a_write_that_macOS_does_not_confirm_is_still_recorded_and_goes_back()
+    {
+        var defaults = UseMac();
+        var failingExports = 0;
+        Commands.Route("defaults", arguments =>
+        {
+            if (arguments[0] == "export" && failingExports > 0)
+            {
+                failingExports--;
+                return new ProcessResult(1, "", "cfprefsd did not answer");
+            }
+
+            var result = defaults.Run(arguments);
+            failingExports = arguments[0] == "write" ? 2 : failingExports; // both reads after the write fail
+            return result;
+        });
+
+        var applied = await TweakService.ApplyAsync(["mac.finder.show-path-bar"]);
+
+        // the write happened: recorded with the value written, revertible, the run has a backup
+        var item = Assert.Single(applied.Items);
+        Assert.True(item is { Outcome: RunItemOutcome.Removed, Revertible: true, BackedUp: true });
+        Assert.Contains("nicht bestätigt", item.Message, StringComparison.Ordinal);
+        Assert.True(PreferenceValue.SameData(PreferenceValue.Bool(true), JsonSerializer.Deserialize<PreferenceItemData>(item.Data, CleanerStore.Json)!.After));
+        Assert.True(RevertService.CanRevert(applied.Run));
+        Assert.Equal(1, (await TweakService.RevertAsync(applied.Run.Id)).Restored);
+        Assert.False(defaults.Has("com.apple.finder", "ShowPathbar"));
+
+        // macOS kept another value than the one written: what it is now is recorded, and the way back still puts the old one back
+        Commands.Route("defaults", arguments => defaults.Run(arguments is ["write", _, "ShowStatusBar", ..]
+            ? (IReadOnlyList<string>)[.. arguments.Take(3), "-bool", "false"]
+            : arguments));
+        var other = await TweakService.ApplyAsync(["mac.finder.show-status-bar"]);
+        var changed = Assert.Single(other.Items);
+        Assert.True(changed is { Outcome: RunItemOutcome.Removed, Revertible: true });
+        Assert.Contains("anderen Wert gespeichert: false", changed.Message, StringComparison.Ordinal);
+        Assert.Equal(1, (await TweakService.RevertAsync(other.Run.Id)).Restored);
+        Assert.False(defaults.Has("com.apple.finder", "ShowStatusBar"));
+    }
+
+    [Fact]
+    public async Task On_macOS_managed_preferences_that_cannot_be_read_count_as_managed()
+    {
+        var defaults = UseMac();
+        // a binary plist and no plutil to convert it
+        Files.AddText("/Library/Managed Preferences/com.apple.finder.plist", "bplist00\u0001\u0002 not readable here");
+
+        var entry = await TweakService.GetAsync("mac.finder.show-path-bar");
+
+        Assert.True(entry is { State: TweakState.Managed, CanApply: false, CanReset: false });
+        Assert.Equal("Von der Organisation verwaltet – die verwalteten Einstellungen ließen sich nicht lesen.", entry.Reason);
+        await Assert.ThrowsAsync<BusinessException>(() => TweakService.ApplyAsync(["mac.finder.show-path-bar"]));
+        Assert.False(defaults.Has("com.apple.finder", "ShowPathbar"));
+        Assert.Equal(TweakState.Default, (await TweakService.GetAsync("mac.dock.autohide-fast")).State); // another domain stays free
+    }
+
+    [Fact]
+    public async Task On_macOS_a_domain_that_does_not_exist_yet_is_empty_however_defaults_answers()
+    {
+        var defaults = UseMac();
+        defaults.MissingDomainFails = true; // "Domain com.apple.desktopservices does not exist", exit code 1 – like defaults read
+
+        var list = await TweakService.ListAsync();
+
+        Assert.True(list.Entries.Single(entry => entry.Id == "mac.finder.no-ds-store-network") is { State: TweakState.Default, CanApply: true });
+        Assert.True(list.Entries.Single(entry => entry.Id == "mac.screenshot.no-thumbnail") is { State: TweakState.Default, CanApply: true });
+        Assert.DoesNotContain(list.Notes, note => note.Contains("defaults", StringComparison.Ordinal));
+        var applied = await TweakService.ApplyAsync(["mac.finder.no-ds-store-network"]);
+        Assert.True(applied.Succeeded);
+        Assert.Equal(TweakState.Applied, (await TweakService.GetAsync("mac.finder.no-ds-store-network")).State);
+
+        // any other refusal of defaults stays unknown: nothing is written then
+        Commands.Route("defaults", arguments => arguments[0] == "export" ? new ProcessResult(1, "", "Could not read domain") : defaults.Run(arguments));
+        Assert.Equal(TweakState.Unknown, (await TweakService.GetAsync("mac.dock.hide-recents")).State);
+        Assert.Contains((await TweakService.ListAsync()).Notes, note => note.Contains("„defaults“", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task On_macOS_the_Desktop_chosen_in_the_Screenshot_app_is_the_standard()
+    {
+        var defaults = UseMac();
+        defaults.Seed("com.apple.screencapture", "location", PreferenceValue.String("/Users/anna/Desktop/"));
+
+        var entry = await TweakService.GetAsync("mac.screenshot.location-pictures");
+
+        Assert.True(entry is { State: TweakState.Default, CanApply: true, CanReset: false });
+        Assert.Equal("nicht gesetzt oder \"/Users/anna/Desktop\"", Assert.Single(entry.Changes).DefaultText);
+        Assert.Contains("Zwischenablage", entry.Tweak.Note, StringComparison.Ordinal);
+
+        // the folder "Bilder" chosen there, with its "/" at the end: applied
+        defaults.Seed("com.apple.screencapture", "location", PreferenceValue.String("/Users/anna/Pictures/"));
+        Assert.Equal(TweakState.Applied, (await TweakService.GetAsync("mac.screenshot.location-pictures")).State);
+        defaults.Seed("com.apple.screencapture", "location", PreferenceValue.String("/Volumes/Fotos"));
+        Assert.Equal(TweakState.Unknown, (await TweakService.GetAsync("mac.screenshot.location-pictures")).State);
     }
 
     // ---- Sync -------------------------------------------------------------------------------------------------------------
@@ -990,7 +1259,8 @@ public sealed class TweakTests : IDisposable
         Assert.Equal(TweakState.Applied, Windows("win.contextmenu.classic"));
         Assert.Equal(TweakState.Applied, Windows("win.taskbar.task-view"));
         Assert.Equal(TweakState.Partial, Windows("win.privacy.settings-suggestions"));
-        Assert.Equal(TweakState.Unknown, Windows("win.privacy.tailored-experiences"));
+        Assert.Equal(TweakState.Default, Windows("win.privacy.tailored-experiences")); // Windows' own 2
+        Assert.Equal(TweakState.Unknown, Windows("win.performance.menu-show-delay"));
         Assert.Equal(TweakState.Managed, Windows("win.privacy.feedback-frequency"));
         Assert.Equal(TweakState.NotAvailable, Windows("win.explorer.hide-home"));
         Assert.Equal(TweakState.Default, Windows("win.explorer.hide-gallery"));

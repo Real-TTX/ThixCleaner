@@ -21,7 +21,8 @@ namespace ThixCleaner.Core.Business;
 ///   DisableRegistryCleaner  no registry fix (Windows): the page "Registry" only shows
 ///   DisableUninstall        no program is uninstalled and no uninstall entry removed
 ///   RequireBackup           everything goes into the backup first: the setting BackupMode is "All" and cannot be changed
-///   DisableTweaks           no tweak is applied, set back or taken over: the page "Tweaks" only shows (a revert from Verlauf stays possible)
+///   DisableTweaks           no tweak is applied, set back or taken over: the page "Tweaks" only shows (Verlauf still reverts a run that applied
+///                           tweaks, never one that set them to the standard – that would apply them again)
 /// </summary>
 public static class AccessPolicy
 {
@@ -127,9 +128,15 @@ public static class AccessPolicy
     }
 
     /// <summary>
+    /// The policies that count as set when a policy file of macOS cannot be read at all: it locks down instead of opening up – every policy that keeps
+    /// a change from happening (the cloud and the updates stay as they are, the registry cleaner is Windows only).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> LockedWhenUnreadable = ["LockConfiguration", "RequireBackup", "DisableUninstall", "DisableTweaks"];
+
+    /// <summary>
     /// The managed preferences of the device and of the user (a profile installed for the user lands in /Library/Managed Preferences/&lt;user&gt;/):
     /// both count. A (binary) plist; plutil turns it into XML, <see cref="Plist"/> reads it (dates, data, real numbers never break it). A policy
-    /// file that cannot be read at all locks down instead of opening up: LockConfiguration, RequireBackup and DisableUninstall count as set.
+    /// file that cannot be read at all locks down instead of opening up: <see cref="LockedWhenUnreadable"/> count as set.
     /// Read again only after a change.
     /// </summary>
     private static Dictionary<string, bool> ReadMacPolicies()
@@ -163,8 +170,11 @@ public static class AccessPolicy
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 // a policy file that cannot be read never turns the policies off
-                Log.Warning($"Could not read the policies in {file}: {exception.Message} – LockConfiguration, RequireBackup and DisableUninstall apply");
-                values["LockConfiguration"] = values["RequireBackup"] = values["DisableUninstall"] = true;
+                Log.Warning($"Could not read the policies in {file}: {exception.Message} – {string.Join(", ", LockedWhenUnreadable)} apply");
+                foreach (var name in LockedWhenUnreadable)
+                {
+                    values[name] = true;
+                }
             }
         }
 

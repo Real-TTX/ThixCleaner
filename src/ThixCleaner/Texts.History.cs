@@ -181,10 +181,9 @@ internal static partial class Texts
                       $"heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
         }
 
-        if (items.Any(item => TweakCatalog.FromCleanerId(item.CleanerId) is { Effect: not TweakEffect.Immediately }))
+        if (EffectRule(items) is { Length: > 0 } effects)
         {
-            rules.Add("Was ein Tweak erst nach einem Neustart des Explorers, Finders oder Docks oder nach dem Abmelden zeigt, zeigt auch sein alter Wert " +
-                      "erst dann – neu gestartet wird dabei nichts.");
+            rules.Add(effects);
         }
 
         if (items.Any(item => HistoryService.OriginalPathOf(item) is not null))
@@ -221,8 +220,9 @@ internal static partial class Texts
         {
             if (data.Name.Length > 0 && TweakCatalog.FromCleanerId(item.CleanerId) is not null)
             {
-                // a tweak's value or key is named by the tweak
-                return (data.Name, data.Key);
+                // a tweak's value or key is named by the tweak; the value's name stays in sight, so two values of one key never look alike
+                var value = data.KeyBefore is not null ? "" : $" › {(data.ValueName.Length > 0 ? data.ValueName : "(Standard)")}";
+                return (data.Name, Pages.ReviewSteps.Shorten(data.Key) + value);
             }
 
             if (data.KeyBefore is not null || item.Kind == RunItemKind.RegistryKey)
@@ -274,6 +274,28 @@ internal static partial class Texts
         var size = Ui.FormatSize(item.Bytes);
         return item.FileCount > 1 ? $"{size} · {Count(item.FileCount, "Datei", "Dateien")}" : size;
     }
+
+    /// <summary>
+    /// The outcome of an item as Verlauf says it: "Geändert" for a setting that was changed (a value of a tweak, a macOS preference, a registry value
+    /// written anew – <see cref="RunSession.IsChange"/>), else the word of its outcome ("Entfernt", "Übersprungen" …).
+    /// </summary>
+    public static string OutcomeOf(RunItem item) =>
+        item.Outcome == RunItemOutcome.Removed && RunSession.IsChange(item) ? Changed : Of(item.Outcome);
+
+    /// <summary>The word of an item that changed a setting.</summary>
+    public const string Changed = "Geändert";
+
+    /// <summary>
+    /// A run whose items have no size (tweaks, switched startup entries): Verlauf shows what it changed and "–", never "Bereinigt 0 B" or
+    /// "0 B in der Sicherung".
+    /// </summary>
+    public static bool HasNoSizes(CleanRun run) => run.RemovedBytes == 0 && run.Kind is RunKind.Tweak or RunKind.Startup;
+
+    /// <summary>"1,20 GB", or "–" for a run whose items have no size (the column "Bereinigt" of Verlauf).</summary>
+    public static string RemovedOf(CleanRun run) => HasNoSizes(run) ? "–" : Ui.FormatSize(run.RemovedBytes);
+
+    /// <summary>What a run without sizes changed: "5 Werte" (tweaks), "2 Elemente".</summary>
+    public static string ChangedOf(CleanRun run, int count) => run.Kind == RunKind.Tweak ? Count(count, "Wert", "Werte") : Count(count, "Element", "Elemente");
 
     /// <summary>What a revert did: "6 Elemente wiederhergestellt." / "5 wiederhergestellt, 1 nicht – …".</summary>
     public static string RevertOutcome(RevertResult result)

@@ -40,7 +40,16 @@ public sealed class StatTile : Border
         Child = new StackPanel { Spacing = compact ? 2 : 4, Children = { header, _value, detail, _extra } };
     }
 
-    public string Label => _label.Text ?? "";
+    /// <summary>The label above the value (a tile of several pages may say another word: "Bereinigt" / "Geändert").</summary>
+    public string Label
+    {
+        get => _label.Text ?? "";
+        set
+        {
+            _label.Text = value;
+            UpdateName();
+        }
+    }
 
     public string Value
     {
