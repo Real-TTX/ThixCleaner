@@ -101,12 +101,13 @@ internal static partial class Texts
         var until = run.BackupExpiresAt is { } expiry
             ? $" – bis {Until(expiry)}, dann läuft die Sicherung ab, und was noch darin liegt, kommt nicht mehr zurück"
             : "";
+        var back = HistoryService.Items(run.Id).Where(IsChoosable).ToList();
+        var taken = TakenPlace(back).Length > 0 ? " Ist ein Platz inzwischen belegt, kommt die Datei daneben als „… (wiederhergestellt)“." : "";
         return run.BackupState switch
         {
             BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored =>
-                $"„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{until}. Ist ein Platz inzwischen belegt, kommt die " +
-                $"Datei daneben als „… (wiederhergestellt)“.{RevertRules(HistoryService.Items(run.Id).Where(IsChoosable).ToList())} Einzelne Elemente holst " +
-                "du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
+                $"„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{until}.{taken}{RevertRules(back)} Einzelne Elemente " +
+                "holst du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
             BackupState.Restored => "Alles, was sich zurückholen ließ, ist wieder an seinem Platz. Das Protokoll sagt, was wohin kam.",
             BackupState.Expired => "Die Sicherung ist abgelaufen, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
             BackupState.Deleted => "Die Sicherung wurde gelöscht, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
@@ -124,21 +125,31 @@ internal static partial class Texts
         var items = HistoryService.Items(run.Id);
         var back = items.Where(IsChoosable).ToList();
         var gone = items.Count(item => item is { Outcome: RunItemOutcome.Removed, Revertible: false } && !HistoryService.IsCompanion(item));
-        return $"„{TitleOf(run)}“: {ComesBack(back)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." +
+        return $"„{TitleOf(run)}“: {ComesBack(back)}{TakenPlace(back)}" +
                RevertRules(back) + (gone > 0 ? $" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {Count(gone, "Element", "Elemente")}." : "");
     }
 
     /// <summary>
     /// What goes back, with the verb of its number: "1 Element (2 MB) kommt aus der Sicherung an seinen Platz zurück." / "4 Elemente (1,20 GB) kommen
-    /// aus der Sicherung an ihren Platz zurück."
+    /// aus der Sicherung an ihren Platz zurück." – without a size when nothing of it has one (the values of tweaks).
     /// </summary>
     public static string ComesBack(IReadOnlyCollection<RunItem> items)
     {
-        var size = Ui.FormatSize(items.Sum(item => item.Bytes));
+        var bytes = items.Sum(item => item.Bytes);
+        var size = bytes > 0 ? $" ({Ui.FormatSize(bytes)})" : "";
         return items.Count == 1
-            ? $"1 Element ({size}) kommt aus der Sicherung an seinen Platz zurück."
-            : $"{Count(items.Count, "Element", "Elemente")} ({size}) kommen aus der Sicherung an ihren Platz zurück.";
+            ? $"1 Element{size} kommt aus der Sicherung an seinen Platz zurück."
+            : $"{Count(items.Count, "Element", "Elemente")}{size} kommen aus der Sicherung an ihren Platz zurück.";
     }
+
+    /// <summary>
+    /// " Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." – only when a file can come back (never for a run
+    /// of registry values and settings alone, such as a run of tweaks).
+    /// </summary>
+    private static string TakenPlace(IReadOnlyCollection<RunItem> items) =>
+        items.Count == 0 || items.Any(item => RunSession.DataOf(item) is null && item.Kind != RunItemKind.Preference)
+            ? " Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt."
+            : "";
 
     /// <summary>The notification after a revert: "1 Element von „…“ ist wieder da." / "4 Elemente von „…“ sind wieder da."</summary>
     public static string AreBack(int count, CleanRun run) =>
@@ -162,6 +173,18 @@ internal static partial class Texts
         {
             rules.Add("Ein Registry-Wert oder -Schlüssel, der seitdem neu geschrieben wurde, wird nie überschrieben – er bleibt, wie er jetzt ist, und " +
                       $"das Element heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+        }
+
+        if (items.Any(item => item.Kind == RunItemKind.Preference))
+        {
+            rules.Add("Eine Einstellung von macOS, die seitdem geändert wurde, wird nie überschrieben – sie bleibt, wie sie jetzt ist, und das Element " +
+                      $"heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+        }
+
+        if (items.Any(item => TweakCatalog.FromCleanerId(item.CleanerId) is { Effect: not TweakEffect.Immediately }))
+        {
+            rules.Add("Was ein Tweak erst nach einem Neustart des Explorers, Finders oder Docks oder nach dem Abmelden zeigt, zeigt auch sein alter Wert " +
+                      "erst dann – neu gestartet wird dabei nichts.");
         }
 
         if (items.Any(item => HistoryService.OriginalPathOf(item) is not null))
@@ -215,6 +238,12 @@ internal static partial class Texts
             }
 
             return (data.ValueName.Length == 0 ? "(Standard)" : data.ValueName, data.Key);
+        }
+
+        // a macOS setting of a tweak is named by the tweak, its domain and key are where it lives
+        if (item.Kind == RunItemKind.Preference && TweakCatalog.FromCleanerId(item.CleanerId) is { } tweak)
+        {
+            return (tweak.Name, item.Location);
         }
 
         // a recycle bin / Trash entry is named as the person knows it, not "$RZ81KQ4.mp4" (the tool tip keeps the place in the recycle bin)

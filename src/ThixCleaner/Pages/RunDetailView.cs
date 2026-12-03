@@ -380,6 +380,12 @@ public sealed class RunDetailView : UserControl
                 result = new RevertResult(elevated.Run, changed);
             }
 
+            if (run.Kind == RunKind.Tweak)
+            {
+                // the tweaks are read again: this device's tweak set (the sync) follows what is applied now
+                await TweakService.ListAsync();
+            }
+
             _run = HistoryService.Get(run.Id) ?? result.Run;
             _checked.Clear();
             ResetItemFilters();

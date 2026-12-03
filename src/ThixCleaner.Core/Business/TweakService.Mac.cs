@@ -255,7 +255,7 @@ public static partial class TweakService
     }
 
     /// <summary>"true", "0.25", "\"jpg\"", "nicht gesetzt".</summary>
-    internal static string PreferenceText(PreferenceValue? value) => value switch
+    public static string PreferenceText(PreferenceValue? value) => value switch
     {
         null => "nicht gesetzt",
         { Kind: PreferenceKind.String } text => $"\"{text.Text}\"",

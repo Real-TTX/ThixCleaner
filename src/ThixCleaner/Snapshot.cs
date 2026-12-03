@@ -64,6 +64,7 @@ internal static class Snapshot
         .. RegistryPage.Scenes(),
         .. LeftoversPage.Scenes(),
         .. StartupPage.Scenes(),
+        .. TweaksPage.Scenes(),
         .. ProgramsPage.Scenes(),
         .. SoftwareUpdatesPage.Scenes(),
         .. DiskPage.Scenes(),

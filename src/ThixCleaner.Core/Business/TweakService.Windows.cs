@@ -313,7 +313,7 @@ public static partial class TweakService
     private static string NowText(RegistryValue? now, bool keyMissing) => now is not null ? ValueText(now) : keyMissing ? "Schlüssel fehlt" : "nicht gesetzt";
 
     /// <summary>The data of a value for the confirmation: numbers decimal, texts in quotes.</summary>
-    internal static string ValueText(RegistryValue value) => value.Kind switch
+    public static string ValueText(RegistryValue value) => value.Kind switch
     {
         RegistryKind.DWord => unchecked((uint)(value.Number ?? 0)).ToString(CultureInfo.InvariantCulture),
         RegistryKind.QWord => (value.Number ?? 0).ToString(CultureInfo.InvariantCulture),

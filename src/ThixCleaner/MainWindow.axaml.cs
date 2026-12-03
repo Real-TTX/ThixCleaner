@@ -27,6 +27,9 @@ public enum Section
     /// <summary>macOS only: the leftovers of removed apps.</summary>
     Leftovers,
     Startup,
+
+    /// <summary>Both systems: the vetted settings of the system (the tweaks of the machine's system).</summary>
+    Tweaks,
     Programs,
     SoftwareUpdates,
     Disk,
@@ -39,7 +42,7 @@ public enum Section
 /// <summary>
 /// The main window: the sections of the cleaner, the settings and About in one window (DESK-03/04). The computer ThixCleaner looks after is in
 /// the middle of the title bar. Closing the window only hides it: ThixCleaner keeps running in the tray / menu bar (schedule, notifications).
-/// Keys: Ctrl/Cmd+1 … 9 the first nine sections, +0 Profile, +, the settings, +B fold the menu, F5 refresh the page.
+/// Keys: Ctrl/Cmd+1 … 9 the first nine sections, +0 the tenth (Verlauf), +, the settings, +B fold the menu, F5 refresh the page.
 /// </summary>
 public partial class MainWindow : MatWindow
 {
@@ -116,12 +119,13 @@ public partial class MainWindow : MatWindow
 
     /// <summary>
     /// The sections in the menu, in their order (without the settings below the line): on Windows "Registry", on macOS "App-Reste" at the third
-    /// place – what does not apply to the machine is not shown (Machine.Platform decides, so the demo can show the other system).
+    /// place – what does not apply to the machine is not shown (Machine.Platform decides, so the demo can show the other system). "Tweaks" follows
+    /// "Autostart" on both systems.
     /// </summary>
     public static IReadOnlyList<Section> MenuSections =>
     [
-        Section.Overview, Section.Clean, Core.Machines.Machine.IsMacOS ? Section.Leftovers : Section.Registry, Section.Startup, Section.Programs,
-        Section.SoftwareUpdates, Section.Disk, Section.Duplicates, Section.History, Section.Profiles,
+        Section.Overview, Section.Clean, Core.Machines.Machine.IsMacOS ? Section.Leftovers : Section.Registry, Section.Startup, Section.Tweaks,
+        Section.Programs, Section.SoftwareUpdates, Section.Disk, Section.Duplicates, Section.History, Section.Profiles,
     ];
 
     /// <summary>Set by App when the application ends: then the window really closes.</summary>
@@ -159,6 +163,8 @@ public partial class MainWindow : MatWindow
     public LeftoversPage LeftoversPage => PageOf<LeftoversPage>(Section.Leftovers);
 
     public StartupPage StartupPage => PageOf<StartupPage>(Section.Startup);
+
+    public TweaksPage TweaksPage => PageOf<TweaksPage>(Section.Tweaks);
 
     public ProgramsPage ProgramsPage => PageOf<ProgramsPage>(Section.Programs);
 
@@ -265,7 +271,7 @@ public partial class MainWindow : MatWindow
         base.OnClosing(e);
     }
 
-    /// <summary>The key of the n-th section of the menu: 1 … 9, then 0 (Profile); null for any further one.</summary>
+    /// <summary>The key of the n-th section of the menu: 1 … 9, then 0 (Verlauf); null for any further one (Profile).</summary>
     private static string? KeyOf(int index) => index switch
     {
         < 9 => (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -280,6 +286,7 @@ public partial class MainWindow : MatWindow
         Section.Registry => ("registry", "Registry"),
         Section.Leftovers => ("archive", "App-Reste"),
         Section.Startup => ("power", "Autostart"),
+        Section.Tweaks => ("sliders", "Tweaks"),
         Section.Programs => ("box", "Programme"),
         Section.SoftwareUpdates => ("refresh", "Software-Updates"),
         Section.Disk => ("hard-drive", "Speicher"),
@@ -296,6 +303,7 @@ public partial class MainWindow : MatWindow
         Section.Registry => new RegistryPage(),
         Section.Leftovers => new LeftoversPage(),
         Section.Startup => new StartupPage(),
+        Section.Tweaks => new TweaksPage(),
         Section.Programs => new ProgramsPage(),
         Section.SoftwareUpdates => new SoftwareUpdatesPage(),
         Section.Disk => new DiskPage(),

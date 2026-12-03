@@ -29,6 +29,14 @@ Sicherung, damit du es zurückholen kannst.**
 |---|---|
 | ![Die Startaufgabe des neuen Teams: Paket, Startaufgabe, Status – nur „Deaktivieren“, nie „Löschen“](docs/images/main-startup-package-light.png) | ![Die installierten Programme mit Version, Herausgeber, Größe und Datum](docs/images/main-programs-light.png) |
 
+| Tweaks | Vor dem Anwenden |
+|---|---|
+| ![Die Tweaks von Windows nach Bereich, mit Zustand, Hinweisen und den empfohlenen ausgewählt](docs/images/main-tweaks-light.png) | ![Die Frage vor dem Anwenden: jeder Wert mit vorher → nachher, die Sicherung, der Neustart des Explorers](docs/images/main-tweaks-confirm-light.png) |
+
+| Ein Tweak › Änderungen | Tweaks auf dem Mac |
+|---|---|
+| ![Jeder Wert eines Tweaks: jetzt, angewendet, Standard](docs/images/main-tweak-changes-light.png) | ![Die Tweaks von macOS: Finder, Dock, Bildschirmfotos, einer von einem Profil verwaltet](docs/images/main-tweaks-mac-dark.png) |
+
 | Speicher | Einstellungen › Reinigung & Sicherung |
 |---|---|
 | ![Was den Platz belegt, nach Art](docs/images/main-disk-result-dark.png) | ![Was in die Sicherung kommt, wie lange und wie groß](docs/images/main-settings-backup-light.png) |
@@ -86,11 +94,14 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   mit Mindestgröße, versteckte und Systemdateien übersprungen; „Alle außer der neuesten / ältesten / im ersten Ordner“ auswählen, von jeder
   Gruppe bleibt immer mindestens eine Datei; Entfernen in die Sicherung, „Rückgängig machen“.
 - **Tweaks**: kleine, sonst versteckte Einstellungen von Windows und macOS – Dateiendungen anzeigen, Werbe-ID und Tipps aus, das klassische
-  Kontextmenü, die Pfadleiste des Finders, Bildschirmfotos im Ordner „Bilder“ … (30 unter Windows, 23 unter macOS, jede geprüft). Jeder Tweak
-  zeigt seinen Zustand (Standard, Geändert, Teilweise, Unbekannt, „Von der Organisation verwaltet“) und vor dem Anwenden die genauen
-  Änderungen; Anwenden und „Auf Standard zurücksetzen“ stehen im Verlauf und lassen sich rückgängig machen. Nie etwas, das die Sicherheit
-  senkt, nie eine Richtlinie. Explorer, Finder oder Dock startet ThixCleaner nur auf Klick neu. Mit der ThixCloud bietet ein zweites Gerät
-  „Übernehmen…“ an – angewendet wird nie von selbst.
+  Kontextmenü, die Pfadleiste des Finders, Bildschirmfotos im Ordner „Bilder“ … (30 unter Windows, 23 unter macOS, jede geprüft). Die Seite
+  zeigt nur die Tweaks des eigenen Systems, nach Bereich gruppiert, mit Suche, Filter (Alle, Geändert, Standard, Empfohlen), Bereich und
+  Sortierung; jeder Tweak mit seinem Zustand (Standard, Geändert, Teilweise, Eigener Wert, Verwaltet), „Empfohlen“ / „Vorsicht“ und wann er
+  wirkt („nach Explorer-Neustart“, „nach dem Abmelden“). „Empfohlene auswählen“, „Anwenden“ und „Auf Standard zurücksetzen“ fragen vorher
+  mit jedem Wert (vorher → nachher), der Sicherung und – wo nötig – den Administratorrechten; danach „Explorer / Finder / Dock neu starten“
+  (nur auf Klick, nie von selbst), „Im Verlauf ansehen“ und „Rückgängig machen“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
+  jetzt, angewendet, Standard) und Verlauf. Nie etwas, das die Sicherheit senkt, nie eine Richtlinie; was eine Organisation festlegt, bleibt.
+  Mit der ThixCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
   Art, Gerät und Sicherung. **Rückgängig machen** – den ganzen Lauf oder einzelne Elemente; ist ein Platz inzwischen belegt, kommt die Datei
   daneben als „… (wiederhergestellt)“; ein Eintrag des Papierkorbs steht mit seinem ursprünglichen Namen da und kommt nur als Ganzes zurück.
@@ -110,8 +121,8 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   unerwarteter Fehler landet auf stderr und mit allen Einzelheiten in `logs/command-line-<Datum>.log` im Datenordner (Exit-Code 1) – nie als
   Fehlerbericht im Fenster.
 
-Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, und der Verlauf zeigt auch die
-Reinigungen deiner anderen Geräte.
+Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, der Verlauf zeigt auch die
+Reinigungen deiner anderen Geräte, und die Tweaks eines anderen Geräts desselben Systems lassen sich übernehmen.
 
 ## Sicherheit zuerst
 
@@ -140,7 +151,7 @@ Nicht alles – deshalb steht es vor jeder Aktion dabei:
 | Registry-Werte und -Schlüssel (Windows) | ja | Schnappschuss und `.reg` vor dem Löschen (jede Art von Wert, auch Verknüpfungen und Ressourcenlisten), werden zurückgeschrieben – außer ein Programm hat dort seitdem neu geschrieben; ein Schlüssel mit einem Wert, der sich nicht lesen lässt, wird gar nicht erst entfernt |
 | Autostart-Eintrag deaktiviert oder gelöscht | ja | Windows: der `StartupApproved`-Wert bzw. der Registry-Wert (bei Apps aus Paketen ihr Wert „State“) wird gesichert; macOS: die LaunchAgent-Datei kommt in die Sicherung, Anmeldeobjekte werden wieder hinzugefügt – deaktiviert bleibt es auf dem Mac nur, solange die Sicherung lebt |
 | macOS-App deinstalliert (App und ihre Reste) | ja | App und Reste kommen in die Sicherung |
-| Tweak angewendet oder auf Standard gesetzt | ja | der Wert davor steht im Verlauf (Windows auch in `registry.reg`) und wird zurückgeschrieben – außer er wurde seitdem geändert; Schlüssel, die der Tweak angelegt hat, gehen wieder; „Auf Standard zurücksetzen“ geht immer |
+| Tweak angewendet oder auf Standard gesetzt | ja | der Wert davor steht in der Sicherung (Windows auch in `registry.reg`) und wird zurückgeschrieben – gleich nach dem Lauf auf der Seite oder später im Verlauf –, außer er wurde seitdem geändert; Schlüssel, die der Tweak angelegt hat, gehen wieder; was erst nach einem Neustart des Explorers, Finders oder Docks wirkt, zeigt sich auch beim Rückgängigmachen erst danach; „Auf Standard zurücksetzen“ geht immer |
 | Windows-Programm mit seinem eigenen Deinstallationsprogramm entfernt | nein | das Deinstallationsprogramm des Herstellers lässt sich nicht umkehren |
 | Software-Update installiert (winget, Homebrew, App Store) | nein | kein Downgrade |
 | DNS-Cache geleert, Zwischenablage geleert | nein | da gibt es nichts aufzuheben |
@@ -209,7 +220,7 @@ Die zuletzt gemachte Änderung gewinnt, Gelöschtes verschwindet überall.
 | `src/ThixCleaner.Core/MatCloud` | Kopie des Vertrags von MatCloud. Wird hier nie bearbeitet. |
 | `src/ThixCleaner` | Avalonia-App mit MatDesktop: Hauptfenster, Seiten, Tabellen, Dialoge, Setup, Tray, Selbsttest, Snapshots |
 | `src/ThixCleaner/MatDesktop` | Kopie des Desktop-Toolkits aus MatDesign. Wird hier nie bearbeitet. |
-| `tests/ThixCleaner.Tests` | Setup, Autostart, Updates, Cloud-Anmeldung gegen eine Cloud im Speicher, Oberfläche hell und dunkel, Sicherung und Rückgängig, jede Funktion auf den Demo-Computern (Reinigung, Zustandsprüfung, Verlauf, Profile, Registry, App-Reste, Autostart, Programme, Software-Updates, Speicheranalyse und Duplikate); dazu ein freiwilliger Lesetest gegen diesen Computer (`THIXCLEANER_E2E_READONLY=1`) |
+| `tests/ThixCleaner.Tests` | Setup, Autostart, Updates, Cloud-Anmeldung gegen eine Cloud im Speicher, Oberfläche hell und dunkel, Sicherung und Rückgängig, jede Funktion auf den Demo-Computern (Reinigung, Zustandsprüfung, Verlauf, Profile, Registry, App-Reste, Autostart, Tweaks, Programme, Software-Updates, Speicheranalyse und Duplikate); dazu ein freiwilliger Lesetest gegen diesen Computer (`THIXCLEANER_E2E_READONLY=1`) |
 | `branding/`, `tools/` | Logo (ein Besen mit zwei Funkeln auf einer Lime-Kachel) und das Skript, das daraus PNG, ICO und ICNS macht |
 
 ## Bauen
@@ -264,3 +275,7 @@ Die Einzelheiten stehen in [`CLAUDE.md`](CLAUDE.md) unter „Open points“.
 - **Apps aus Paketen:** ThixCleaner schreibt nur ihren Zustand „State“, nicht `UserEnabledStartupOnce` wie die Windows-Einstellungen.
 - **Läufe nebeneinander:** der Zeitplan prüft vor seiner Analyse, ob gerade ein anderer Lauf läuft, nicht erst beim Start; ein Rückgängigmachen
   im Fenster sieht er nicht. Beides ist im Verlauf und in der Sicherung, nichts geht verloren.
+- **Tweaks:** „Websuche im Startmenü aus“, „Nur erforderliche Diagnosedaten“ und „Aktivitätsverlauf nicht speichern“ fehlen bewusst – sie
+  bräuchten einen Richtlinien-Schlüssel, und den schreibt ThixCleaner nie. Die Einstellungen von macOS (`defaults`) und der Neustart von
+  Finder und Dock sind nur auf dem Demo-Mac geprüft, der Neustart des Explorers nur im Speicher (auf diesem Computer wird nichts geändert).
+  Der Verlauf des Demo-Computers hat noch keinen Lauf mit Tweaks.

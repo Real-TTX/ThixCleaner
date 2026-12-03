@@ -551,12 +551,38 @@ a key of the person's preferences (`PreferenceChange`, written with `defaults`).
   sync never applies anything. "Ausblenden" hides an offer until that device changes its set (`AppSettings.HiddenTweakOffers`, local).
 - **No** health check finding, no `--tweaks` on the command line, no schedule: tweaks are preferences, not defects, and every one needs its
   confirmation.
-- **The page** (section "Tweaks" after "Autostart"): toolbar (search "Tweaks durchsuchen", filter, area, sort), the table grouped by area with
-  check boxes (none for managed ones), the badges "Empfohlen", "Vorsicht", "Wirkung nicht garantiert", "Administratorrechte", the state as a
-  word; tiles Geändert / Empfohlen offen / Verwaltet; an offer card of another device; below, left-aligned: Anwenden, Auf Standard zurücksetzen,
-  Details, Neu einlesen – after a run "Explorer / Finder / Dock neu starten", Im Verlauf ansehen, Rückgängig machen. A detail view with the tabs
-  Übersicht | Änderungen | Verlauf (`HistoryOf`), the confirmation as a sheet over the page with the exact lines. Under DisableTweaks an info
-  bar and no buttons.
+- **The page** (`TweaksPage`, section "Tweaks" after "Autostart" on both systems, icon `sliders`): only the tweaks of the machine's system (the
+  ones it does not have are hidden and counted on the tile "System": "Windows 11 24H2 · Build 26100.4349 · 1 nicht verfügbar", the reasons in
+  its tool tip). Above: a notice for DisableTweaks, "Nichts sichern" and the notes of the reading (a version that cannot be read); the tiles
+  System | Geändert ("2 ganz, 1 teilweise, 1 eigener Wert") | Empfohlen offen | Verwaltet (hidden at 0); the offer card of another device
+  ("„ANNA-LAPTOP“ hat 2 Tweaks angewendet, die hier fehlen: …" with "Übernehmen …" and "Ausblenden"; never under DisableTweaks). The toolbar:
+  search "Tweaks durchsuchen", filter Alle | Geändert | Standard | Empfohlen, area, order Nach Bereich | Nach Name | Nach Status (`Query`); by area
+  the table is grouped (a heading per area with its icon and "8 Tweaks · 2 geändert"), the other orders are flat. A row: its check box (only
+  where it can be applied or set back – never a managed one, none under DisableTweaks), the name with the badges right after it (chips with
+  their words: "Empfohlen", "Vorsicht", "Wirkung nicht garantiert", "Nicht geprüft") and the description under it, the hints (quiet marks:
+  "nach Explorer-Neustart" / "nach dem Abmelden" …, "Admin" only for a change below HKLM), the state as a word with its dot (Standard,
+  Geändert, Teilweise, Eigener Wert / Unbekannt, Verwaltet; the reason is the tool tip). Below, left-aligned, positive to negative: Anwenden,
+  Empfohlene auswählen, Auswahl aufheben (while something is chosen), Details, Neu einlesen, &lt;gap&gt; Auf Standard zurücksetzen – the
+  changing ones hidden under DisableTweaks. Pagination below when there are more than 50 tweaks.
+  The confirmation (`TweakConfirmSheet`, a sheet over the page, Esc cancels): "3 Tweaks anwenden?", "4 Änderungen in der Registry – genau
+  diese:", per tweak every value as "HKCU\…\Explorer\Advanced › HideFileExt   1 → 0" (the whole key in the tool tip), then the notes – the
+  backup ("Jeder Wert davor kommt als Schnappschuss und in registry.reg in die Sicherung – bis 7.12. …"; "Endgültig" under "Nichts sichern";
+  over the limit "Ohne Sicherung fortfahren" where RequireBackup allows it), the prompt for administrator rights only where a change needs it,
+  each effect (a restart only on the click after the run, signing out never by ThixCleaner), "Vorsicht" of a careful tweak, what is left out
+  and why. The run shows its result as a card (the summary, the backup until when, every tweak with when it shows, what was skipped or failed,
+  what still has to happen) with "Explorer / Finder / Dock / Menüleiste neu starten" (one per pending effect, a click each, never automatic),
+  Zur Liste, Im Verlauf ansehen, Rückgängig machen (`RevertAsync`). An error of the business layer (BeginRun refusing – another run, RequireBackup
+  –, DisableTweaks set meanwhile) stands in the message and nothing changes.
+  The detail (`TweakDetailView`): icon of the area, name, state and badges, "Datenschutz · Wirkt sofort."; tabs Übersicht (the description and
+  what to know – "Vorsicht" / "Gut zu wissen", an uncertain effect, a newer macOS – and the facts Zustand, Bereich, Wirkt, Empfohlen, Risiko,
+  Rechte, Gibt es ab, Richtlinie, Rückgängig, Kennung, each only where it applies) | Änderungen (every value with its place, now, applied,
+  the standard with every value the system treats as standard – "nicht gesetzt oder 1" – and its side) | Verlauf (`HistoryOf`: the runs that
+  changed it, a double click or "Im Verlauf ansehen" opens one). Buttons in one line: Anwenden, Im Verlauf ansehen (tab Verlauf), Zurück,
+  &lt;gap&gt; Auf Standard zurücksetzen – each only where it applies. In Verlauf a run of tweaks is "Tweaks" with the icon `sliders`, its items are
+  named by their tweak (a macOS setting "Im aktuellen Ordner suchen" in "com.apple.finder › FXDefaultSearchScope"), its question and explanation
+  name no size and no file "daneben" for runs of values only, and say that a value written since stays and that a restart is not done.
+  Pictures: `main-tweaks`, `main-tweak`, `main-tweak-changes`, `main-tweaks-confirm`, `main-tweaks-done` (drawn from the plan of three tweaks –
+  nothing is changed, no run recorded), `main-tweaks-mac`, `main-tweak-mac`, `main-tweaks-confirm-mac`, each on the demo of its system.
 
 ## Profiles, exclusions, cookies, schedule
 
@@ -586,7 +612,8 @@ shows the sign-in (browser), the state and what is synced. History shows runs of
 
 ## UI (MatDesktop, rules DESK, TRAY, SETUP of MatDesign)
 
-Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Profile, +, for Einstellungen (MatNav's settings slot):
+Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for the tenth (Verlauf) – Profile, the eleventh, has no key –, +, for
+Einstellungen (MatNav's settings slot):
 
 1. **Übersicht** – Zustandsprüfung: one button "Zustand prüfen", then tiles Datenschutz, Speicherplatz, Geschwindigkeit, Sicherheit with
    what was found, "Alles bereinigen" (the default profile's safe part) and links into the pages; "Letzter Lauf", backups (size,
@@ -608,18 +635,21 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
 4. **Autostart** – list with toolbar (filter Quelle – on Windows Registry, Autostart-Ordner, Geplante Aufgaben, App-Pakete – /Status),
    detail with Aktivieren/Deaktivieren, Im Ordner zeigen, <gap> Löschen. After a
    "Löschen" that went into the backup the actions offer "Im Verlauf ansehen" and "Rückgängig machen" (`StartupService.RevertAsync`).
-5. **Programme** – list with toolbar, detail (facts; on macOS a tab "Reste"), Deinstallieren, Eintrag entfernen; after a removal that went
+5. **Tweaks** – the vetted settings of the system: list grouped by area with toolbar, check boxes, Anwenden / Empfohlene auswählen /
+   <gap> Auf Standard zurücksetzen, the confirmation sheet with the exact values, the result with the restarts on a click, detail with the tabs
+   Übersicht | Änderungen | Verlauf (see Tweaks › The page).
+6. **Programme** – list with toolbar, detail (facts; on macOS a tab "Reste"), Deinstallieren, Eintrag entfernen; after a removal that went
    into the backup "Im Verlauf ansehen" and "Rückgängig machen" (`ProgramService.RevertAsync`).
-6. **Software-Updates** – list of outdated programs with check boxes, Aktualisieren / Alle aktualisieren.
-7. **Speicher** – disk analyzer: drive cards (`SegmentedBar` Belegt / Frei with their words and sizes) and a folder card (path field with
+7. **Software-Updates** – list of outdated programs with check boxes, Aktualisieren / Alle aktualisieren.
+8. **Speicher** – disk analyzer: drive cards (`SegmentedBar` Belegt / Frei with their words and sizes) and a folder card (path field with
    the system's folder picker beside it, "Analysieren" for a typed path), the scan with progress, then tabs Kategorien (one horizontal bar per
    category in the data palette, "Sonstige" quiet grey and last – `CategoryBars` instead of the column `BarChart`, whose axis shows plain
    counts) | Größte Ordner | Größte Dateien with "Im Ordner zeigen" and "Entfernen"; after a removal "Im Verlauf ansehen" and "Rückgängig
    machen" (Duplikate too).
-8. **Duplikate** – duplicate finder: the search form is its own view ("Suche ändern" goes back, "Zum Ergebnis" returns); the groups with a
+9. **Duplikate** – duplicate finder: the search form is its own view ("Suche ändern" goes back, "Zum Ergebnis" returns); the groups with a
    "Bleibt" / "Wird entfernt" word per file; the selection helpers ("alle außer der neuesten / ältesten / im ersten Ordner", "Auswahl
    aufheben") are one button "Auswählen" with a menu, so the row of actions fits one line.
-9. **Verlauf** – runs (toolbar: search, filter Art/Gerät/Sicherung, sort; pagination); detail with tabs **Übersicht** (facts, "Rückgängig
+10. **Verlauf** – runs (toolbar: search, filter Art/Gerät/Sicherung, sort; pagination); detail with tabs **Übersicht** (facts, "Rückgängig
    machen", "Protokoll exportieren", "Sicherung öffnen", <gap> "Sicherung löschen") | **Elemente** (items with toolbar, check boxes,
    "Ausgewählte wiederherstellen") | **Protokoll** (the log). The filter "Sicherung" offers the backup states of the model; the items are
    filtered by Ergebnis, where "Wiederherstellbar" is one of the choices. "Im Verlauf ansehen" of every page and the notification open
@@ -630,8 +660,8 @@ Navigation (MatNav), in this order, Ctrl/Cmd+1…9 for the first nine, +0 for Pr
    rückgängig machen"); **Reinigung** is a run of kind Clean and the page; a **Sicherung** is the backup of a run. Every backup deadline is
    written one way, "bis 7.12." (`Texts.Until`), table dates as "12.11.2026" (`Ui.FormatDate`); the next expiry of all backups one way on the
    overview, in Verlauf and in the settings: "· die nächste Sicherung läuft am 7.12. ab" (`Texts.NextExpiry`).
-10. **Profile** – list page + create/update page (tabs Allgemein | Bereiche | Eigene Ordner | Ausnahmen | Zeitplan) with delete.
-11. **Einstellungen** – tabs Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. Ausnahmen and
+11. **Profile** – list page + create/update page (tabs Allgemein | Bereiche | Eigene Ordner | Ausnahmen | Zeitplan) with delete.
+12. **Einstellungen** – tabs Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates | Erweitert. Ausnahmen and
     Cookies are list + create/update with delete (CRUD rule).
 
 Foot of the menu: cloud state, version → About page. No command palette.

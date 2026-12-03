@@ -1,0 +1,260 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using MatDesktop;
+using ThixCleaner.Controls;
+using ThixCleaner.Core.Business;
+using ThixCleaner.Core.Infrastructure;
+using ThixCleaner.Core.Machines;
+using ThixCleaner.Core.Models;
+
+namespace ThixCleaner.Dialogs;
+
+/// <summary>What the person answered to the confirmation of tweaks.</summary>
+public enum TweakDecision
+{
+    Cancel,
+    Confirm,
+
+    /// <summary>"Ohne Sicherung fortfahren": the backup would exceed its limit or its drive, and the person goes on without it.</summary>
+    ConfirmWithoutBackup,
+}
+
+/// <summary>
+/// The confirmation of applying tweaks or setting them back to the standard, as a sheet over the page (docs/DESIGN.md › Tweaks): the exact changes of
+/// the plan – every value with its place and "vorher → nachher" –, that the values before go into the backup and back through Verlauf (or that it is
+/// "Endgültig" under "Nichts sichern"), whether the system asks for administrator rights, when the changes show (a restart only on a click), what
+/// is left out and why. Buttons in one line, positive to negative; Esc cancels. It lies in the page (the pictures and the tests see it).
+/// </summary>
+public sealed class TweakConfirmSheet : Grid
+{
+    private readonly TaskCompletionSource<TweakDecision> _decision = new();
+    private readonly Border _card = new() { Width = 660, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly List<string> _lines = [];
+
+    private TweakConfirmSheet(TweakPlan plan)
+    {
+        Plan = plan;
+        Focusable = true;
+        this.Use(BackgroundProperty, "Mat.Overlay");
+        _card.Themed("MatCard");
+        _card.Padding = new Thickness(28, 24);
+        _card.Margin = new Thickness(24);
+        _card.Use(Border.BorderBrushProperty, "Mat.BorderStrong");
+        Children.Add(_card);
+        Build();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Decide(TweakDecision.Cancel);
+            }
+        };
+    }
+
+    public TweakPlan Plan { get; }
+
+    /// <summary>The primary button ("Anwenden", "Auf Standard zurücksetzen" or "Ohne Sicherung fortfahren"; null when the policy RequireBackup leaves none).</summary>
+    public Button? ConfirmButton { get; private set; }
+
+    public Button CancelButton { get; private set; } = null!;
+
+    /// <summary>The exact changes as the sheet shows them (tests): "HKCU\…\Explorer\Advanced › HideFileExt: 1 → 0".</summary>
+    public IReadOnlyList<string> Lines => _lines;
+
+    /// <summary>The notes under the changes (backup, rights, restarts, what is left out) as sentences (tests).</summary>
+    public IReadOnlyList<string> Notes { get; private set; } = [];
+
+    /// <summary>The sheet shown on a host now (null: none).</summary>
+    public static TweakConfirmSheet? Current(Panel host) => host.Children.OfType<TweakConfirmSheet>().LastOrDefault();
+
+    /// <summary>Shows the confirmation of <paramref name="plan"/> over <paramref name="host"/> and waits for the answer.</summary>
+    public static Task<TweakDecision> ShowAsync(Panel host, TweakPlan plan)
+    {
+        var sheet = new TweakConfirmSheet(plan);
+        host.Children.Add(sheet);
+        sheet.Focus();
+        (sheet.ConfirmButton ?? sheet.CancelButton).Focus();
+        return sheet._decision.Task;
+    }
+
+    public void Decide(TweakDecision decision)
+    {
+        if (Parent is Panel host)
+        {
+            host.Children.Remove(this);
+        }
+
+        _decision.TrySetResult(decision);
+    }
+
+    private void Build()
+    {
+        var plan = Plan;
+        var title = new TextBlock { Text = Texts.QuestionOf(plan), FontSize = MatTokens.Type.FsXl, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var where = Machine.IsMacOS ? "in den Einstellungen von macOS" : "in der Registry";
+        var subtitle = new TextBlock
+        {
+            Text = $"{Texts.Count(plan.Steps.Count, "Änderung", "Änderungen")} {where} – genau diese:",
+            Margin = new Thickness(0, 4, 0, 14),
+        }.Themed("MatText.Muted");
+
+        var notes = NotesOf(plan);
+        Notes = [.. notes.Select(note => note.Text)];
+        var noteLines = new StackPanel { Spacing = 10, Margin = new Thickness(0, 16, 0, 22) };
+        foreach (var (icon, color, text) in notes)
+        {
+            noteLines.Children.Add(Line(icon, color, text));
+        }
+
+        var actions = new ActionBar();
+        ConfirmButton = null;
+        if (!plan.Backup.NeedsDecision)
+        {
+            ConfirmButton = plan.Side == TweakSide.Applied ? PageLayout.Primary("check", "Anwenden") : PageLayout.Primary("toggle", "Auf Standard zurücksetzen");
+            ConfirmButton.IsDefault = true;
+            ConfirmButton.Click += (_, _) => Decide(TweakDecision.Confirm);
+            actions.Children.Add(ConfirmButton);
+        }
+        else if (AccessGuard.CanRemoveWithoutBackup)
+        {
+            ConfirmButton = Pages.ReviewSteps.WithoutBackupButton();
+            ConfirmButton.Click += (_, _) => Decide(TweakDecision.ConfirmWithoutBackup);
+            actions.Children.Add(ConfirmButton);
+        }
+
+        CancelButton = new Button { Content = new IconLabel { Icon = "x", Text = "Abbrechen" }, IsCancel = true };
+        CancelButton.Click += (_, _) => Decide(TweakDecision.Cancel);
+        actions.Children.Add(CancelButton);
+
+        var body = new DockPanel();
+        DockPanel.SetDock(title, Dock.Top);
+        DockPanel.SetDock(subtitle, Dock.Top);
+        DockPanel.SetDock(actions, Dock.Bottom);
+        DockPanel.SetDock(noteLines, Dock.Bottom);
+        body.Children.Add(title);
+        body.Children.Add(subtitle);
+        body.Children.Add(actions);
+        body.Children.Add(noteLines);
+        body.Children.Add(Changes(plan));
+        _card.Child = body;
+        AutomationProperties.SetName(this, title.Text);
+    }
+
+    /// <summary>The exact changes, tweak by tweak: its name, then every value with its place and "vorher → nachher" (a well that scrolls when long).</summary>
+    private Control Changes(TweakPlan plan)
+    {
+        var column = new StackPanel { Spacing = 12 };
+        foreach (var tweak in plan.Tweaks)
+        {
+            var block = new StackPanel { Spacing = 4 };
+            var name = new TextBlock { Text = tweak.Name, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+            block.Children.Add(name);
+            foreach (var step in plan.Steps.Where(step => step.Tweak.Id == tweak.Id))
+            {
+                _lines.Add($"{Texts.PlaceOf(step)}: {step.Before} → {step.After}");
+                block.Children.Add(ChangeLine(step));
+            }
+
+            column.Children.Add(block);
+        }
+
+        var scroll = new ScrollViewer
+        {
+            Content = column,
+            MaxHeight = 250,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        };
+        var well = new Border { Child = scroll, Padding = new Thickness(14, 12) }
+            .Use(Border.BackgroundProperty, "Mat.Surface2").Use(Border.CornerRadiusProperty, "Mat.Radius");
+        AutomationProperties.SetName(well, "Änderungen");
+        return well;
+    }
+
+    /// <summary>One value: its place (the middle of a long key left out, the whole in the tool tip) and "1 → 0" in the monospaced font.</summary>
+    private static Grid ChangeLine(TweakStep step)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
+        var place = new TextBlock { Text = Texts.PlaceOf(step), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }
+            .Themed("MatText.Muted");
+        place.TextWrapping = TextWrapping.NoWrap; // after the theme: MatText.Muted wraps
+        place.FontFamily = MatTheme.MonoFont();
+        place.FontSize = MatTokens.Type.FsSm;
+        ToolTip.SetTip(place, Texts.PlaceOf(step, shorten: false));
+        var values = new TextBlock { Text = $"{step.Before} → {step.After}", VerticalAlignment = VerticalAlignment.Center, FontSize = MatTokens.Type.FsSm };
+        values.FontFamily = MatTheme.MonoFont();
+        Grid.SetColumn(values, 1);
+        grid.Children.Add(place);
+        grid.Children.Add(values);
+        if (step.NeedsAdmin)
+        {
+            ToolTip.SetTip(values, "Braucht Administratorrechte");
+        }
+
+        AutomationProperties.SetName(grid, $"{Texts.PlaceOf(step, shorten: false)}: {step.Before} → {step.After}");
+        return grid;
+    }
+
+    /// <summary>
+    /// The notes of the plan, each an icon in a state colour and a sentence: the backup (or "Endgültig", or what does not fit), the prompt for
+    /// administrator rights, when the changes show, a careful tweak, what is left out.
+    /// </summary>
+    private static List<(string Icon, string Color, string Text)> NotesOf(TweakPlan plan)
+    {
+        var notes = new List<(string, string, string)>();
+        var until = Texts.Until(AppClock.Now.AddDays(SettingsService.Get().BackupRetentionDays));
+        if (plan.Backup.NeedsDecision)
+        {
+            notes.Add(("alert", "Mat.WarningText", Pages.ReviewSteps.OverLimitNote(plan.Backup)));
+        }
+        else if (plan.IsFinal)
+        {
+            notes.Add(("alert", "Mat.DangerText", "Endgültig – „Nichts sichern“ ist eingestellt: das lässt sich nicht im Verlauf rückgängig machen. " +
+                                                  "„Auf Standard zurücksetzen“ bleibt möglich."));
+        }
+        else
+        {
+            notes.Add(("restore", "Mat.SuccessText", Machine.IsMacOS
+                ? $"Jeder Wert davor kommt mit seinem Typ in die Sicherung – bis {until} stellt „Rückgängig machen“ im Verlauf ihn wieder her."
+                : $"Jeder Wert davor kommt als Schnappschuss und in registry.reg in die Sicherung – bis {until} stellt „Rückgängig machen“ im " +
+                  "Verlauf ihn wieder her."));
+        }
+
+        if (plan.NeedsAdmin)
+        {
+            var names = plan.Steps.Where(step => step.NeedsAdmin).Select(step => $"„{step.Tweak.Name}“").Distinct();
+            notes.Add(("shield", "Mat.InfoText", $"Windows fragt gleich einmal nach Administratorrechten – für {string.Join(", ", names)}."));
+        }
+
+        foreach (var effect in plan.Effects.Order())
+        {
+            notes.Add((Texts.IconOf(effect), "Mat.InfoText", Texts.EffectNote(effect)));
+        }
+
+        foreach (var tweak in plan.Tweaks.Where(tweak => tweak.Risk == Risk.Caution && plan.Side == TweakSide.Applied))
+        {
+            notes.Add(("alert", "Mat.WarningText", $"Vorsicht bei „{tweak.Name}“: {tweak.Note}"));
+        }
+
+        var skipped = plan.Skipped.Take(3).Select(skip => $"„{skip.Tweak.Name}“ ({skip.Reason.TrimEnd('.')})").ToList();
+        if (skipped.Count > 0)
+        {
+            var more = plan.Skipped.Count > 3 ? $" und {plan.Skipped.Count - 3} weitere" : "";
+            notes.Add(("info", "Mat.TextMuted", $"Ausgelassen: {string.Join(", ", skipped)}{more}."));
+        }
+
+        return notes;
+    }
+
+    /// <summary>One note of the sheet: an icon in a state colour and the sentence (the words say it, the colour only helps).</summary>
+    private static DockPanel Line(string icon, string color, string text)
+    {
+        var mark = new MatIcon { Icon = icon, Size = 18, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) }.Use(MatIcon.ForegroundProperty, color);
+        DockPanel.SetDock(mark, Dock.Left);
+        return new DockPanel { Children = { mark, new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } } };
+    }
+}
