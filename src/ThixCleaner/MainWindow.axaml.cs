@@ -49,15 +49,17 @@ public partial class MainWindow : MatWindow
     private readonly Dictionary<Section, Lazy<Control>> _pages = [];
     private readonly Dictionary<Section, MatNavItem> _items = [];
     private readonly Lazy<AboutPage> _about = new(() => new AboutPage());
-    private readonly DispatcherTimer _sizeTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
 
     public MainWindow()
     {
         InitializeComponent();
         UseOwnTitleBar();
         var settings = SettingsService.Get();
-        Width = settings.WindowWidth;
-        Height = settings.WindowHeight;
+        // where it was; outside the screens connected now centred in its default size, maximised again on its screen (MatDesktop)
+        var defaults = new Core.Models.AppSettings();
+        RestorePlacement(
+            new MatWindowPlacement(settings.WindowX, settings.WindowY, settings.WindowWidth, settings.WindowHeight, MatWindowPlacement.ParseMode(settings.WindowMode)),
+            new Size(defaults.WindowWidth, defaults.WindowHeight));
 
         TitleBar.Logo = Ui.Logo;
         TitleBar.CloseRequested += (_, e) =>
@@ -94,19 +96,14 @@ public partial class MainWindow : MatWindow
         };
         AddToMenuFoot();
 
-        _sizeTimer.Tick += (_, _) =>
+        PlacementChanged += (_, placement) => SettingsService.Remember(current => current with
         {
-            _sizeTimer.Stop();
-            if (WindowState == WindowState.Normal)
-            {
-                SettingsService.Remember(current => current with { WindowWidth = Width, WindowHeight = Height });
-            }
-        };
-        Resized += (_, _) =>
-        {
-            _sizeTimer.Stop();
-            _sizeTimer.Start();
-        };
+            WindowX = placement.X,
+            WindowY = placement.Y,
+            WindowWidth = placement.Width,
+            WindowHeight = placement.Height,
+            WindowMode = placement.Mode.ToString(),
+        });
 
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => LastActivity = DateTime.UtcNow, RoutingStrategies.Tunnel, handledEventsToo: true);
