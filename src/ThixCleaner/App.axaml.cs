@@ -17,8 +17,10 @@ namespace ThixCleaner;
 ///  - Windows: the published ThixCleaner.exe is also its setup (RunSetupIfRequested).
 ///  - The look is MatDesktop's theme with ThixCleaner's accent (DESK-02).
 ///  - One instance per user and data folder (MatSingleInstance, DESK-05): a second start opens the window of the first one.
-///  - "--autostart" (sign-in) and "--tray" (after an update) start hidden in the tray / menu bar. After an update asked for in the window (or
-///    with the window open) the window shows again (UpdateService.TakeShowWindowAfterUpdate).
+///  - "--autostart" (sign-in) and "--tray" (after an update) start hidden in the tray / menu bar – only with "Anwendung ins Tray minimieren"
+///    (TrayBehavior), else the window shows. After an update asked for in the window (or with the window open) the window shows again
+///    (UpdateService.TakeShowWindowAfterUpdate).
+///  - "Anwendung ins Tray minimieren" off: no tray icon, closing the window ends ThixCleaner like "Beenden" (MainWindow.ExitRequested).
 /// </summary>
 public partial class App : Application
 {
@@ -127,7 +129,11 @@ public partial class App : Application
         SettingsService.Changed += (_, settings) => Ui.Post(() => ApplyTheme(settings.Theme));
 
         _mainWindow = new MainWindow();
+        _mainWindow.ExitRequested += (_, _) => Dispatcher.UIThread.Post(() => ExitApplication());
         _trayIcon = new TrayIcon(this);
+        // "Anwendung ins Tray minimieren": the icon only while it is on (Einstellungen › Allgemein changes it at once)
+        TrayBehavior.ApplyTrayIcon();
+        SettingsService.Changed += (_, _) => Ui.Post(TrayBehavior.ApplyTrayIcon);
 
         // a run an earlier start ended in the middle of can be reverted at once, expired backups go now (not only after the next run);
         // macOS: a LaunchAgent of a moved app starts this one again
@@ -143,7 +149,9 @@ public partial class App : Application
         _ = ConnectFromLauncherAsync();
 
         // After an update asked for in the window (or with the window open) the window comes back, even though the restart says "--tray".
-        var startHidden = (args.Contains(TrayArgument) || args.Contains(AutostartService.StartupArgument)) && !UpdateService.TakeShowWindowAfterUpdate();
+        // Without the tray a start in the background would leave nothing to see: then the window shows.
+        var startHidden = (args.Contains(TrayArgument) || args.Contains(AutostartService.StartupArgument)) && !UpdateService.TakeShowWindowAfterUpdate()
+                          && TrayBehavior.MinimizeToTray;
         if (!startHidden)
         {
             _mainWindow.ShowFromTray();

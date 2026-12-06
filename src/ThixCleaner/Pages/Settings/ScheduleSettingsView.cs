@@ -99,7 +99,8 @@ public sealed class ScheduleSettingsView : UserControl
                     new TextBlock
                     {
                         Text = "Zeitpläne gehören zu den Profilen: jedes Profil kann bei der Anmeldung, täglich oder wöchentlich von selbst laufen – auf jedem " +
-                               $"Gerät, das es hat, solange ThixCleaner {Ui.TrayPlace} läuft. Eine verpasste Reinigung wird nach dem Start einmal nachgeholt.",
+                               $"Gerät, das es hat, solange ThixCleaner läuft – nach dem Schließen des Fensters {Ui.TrayPlace} nur mit „Anwendung ins Tray minimieren“ " +
+                               "(Einstellungen › Allgemein). Eine verpasste Reinigung wird nach dem Start einmal nachgeholt.",
                         TextWrapping = TextWrapping.Wrap,
                     }.Themed("MatText.Muted"),
                     _schedules,

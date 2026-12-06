@@ -8,7 +8,7 @@ follow it, and when you must deviate, change DESIGN.md in the same commit and sa
 
 A **cleaner and maintenance tool for Windows and macOS** in the family of the Thix apps – the ideas of CCleaner (health check, custom clean,
 registry cleaner, startup manager, uninstaller, software updater, disk analyzer, duplicate finder), adapted to each operating system and to
-the rules of the Thix apps. A desktop app with a window and a tray / menu bar icon, setup, autostart, over-the-air updates (optional full
+the rules of the Thix apps. A desktop app with a window and – with "Anwendung ins Tray minimieren", off by default – a tray / menu bar icon, setup, autostart, over-the-air updates (optional full
 auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, app id **`clean`**, the general sync). The golden rule:
 nothing is removed without a journal entry, and by default everything goes into a backup first, so it can be reverted (DESIGN.md).
 UI language German; code, comments and identifiers English.
@@ -50,7 +50,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the browser and from ThixLauncher against `FakeCloud`, a
   round, a removed device, two computers sharing profiles, exclusions, cookies and the summaries of runs without a path; a delete made while
   a push reads its rows, an own run the cloud holds newer is stamped again; the token goes into the Keychain through the input of
-  `security -i`), `PlatformTests` (setup, autostart, updates; an update never cuts a run, an interrupted run keeps what the elevated helper
+  `security -i`), `PlatformTests` (setup, autostart, updates, the install options with `--minimize-to-tray`; an update never cuts a run, an interrupted run keeps what the elevated helper
   did, a failed full auto update is not tried again for 12 hours, the update channel script `scripts/update-channel.sh` and its per-build
   packages, every branch builds, the Mac bundle's Info.plist asks for System Events and its signature keeps the permissions, the
   LaunchAgent starts the app only while it is there and is repaired after a move), `MachineTests` (paths of both systems, the file system
@@ -253,7 +253,8 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          (UpdateTool, OutdatedProgram, UpdateToolState, UpdateCheck), DiskAnalysis (FileCategory, DiskScanProgress, CategoryUsage,
                          DiskEntry, DiskScanResult, DiskRemovalRequest, FileRemovalResult), Duplicates (DuplicateCriteria, DuplicateKeep,
                          DuplicateSearch, DuplicateProgress, DuplicateFile, DuplicateGroup, DuplicateResult, DuplicateRemovalRequest), AppSettings
-                         (+ CloudSettings, ThemeChoice; the main window WindowX / WindowY / WindowWidth / WindowHeight / WindowMode – MatDesktop's
+                         (+ CloudSettings, ThemeChoice; MinimizeToTray = "Anwendung ins Tray minimieren", off by default; the main window WindowX /
+                         WindowY / WindowWidth / WindowHeight / WindowMode – MatDesktop's
                          MatWindowPlacement, only SettingsService.Remember writes it), InstallerConfig (+ InstallChoices, SetupRequest), LogLine, DataPalette, BusinessException
                          (+ RunBusyException: another run or revert holds the lock), Tweak (TweakDefinition + TweakChange: RegistryChange, RegistryBitChange, PreferenceChange; TweakCondition, TweakPolicy,
                          TweakCategory, TweakEffect, TweakState, ChangeSide, TweakEntry, TweakChangeState, TweakList, TweakQuery, TweakSide,
@@ -267,7 +268,10 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          Machine.Files and never into a protected tree, "Alle Sicherungen löschen"), ProfileService, ExclusionService,
                          CookieKeepService, SettingsService, SyncService (+ CleanerSyncItems: the items of the general sync; runs as summaries),
                          DataEvents, AccessPolicy (LockConfiguration, DisableCloud, DisableUpdates, DisableRegistryCleaner, DisableUninstall,
-                         RequireBackup, DisableTweaks), AutostartService, InstallService, InstallerOptions, UpdateService, MacAppBundle, CommandLine (shell-like
+                         RequireBackup, DisableTweaks), AutostartService, InstallService, InstallerOptions (SETUP-08: installer.json offers desktop
+                         shortcut, autostart – off –, automatic updates and minimizeToTray – off –; --quiet / --update / --configure with
+                         --desktop-shortcut / --autostart / --automatic-updates / --minimize-to-tray=yes|no, a wrong value = exit code 2), UpdateService,
+                         MacAppBundle, CommandLine (shell-like
                          split/join), SampleData (profiles, exclusions, cookies; the demo history on the demo computer).
                          Cleaning: CleanerCatalog (+ .Definitions: the complete catalog of DESIGN.md – Windows user and admin, the Chromium family
                          Edge, Chrome, Brave, Vivaldi, Opera, Opera GX with every profile "Default;Profile *", Firefox, Safari, Teams, Discord, Slack,
@@ -332,7 +336,12 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          file read with O_NOFOLLOW | O_NONBLOCK)
 src/ThixCleaner          (Avalonia app)
   App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
-                         Program handles --elevated-job, --clean and --health-check before Avalonia
+                         Program handles --elevated-job, --clean and --health-check before Avalonia; a start in the background (--autostart,
+                         --tray) stays hidden only with "Anwendung ins Tray minimieren", else the window shows; with it off closing the window ends
+                         ThixCleaner like "Beenden" (MainWindow.ExitRequested → ExitApplication); macOS: ShowInDock = !MinimizeToTray
+  TrayBehavior           "Anwendung ins Tray minimieren" (AppSettings.MinimizeToTray): Title, Description per system, ApplyTrayIcon (the icon shown
+                         or hidden at once after every change – the TrayIcon stays for the notifications), ApplyDock (macOS: in the Dock only while
+                         the window is shown when the option is on; NSApplication's activation policy)
   MainWindow             starts where it was (MatWindow.RestorePlacement: off the screens connected now centred in its default size, maximised
                          or full screen again on the screen where it was – else the primary one – with normal bounds that fit; PlacementChanged →
                          SettingsService.Remember); MatTitleBar (Machine.ComputerName in the middle), MatNav with the sections of DESIGN.md (enum Section in the order of
@@ -340,8 +349,10 @@ src/ThixCleaner          (Avalonia app)
                          Ctrl/Cmd+1 … 9, +0 Verlauf (Profile has no key), +, settings, +B fold, F5 refresh
                          (IPage); foot: cloud state, version = About; Show(Section), ShowRun(runId, tab) ("Im Verlauf ansehen" of every page and
                          notification), ShowSettings(tab), ShowAbout(), ShowMachine() (title and menu of the machine now – the pictures of a page
-                         of the other system)
-  Scheduler              the schedule in the tray process (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning; a run that
+                         of the other system); closing (X, Alt+F4, the title bar's close) = CloseToTrayOrExit: HideToTray (the page leaves) with
+                         "Anwendung ins Tray minimieren", else ExitRequested (App ends ThixCleaner like "Beenden")
+  Scheduler              the schedule in the running process – after the window closed only with "Anwendung ins Tray minimieren" (off by
+                         default: then only while the window is open) (every minute; missed runs once; "Bei der Anmeldung"; smart cleaning; a run that
                          cannot start is told once and tried again at the next due moment; a due run waits while another run or a revert is in
                          progress, also in another process – BackupService.IsAnyRunActive before the analysis, RunBusyException of the lock after
                          it; every hour BackupService.PruneWhenIdle; IsBusy holds an
@@ -363,7 +374,7 @@ src/ThixCleaner          (Avalonia app)
                          boxes, "Auswählen" menu), HistoryPage ("Verlauf": totals, toolbar Art / Gerät / Sicherung / order, the runs; RunDetailView
                          with the tabs Übersicht | Elemente | Protokoll, revert of a run or of checked items, delete / open the backup, export the
                          protocol), ProfilesPage + ProfileForm (Allgemein | Bereiche (CleanerTree) | Eigene Ordner | Ausnahmen | Zeitplan;
-                         "Standard" protected), SettingsPage (Allgemein | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates |
+                         "Standard" protected), SettingsPage (Allgemein – "Anwendung ins Tray minimieren" after the autostart – | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates |
                          Erweitert) with Settings/ BackupSettingsView, ExclusionsView + ExclusionForm, CookiesView + CookieForm,
                          ScheduleSettingsView, SettingsParts; Confirmation (the question a view asks through its Confirm – tests answer it),
                          TableCells (one-line cells), AboutPage
@@ -380,7 +391,7 @@ src/ThixCleaner          (Avalonia app)
                          quit; "Ein Lauf ist im Gange" and both disabled while a run or a revert is in progress – refreshed by DataEvents, by
                          BackupService.WorkEnded (its process gave the lock of runs and reverts back) and every 30 s by WatchAsync for another
                          process, as Windows shows the menu of the last refresh; Confirm answers in tests),
-                         ThixCleanerSetup, ConfirmDialog,
+                         ThixCleanerSetup (the options of installer.json, "tray" = "Anwendung ins Tray minimieren" after the autostart), ConfirmDialog,
                          CleanConfirmSheet (the confirmation of a clean over a page), TweakConfirmSheet (the confirmation of tweaks over the page: the
                          exact values, backup, rights, restarts, what is left out), ProblemReportDialog
   Snapshot / SelfTest    the pictures (SnapshotScene) and the self test of the published program (both on the demo computer)

@@ -120,7 +120,8 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   für „Jetzt reinigen“.
 - **Einstellungen**: was in die Sicherung kommt (alles, nur Wichtiges, nichts), wie lange und wie groß; alle Sicherungen auf einmal löschen;
   globale Ausnahmen und die Cookies, die bleiben sollen (eine eingetippte Adresse wird zur Domain); die intelligente Reinigung.
-- **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start), die smarte
+- **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start) – solange
+  ThixCleaner läuft, nach dem Schließen des Fensters also nur mit „Anwendung ins Tray minimieren“ (Einstellungen › Allgemein); die smarte
   Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
   Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“ (fragt vorher wie der Verlauf, was
   zurückkommt und was nicht). Läuft gerade ein anderer Lauf oder ein Rückgängigmachen – im Fenster, im Infobereich oder `--clean` einer
@@ -181,14 +182,19 @@ Fertige Builds liegen unter [Releases](https://github.com/Real-TTX/ThixCleaner/r
   deinstalliert.
 - **macOS:** `ThixCleaner-macOS-arm64.dmg` (Apple Silicon) oder `ThixCleaner-macOS-x64.dmg` (Intel) öffnen und ThixCleaner in „Programme“ ziehen.
 
-Das Setup bietet einen Autostart bei der Anmeldung an. ThixCleaner startet dann unsichtbar im Infobereich beziehungsweise in der Menüleiste.
-Das Fenster zu schließen versteckt es nur; ganz beenden geht über „Beenden“ im Symbol.
+Das Setup fragt nach einem Autostart bei der Anmeldung und nach „Anwendung ins Tray minimieren“ – beides ist zunächst aus, Einstellungen ›
+Allgemein ändert es jederzeit. Ist „Anwendung ins Tray minimieren“ an, hat ThixCleaner ein Symbol im Infobereich beziehungsweise in der
+Menüleiste, das Fenster zu schließen versteckt es nur, der Autostart startet ThixCleaner unsichtbar, und Zeitpläne und die intelligente
+Reinigung laufen im Hintergrund weiter; auf dem Mac steht ThixCleaner dann nur im Dock, solange sein Fenster offen ist. Ganz beenden geht über
+„Beenden“ im Symbol. Ist es aus, gibt es kein Symbol, und das Fenster zu schließen beendet ThixCleaner – Zeitpläne laufen dann nur, solange
+das Fenster offen ist.
 
 Ohne Fenster (für Skripte, Intune und Ähnliches):
 
 | Befehl | Wirkung |
 |---|---|
 | `ThixCleanerSetup.exe --quiet` | installiert mit den Standardoptionen |
+| `ThixCleanerSetup.exe --quiet --autostart=yes --minimize-to-tray=yes` | installiert mit Autostart; ThixCleaner läuft im Infobereich, Zeitpläne laufen im Hintergrund |
 | `ThixCleanerSetup.exe --update` | installiert oder aktualisiert still |
 | `ThixCleaner.exe --uninstall [--quiet]` | deinstalliert; deine Daten (Verlauf, Sicherungen) bleiben, wenn du nichts anderes wählst |
 
