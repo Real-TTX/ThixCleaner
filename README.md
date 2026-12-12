@@ -110,7 +110,7 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   unangetastet („Unbekannt“). Was nur die Community dokumentiert, trägt „Wirkung nicht garantiert“, und auf einem neueren macOS, als die
   Quelle reicht, „Nicht geprüft“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
   jetzt, angewendet, Standard) und Verlauf. Nie etwas, das die Sicherheit senkt, nie eine Richtlinie; was eine Organisation festlegt, bleibt.
-  Mit der ThixCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
+  Mit der MatCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
   Art, Gerät und Sicherung. **Rückgängig machen** – den ganzen Lauf oder einzelne Elemente; ist ein Platz inzwischen belegt, kommt die Datei
   daneben als „… (wiederhergestellt)“; ein Eintrag des Papierkorbs steht mit seinem ursprünglichen Namen da und kommt nur als Ganzes zurück.
@@ -131,7 +131,7 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   unerwarteter Fehler landet auf stderr und mit allen Einzelheiten in `logs/command-line-<Datum>.log` im Datenordner (Exit-Code 1) – nie als
   Fehlerbericht im Fenster.
 
-Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, der Verlauf zeigt auch die
+Mit der MatCloud sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, der Verlauf zeigt auch die
 Reinigungen deiner anderen Geräte, und die Tweaks eines anderen Geräts desselben Systems lassen sich übernehmen.
 
 ## Sicherheit zuerst
@@ -215,9 +215,9 @@ im Konfigurationsprofil `info.schmoldt.thixcleaner`:
 - `DisableTweaks` lässt Tweaks nur anzeigen. Angewendete Tweaks lassen sich im Verlauf weiter rückgängig machen, ein „Auf Standard
   zurücksetzen“ nicht (das würde die Tweaks wieder anwenden).
 
-## Sync mit der ThixCloud
+## Sync mit der MatCloud
 
-Die ThixCloud (MatCloud) ist die selbst betriebene Cloud der Thix-Apps. ThixCleaner nutzt ihre allgemeine Synchronisierung (App `clean`).
+Die MatCloud ist die selbst betriebene Cloud der Thix-Apps. ThixCleaner nutzt ihre allgemeine Synchronisierung (App `clean`).
 
 **Verbinden:** Einstellungen › Cloud – die Adresse eintragen und im Browser anmelden (ThixCleaner zeigt einen Code, du bestätigst ihn auf
 der Seite der Cloud) oder mit Benutzername und Passwort. Das Passwort wird nie gespeichert, nur ein Geräte-Token (DPAPI unter Windows,
