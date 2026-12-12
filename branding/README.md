@@ -34,7 +34,7 @@ Template-Bild; das System färbt es hell oder dunkel.
 cd tools && npm install && node render-icons.js
 ```
 
-Das Skript rendert mit dem installierten Microsoft Edge (headless) und schreibt zusätzlich `src/ThixCleaner/Assets/*`:
+Das Skript rendert mit Playwrights Headless-Shell (nie Edge oder Chrome unter Windows) und schreibt zusätzlich `src/ThixCleaner/Assets/*`:
 
 | Datei | Inhalt |
 |---|---|
