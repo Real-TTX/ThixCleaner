@@ -20,7 +20,7 @@ public static class AppInfo
     public const string ProductName = "ThixCleaner";
 
     /// <summary>
-    /// The app id of ThixCleaner in MatCloud (sign-in, the general sync, the hand-over of ThixLauncher): CloudApps.Clean of the contract (since 1.17.0).
+    /// The app id of ThixCleaner in MatCloud (sign-in, the general sync, the hand-over of MatLauncher): CloudApps.Clean of the contract (since 1.17.0).
     /// </summary>
     public const string CloudAppId = MatCloud.Contract.CloudApps.Clean;
 
