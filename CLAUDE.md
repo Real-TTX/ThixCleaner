@@ -9,7 +9,7 @@ follow it, and when you must deviate, change DESIGN.md in the same commit and sa
 A **cleaner and maintenance tool for Windows and macOS** in the family of the Thix apps – the ideas of CCleaner (health check, custom clean,
 registry cleaner, startup manager, uninstaller, software updater, disk analyzer, duplicate finder), adapted to each operating system and to
 the rules of the Thix apps. A desktop app with a window and a tray / menu bar icon, setup, autostart, over-the-air updates (optional full
-auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, app id **`clean`**, the general sync). The golden rule:
+auto update) and **MatCloud** (sibling repository `../MatCloud`, app id **`clean`**, the general sync). The golden rule:
 nothing is removed without a journal entry, and by default everything goes into a backup first, so it can be reverted (DESIGN.md).
 UI language German; code, comments and identifiers English.
 
