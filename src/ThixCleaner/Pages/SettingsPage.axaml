@@ -23,6 +23,10 @@
               <mat:MatSettingRow x:Name="AutostartRow" Title="Bei der Anmeldung starten">
                 <ToggleSwitch x:Name="AutostartSwitch" OnContent="" OffContent="" AutomationProperties.Name="Bei der Anmeldung starten" />
               </mat:MatSettingRow>
+              <!-- "Anwendung ins Tray minimieren" (TrayBehavior: its description says what it does on this system) -->
+              <mat:MatSettingRow x:Name="TrayRow" Title="Anwendung ins Tray minimieren">
+                <ToggleSwitch x:Name="TraySwitch" OnContent="" OffContent="" AutomationProperties.Name="Anwendung ins Tray minimieren" />
+              </mat:MatSettingRow>
               <mat:MatSettingRow Title="Erscheinungsbild" BorderThickness="0">
                 <ComboBox x:Name="ThemeChoice" MinWidth="170" AutomationProperties.Name="Erscheinungsbild">
                   <ComboBoxItem Content="Wie das System" />

@@ -110,7 +110,7 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   unangetastet („Unbekannt“). Was nur die Community dokumentiert, trägt „Wirkung nicht garantiert“, und auf einem neueren macOS, als die
   Quelle reicht, „Nicht geprüft“. Die Details eines Tweaks: Übersicht, Änderungen (jeder Wert
   jetzt, angewendet, Standard) und Verlauf. Nie etwas, das die Sicherheit senkt, nie eine Richtlinie; was eine Organisation festlegt, bleibt.
-  Mit der MatCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
+  Mit der ThixCloud bietet ein zweites Gerät „Übernehmen …“ an – angewendet wird nie von selbst.
 - **Verlauf**: jede Reinigung mit ihren Elementen und ihrem Protokoll, auch die deiner anderen Geräte (nur die Zusammenfassung). Filter nach
   Art, Gerät und Sicherung. **Rückgängig machen** – den ganzen Lauf oder einzelne Elemente; ist ein Platz inzwischen belegt, kommt die Datei
   daneben als „… (wiederhergestellt)“; ein Eintrag des Papierkorbs steht mit seinem ursprünglichen Namen da und kommt nur als Ganzes zurück.
@@ -120,7 +120,8 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   für „Jetzt reinigen“.
 - **Einstellungen**: was in die Sicherung kommt (alles, nur Wichtiges, nichts), wie lange und wie groß; alle Sicherungen auf einmal löschen;
   globale Ausnahmen und die Cookies, die bleiben sollen (eine eingetippte Adresse wird zur Domain); die intelligente Reinigung.
-- **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start), die smarte
+- **Zeitplan und Infobereich:** Profile laufen täglich, wöchentlich oder bei der Anmeldung (verpasste einmal nach dem Start) – solange
+  ThixCleaner läuft, nach dem Schließen des Fensters also nur mit „Anwendung ins Tray minimieren“ (Einstellungen › Allgemein, standardmäßig an); die smarte
   Reinigung meldet „1,2 GB können bereinigt werden“; nach einer Reinigung „ThixCleaner hat 1,2 GB bereinigt“ mit „Rückgängig“. Im
   Infobereich / in der Menüleiste: „Zustand prüfen“, „Jetzt reinigen“, „Letzten Lauf rückgängig machen“ (fragt vorher wie der Verlauf, was
   zurückkommt und was nicht). Läuft gerade ein anderer Lauf oder ein Rückgängigmachen – im Fenster, im Infobereich oder `--clean` einer
@@ -131,7 +132,7 @@ Demo-Computer (ANNA-PC, auf dem Mac „Annas MacBook Pro“), ohne den echten Co
   unerwarteter Fehler landet auf stderr und mit allen Einzelheiten in `logs/command-line-<Datum>.log` im Datenordner (Exit-Code 1) – nie als
   Fehlerbericht im Fenster.
 
-Mit der MatCloud sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, der Verlauf zeigt auch die
+Mit der ThixCloud (MatCloud) sind Profile, Ausnahmen und die behaltenen Cookies auf jedem PC und Mac gleich, der Verlauf zeigt auch die
 Reinigungen deiner anderen Geräte, und die Tweaks eines anderen Geräts desselben Systems lassen sich übernehmen.
 
 ## Sicherheit zuerst
@@ -181,14 +182,22 @@ Fertige Builds liegen unter [Releases](https://github.com/Real-TTX/ThixCleaner/r
   deinstalliert.
 - **macOS:** `ThixCleaner-macOS-arm64.dmg` (Apple Silicon) oder `ThixCleaner-macOS-x64.dmg` (Intel) öffnen und ThixCleaner in „Programme“ ziehen.
 
-Das Setup bietet einen Autostart bei der Anmeldung an. ThixCleaner startet dann unsichtbar im Infobereich beziehungsweise in der Menüleiste.
-Das Fenster zu schließen versteckt es nur; ganz beenden geht über „Beenden“ im Symbol.
+Das Setup fragt nach einem Autostart bei der Anmeldung und nach „Anwendung ins Tray minimieren“ – beides ist zunächst an, Einstellungen ›
+Allgemein ändert es jederzeit. Ist „Anwendung ins Tray minimieren“ an, hat ThixCleaner ein Symbol im Infobereich beziehungsweise in der
+Menüleiste, das Fenster zu schließen versteckt es nur, der Autostart startet ThixCleaner unsichtbar, und Zeitpläne und die intelligente
+Reinigung laufen im Hintergrund weiter; auf dem Mac steht ThixCleaner dann nur im Dock, solange sein Fenster offen ist. Ganz beenden geht über
+„Beenden“ im Symbol. Ist es aus, gibt es kein Symbol, und das Fenster zu schließen beendet ThixCleaner – Zeitpläne laufen dann nur, solange
+das Fenster offen ist.
+
+Tray-Standard (entschieden 13.12.2026): „Anwendung ins Tray minimieren“ an, Autostart an – Zeitpläne und die intelligente Reinigung laufen im
+Prozess von ThixCleaner. Bestehende Installationen ohne gespeicherten Wert laufen weiter im Infobereich. Auf dem Mac noch ungetestet.
 
 Ohne Fenster (für Skripte, Intune und Ähnliches):
 
 | Befehl | Wirkung |
 |---|---|
 | `ThixCleanerSetup.exe --quiet` | installiert mit den Standardoptionen |
+| `ThixCleanerSetup.exe --quiet --autostart=no --minimize-to-tray=no` | installiert ohne Autostart und ohne Symbol im Infobereich; Schließen beendet ThixCleaner, Zeitpläne laufen nur bei offenem Fenster |
 | `ThixCleanerSetup.exe --update` | installiert oder aktualisiert still |
 | `ThixCleaner.exe --uninstall [--quiet]` | deinstalliert; deine Daten (Verlauf, Sicherungen) bleiben, wenn du nichts anderes wählst |
 
@@ -215,9 +224,9 @@ im Konfigurationsprofil `info.schmoldt.thixcleaner`:
 - `DisableTweaks` lässt Tweaks nur anzeigen. Angewendete Tweaks lassen sich im Verlauf weiter rückgängig machen, ein „Auf Standard
   zurücksetzen“ nicht (das würde die Tweaks wieder anwenden).
 
-## Sync mit der MatCloud
+## Sync mit der ThixCloud
 
-Die MatCloud ist die selbst betriebene Cloud der Thix-Apps. ThixCleaner nutzt ihre allgemeine Synchronisierung (App `clean`).
+Die ThixCloud (MatCloud) ist die selbst betriebene Cloud der Thix-Apps. ThixCleaner nutzt ihre allgemeine Synchronisierung (App `clean`).
 
 **Verbinden:** Einstellungen › Cloud – die Adresse eintragen und im Browser anmelden (ThixCleaner zeigt einen Code, du bestätigst ihn auf
 der Seite der Cloud) oder mit Benutzername und Passwort. Das Passwort wird nie gespeichert, nur ein Geräte-Token (DPAPI unter Windows,

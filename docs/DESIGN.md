@@ -8,7 +8,7 @@ comments and identifiers **English**.
 A **cleaner and maintenance tool for Windows and macOS** in the family of the Thix apps – the ideas of CCleaner (health check, custom clean,
 registry cleaner, startup manager, uninstaller, software updater, disk analyzer, duplicate finder), adapted to each operating system and to
 the rules of the Thix apps. A desktop app with a window and a tray / menu bar icon, setup, autostart, over-the-air updates (optional full
-auto update) and **MatCloud** (sibling repository `../MatCloud`, app id **`clean`**, the general sync).
+auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, app id **`clean`**, the general sync).
 
 - Repository `Real-TTX/ThixCleaner` (public), folder `Development/ThixCleaner`, branches `main` (release) and `dev` (nightly).
 - Stack: .NET 10, C#, Avalonia 11.3 with the **MatDesktop** copy (from ThixDock, never edited), SQLite (Microsoft.Data.Sqlite).
@@ -713,7 +713,7 @@ Settings app removes it). Ids are stable (`win.explorer.file-extensions`, `mac.f
 - Deleting backups ("Sicherung löschen" of a run, "Alle Sicherungen löschen", "Sicherungen freigeben" of the overview) stays possible under
   LockConfiguration and RequireBackup: deleting a backup is no configuration and removes nothing of the computer.
 
-## MatCloud
+## ThixCloud (MatCloud)
 
 General sync of MatCloud, app id `clean`, collections `profiles`, `exclusions`, `cookies`, `runs` (summaries of every device:
 date, kind, profile, counts, bytes, device; never a path), `tweaks` (per device the ids of the applied tweaks; never a key, value or path;

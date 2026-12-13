@@ -4,7 +4,8 @@
 #
 #   [MAC_SIGN_IDENTITY=<certificate>] scripts/package-macos.sh <publish folder> <rid: osx-arm64|osx-x64> <version> <build number> <output folder>
 #
-# Runs on macOS (iconutil, codesign, ditto, hdiutil). The app has a window and a Dock icon and keeps a menu bar icon.
+# Runs on macOS (iconutil, codesign, ditto, hdiutil). The app has a window and a Dock icon; with "Anwendung ins Tray minimieren"
+# (a setting, not Info.plist) it keeps a menu bar icon and is in the Dock only while its window is open.
 # Without an Apple Developer ID the app is signed with a certificate of our own or ad hoc (see the signature below); Gatekeeper then asks once
 # (right click > Öffnen, or System Settings > Privacy & Security). The disk analyzer and the duplicate finder read folders the user chooses,
 # also in Documents, Desktop, Downloads, on external and network drives (the usage descriptions say why); Safari's history and the Trash need
