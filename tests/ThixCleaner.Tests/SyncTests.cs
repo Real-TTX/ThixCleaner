@@ -8,7 +8,7 @@ namespace ThixCleaner.Tests;
 
 /// <summary>
 /// The connection to MatCloud's general sync against <see cref="FakeCloud"/>: the sign-in with a password, in the browser and from the
-/// hand-over of ThixLauncher, as the app "clean"; the sync round that applies what it knows and leaves the rest; signing out; two computers that
+/// hand-over of MatLauncher, as the app "clean"; the sync round that applies what it knows and leaves the rest; signing out; two computers that
 /// share their profiles, exclusions, cookies to keep and the summaries of their runs (never a path, never an item).
 /// </summary>
 public sealed class SyncTests : IDisposable
@@ -180,7 +180,7 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
-    public async Task The_sign_in_of_ThixLauncher_connects_once_and_is_used_up()
+    public async Task The_sign_in_of_MatLauncher_connects_once_and_is_used_up()
     {
         _anna.Use();
         Assert.True(MatCloud.Contract.CloudApps.IsKnown(AppInfo.CloudAppId));

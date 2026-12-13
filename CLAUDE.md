@@ -51,7 +51,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   Profile without one), every page
   light/dark, every section with its title and the search pages before their first search, the settings tabs and policies, the snapshot,
   word mark, version, tray with its own items, no colour of its own, the copies of MatDesktop and MatCloud unchanged), `ControlTests`
-  (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the browser and from ThixLauncher against `FakeCloud`, a
+  (ActionBar, LogView, the empty state), `SyncTests` (sign-in with password, in the browser and from MatLauncher against `FakeCloud`, a
   round, a removed device, two computers sharing profiles, exclusions, cookies and the summaries of runs without a path; a delete made while
   a push reads its rows, an own run the cloud holds newer is stamped again; the token goes into the Keychain through the input of
   `security -i`), `PlatformTests` (setup, autostart, updates, the install options with `--minimize-to-tray`; an update never cuts a run, an interrupted run keeps what the elevated helper
@@ -341,7 +341,7 @@ src/ThixCleaner.Core     (no UI) models, business layer (static classes), infras
                          F_GETPATH, renameatx_np / unlinkat / mkdirat / fchown / fchmod relative to them, files replaced by a rename, a small
                          file read with O_NOFOLLOW | O_NONBLOCK)
 src/ThixCleaner          (Avalonia app)
-  App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of ThixLauncher, update notifications;
+  App / Program          start-up, setup mode, single instance, tray, sync, the scheduler, the hand-over of MatLauncher, update notifications;
                          Program handles --elevated-job, --clean and --health-check before Avalonia; a start in the background (--autostart,
                          --tray) stays hidden only with "Anwendung ins Tray minimieren", else the window shows; with it off closing the window ends
                          ThixCleaner like "Beenden" (MainWindow.ExitRequested → ExitApplication); macOS: ShowInDock = !MinimizeToTray

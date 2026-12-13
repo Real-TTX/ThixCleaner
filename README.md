@@ -230,7 +230,7 @@ Die ThixCloud (MatCloud) ist die selbst betriebene Cloud der Thix-Apps. ThixClea
 
 **Verbinden:** Einstellungen › Cloud – die Adresse eintragen und im Browser anmelden (ThixCleaner zeigt einen Code, du bestätigst ihn auf
 der Seite der Cloud) oder mit Benutzername und Passwort. Das Passwort wird nie gespeichert, nur ein Geräte-Token (DPAPI unter Windows,
-Schlüsselbund unter macOS). Installiert ThixLauncher ThixCleaner, übernimmt ThixCleaner dessen Anmeldung.
+Schlüsselbund unter macOS). Installiert MatLauncher ThixCleaner, übernimmt ThixCleaner dessen Anmeldung.
 
 **Was abgeglichen wird:** Profile, Ausnahmen, behaltene Cookies, die Zusammenfassungen der Reinigungen und je Gerät, welche Tweaks
 angewendet sind (nur ihre Namen, nie ein Wert) – nie ein Dateipfad.
