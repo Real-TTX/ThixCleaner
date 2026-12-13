@@ -126,7 +126,8 @@ public sealed class ProfileForm : UserControl
             _timeField,
             _weekdayField,
             _quiet,
-            Hint($"Zeitpläne laufen, solange ThixCleaner {Ui.TrayPlace} läuft (Einstellungen › Allgemein › Bei der Anmeldung starten). Eine verpasste " +
+            Hint($"Zeitpläne laufen, solange ThixCleaner {Ui.TrayPlace} läuft, ab der Anmeldung mit „Bei der Anmeldung starten“ (Einstellungen › Allgemein). " +
+                 "Ist dort „Anwendung ins Tray minimieren“ aus, laufen sie nur, solange das Fenster offen ist. Eine verpasste " +
                  "Reinigung holt ThixCleaner nach dem Start einmal nach."));
 
         _generalTab = PageLayout.Tab("Allgemein", _generalFields);

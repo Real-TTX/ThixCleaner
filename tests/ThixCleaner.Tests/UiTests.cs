@@ -274,6 +274,65 @@ public sealed class UiTests
 
 
     [AvaloniaFact]
+    public void Anwendung_ins_Tray_minimieren_turned_off_takes_the_tray_icon_away_and_closing_ends_ThixCleaner()
+    {
+        using var data = new TestData();
+        var icon = new Avalonia.Controls.TrayIcon();
+        Avalonia.Controls.TrayIcon.SetIcons(Application.Current!, [icon]);
+        var window = Open();
+        var exits = 0;
+        window.ExitRequested += (_, _) => exits++;
+        try
+        {
+            // on by default (the schedule and the smart cleaning run in ThixCleaner's process, decided 13.12.2026): the icon is there,
+            // the X only hides
+            Assert.True(SettingsService.Get().MinimizeToTray);
+            TrayBehavior.ApplyTrayIcon();
+            Assert.True(icon.IsVisible);
+            window.CloseToTrayOrExit();
+            Settle(window);
+            Assert.False(window.IsVisible);
+            Assert.Equal(0, exits);
+
+            // turned off in Einstellungen › Allgemein: no icon, the X ends ThixCleaner instead of hiding into a tray that is not there
+            window.ShowFromTray();
+            Settle(window);
+            window.ShowSettings();
+            Settle(window);
+            var page = window.SettingsPage;
+            Assert.True(page.TraySwitch.IsChecked);
+            Assert.Contains("Schließen beendet ThixCleaner", page.TrayRow.Description);
+            page.TraySwitch.IsChecked = false;
+            Settle(window);
+            Assert.False(SettingsService.Get().MinimizeToTray);
+            TrayBehavior.ApplyTrayIcon();
+            Assert.False(icon.IsVisible);
+            window.Close();
+            Settle(window);
+            Assert.Equal(1, exits);
+            Assert.True(window.IsVisible);
+
+            // on again: the icon is back, the X only hides
+            page.TraySwitch.IsChecked = true;
+            Settle(window);
+            Assert.True(SettingsService.Get().MinimizeToTray);
+            TrayBehavior.ApplyTrayIcon();
+            Assert.True(icon.IsVisible);
+            window.CloseToTrayOrExit();
+            Settle(window);
+            Assert.False(window.IsVisible);
+            Assert.Equal(1, exits);
+        }
+        finally
+        {
+            Avalonia.Controls.TrayIcon.SetIcons(Application.Current!, []);
+            icon.Dispose();
+            window.IsExiting = true;
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void The_tray_menu_has_the_order_of_every_tray()
     {
         using var data = new TestData();

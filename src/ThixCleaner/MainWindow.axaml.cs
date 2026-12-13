@@ -41,7 +41,8 @@ public enum Section
 
 /// <summary>
 /// The main window: the sections of the cleaner, the settings and About in one window (DESK-03/04). The computer ThixCleaner looks after is in
-/// the middle of the title bar. Closing the window only hides it: ThixCleaner keeps running in the tray / menu bar (schedule, notifications).
+/// the middle of the title bar. With "Anwendung ins Tray minimieren" (TrayBehavior) closing the window only hides it: ThixCleaner keeps running in
+/// the tray / menu bar (schedule, notifications); without it closing ends ThixCleaner like "Beenden".
 /// Keys: Ctrl/Cmd+1 … 9 the first nine sections, +0 the tenth (Verlauf), +, the settings, +B fold the menu, F5 refresh the page.
 /// </summary>
 public partial class MainWindow : MatWindow
@@ -65,7 +66,7 @@ public partial class MainWindow : MatWindow
         TitleBar.CloseRequested += (_, e) =>
         {
             e.Handled = true;
-            HideToTray();
+            CloseToTrayOrExit();
         };
         ToolTip.SetTip(ComputerPanel, "Dieser Computer");
         ShowComputer();
@@ -200,6 +201,7 @@ public partial class MainWindow : MatWindow
     public void ShowFromTray()
     {
         var wasHidden = !IsVisible;
+        TrayBehavior.ApplyDock(windowShown: true);
         Show();
         if (wasHidden && PageHost.Content is IPage page)
         {
@@ -258,14 +260,34 @@ public partial class MainWindow : MatWindow
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        // The X (and Alt+F4) only hides: ThixCleaner keeps running in the tray / menu bar.
+        // The X (and Alt+F4) only hides: ThixCleaner keeps running in the tray / menu bar – unless "Anwendung ins Tray minimieren" is off: then
+        // it ends.
         if (!IsExiting)
         {
             e.Cancel = true;
-            HideToTray();
+            CloseToTrayOrExit();
         }
 
         base.OnClosing(e);
+    }
+
+    /// <summary>
+    /// Raised when closing the window should end ThixCleaner ("Anwendung ins Tray minimieren" is off); App ends it like "Beenden". Tests listen
+    /// here instead of ending the test host.
+    /// </summary>
+    public event EventHandler? ExitRequested;
+
+    /// <summary>The X, Alt+F4 and Cmd+W: into the tray when "Anwendung ins Tray minimieren" is on (macOS: out of the Dock as well), else ThixCleaner ends.</summary>
+    public void CloseToTrayOrExit()
+    {
+        if (!TrayBehavior.MinimizeToTray)
+        {
+            ExitRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        HideToTray();
+        TrayBehavior.ApplyDock(windowShown: false);
     }
 
     /// <summary>The key of the n-th section of the menu: 1 … 9, then 0 (Verlauf); null for any further one (Profile).</summary>

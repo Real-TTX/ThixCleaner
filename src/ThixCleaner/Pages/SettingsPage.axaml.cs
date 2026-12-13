@@ -38,7 +38,8 @@ public partial class SettingsPage : UserControl
     {
         InitializeComponent();
         // the place of the running program's icon (never both systems' words at once)
-        AutostartRow.Description = $"ThixCleaner startet unsichtbar {Ui.TrayPlace} – so laufen Zeitpläne und die Hinweise der intelligenten Reinigung.";
+        AutostartRow.Description = $"Mit „Anwendung ins Tray minimieren“ startet ThixCleaner unsichtbar {Ui.TrayPlace} – so laufen Zeitpläne und die Hinweise der intelligenten Reinigung; sonst mit seinem Fenster.";
+        TrayRow.Description = TrayBehavior.Description;
         PolicyText.Text =$"Administratoren können ThixCleaner per Richtlinie einschränken ({string.Join(", ", AccessPolicy.Names)}) – unter Windows in " +
                           $"{AccessPolicy.WindowsPolicyKey}, unter macOS per Konfigurationsprofil {AccessPolicy.MacPolicyDomain}.";
 
@@ -53,6 +54,7 @@ public partial class SettingsPage : UserControl
                 AutostartService.Disable();
             }
         });
+        TraySwitch.IsCheckedChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with { MinimizeToTray = TraySwitch.IsChecked == true }));
         ThemeChoice.SelectionChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with { Theme = (ThemeChoice)Math.Max(0, ThemeChoice.SelectedIndex) }));
         CheckUpdatesSwitch.IsCheckedChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with { CheckForUpdates = CheckUpdatesSwitch.IsChecked == true }));
         AutoInstallSwitch.IsCheckedChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with { InstallUpdatesAutomatically = AutoInstallSwitch.IsChecked == true }));
@@ -122,6 +124,8 @@ public partial class SettingsPage : UserControl
 
             AutostartSwitch.IsChecked = AutostartService.IsEnabled();
             AutostartSwitch.IsEnabled = AutostartService.IsSupported && !locked;
+            TraySwitch.IsChecked = settings.MinimizeToTray;
+            TraySwitch.IsEnabled = !locked;
             ThemeChoice.SelectedIndex = (int)settings.Theme;
             ThemeChoice.IsEnabled = !locked;
 
