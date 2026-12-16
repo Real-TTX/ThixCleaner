@@ -45,8 +45,8 @@ public partial class App : Application
     {
         AvaloniaXamlLoader.Load(this);
 
-        // ThixCleaner speaks German, the texts of MatDesktop (title bar, menu, tray, setup) too.
-        MatText.Language = "de";
+        // German or English (the system, or the setting Language): MatDesktop's texts, the windows and the core library follow this one choice.
+        ApplyLanguage(LanguageForTests ?? SettingsService.Get().Language);
         // the icon of every window (MatWindow.DefaultIcon): the main window, the dialogs, the setup
         MatTheme.Install(this, new MatThemeOptions(Accent) { Icon = Ui.AppIcon });
         // the menu of the program on macOS: "Über ThixCleaner" opens About, "Einstellungen …" the settings (both in the main window, shown first)
@@ -221,6 +221,21 @@ public partial class App : Application
 
         _mainWindow.ShowFromTray();
         navigate?.Invoke(_mainWindow);
+    }
+
+    /// <summary>The language of the tests ("de"): Initialize takes it before the setting, so a test app speaks German on an English runner too.</summary>
+    internal static string? LanguageForTests { get; set; }
+
+    /// <summary>The setting "Sprache" (MatDesign docs/LANGUAGES.md): null = the system. Chosen once at the start; a change takes effect after a restart.</summary>
+    public static string ApplyLanguage(string? setting) => MatLanguage.Apply(setting);
+
+    /// <summary>"Jetzt neu starten" of the setting Language: a new process waits for this one, which ends as Beenden does.</summary>
+    public void Restart()
+    {
+        if (MatRestart.Start())
+        {
+            ExitApplication();
+        }
     }
 
     /// <summary>The setting "Erscheinungsbild": Wie das System, Hell, Dunkel (DESK-02).</summary>

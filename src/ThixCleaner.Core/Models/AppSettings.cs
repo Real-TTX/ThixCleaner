@@ -17,6 +17,9 @@ public sealed record AppSettings
 
     public ThemeChoice Theme { get; init; } = ThemeChoice.System;
 
+    /// <summary>The language of the program: null = the system, "de" or "en" (MatDesign docs/LANGUAGES.md; takes effect after a restart).</summary>
+    public string? Language { get; init; }
+
     // ---- Cleaning and backup (docs/DESIGN.md › The golden rule) ---------------------------------------------------
 
     /// <summary>What goes into the backup first (the policy RequireBackup fixes "All": <see cref="Business.AccessGuard.EffectiveBackupMode"/>).</summary>

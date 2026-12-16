@@ -27,13 +27,15 @@
               <mat:MatSettingRow x:Name="TrayRow" Title="Anwendung ins Tray minimieren">
                 <ToggleSwitch x:Name="TraySwitch" OnContent="" OffContent="" AutomationProperties.Name="Anwendung ins Tray minimieren" />
               </mat:MatSettingRow>
-              <mat:MatSettingRow Title="Erscheinungsbild" BorderThickness="0">
+              <mat:MatSettingRow Title="Erscheinungsbild">
                 <ComboBox x:Name="ThemeChoice" MinWidth="170" AutomationProperties.Name="Erscheinungsbild">
                   <ComboBoxItem Content="Wie das System" />
                   <ComboBoxItem Content="Hell" />
                   <ComboBoxItem Content="Dunkel" />
                 </ComboBox>
               </mat:MatSettingRow>
+              <!-- "Sprache": German or English, the system by default; takes effect after a restart (MatDesign docs/LANGUAGES.md) -->
+              <mat:MatLanguageRow x:Name="LanguageRow" ShowLine="False" />
             </StackPanel>
           </TabItem>
 

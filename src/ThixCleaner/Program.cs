@@ -16,6 +16,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // A restart (the language of the settings): wait until the old process has ended, so this one is the first instance.
+        args = MatDesktop.MatRestart.WaitForPrevious(args);
+
         // The elevated helper run (docs/DESIGN.md › Elevation): executes the job of the normal process, writes its result and ends – no window.
         var job = Array.IndexOf(args, ElevationService.JobArgument);
         if (job >= 0)
