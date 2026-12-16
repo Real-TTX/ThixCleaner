@@ -97,10 +97,10 @@ public sealed class TweakConfirmSheet : Grid
     {
         var plan = Plan;
         var title = new TextBlock { Text = Texts.QuestionOf(plan), FontSize = MatTokens.Type.FsXl, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
-        var where = Machine.IsMacOS ? "in den Einstellungen von macOS" : "in der Registry";
+        var where = Machine.IsMacOS ? T("in den Einstellungen von macOS", "in the macOS settings") : T("in der Registry", "in the registry");
         var subtitle = new TextBlock
         {
-            Text = $"{Texts.Count(plan.Steps.Count, "Änderung", "Änderungen")} {where} – genau diese:",
+            Text = F("{0} {1} – genau diese:", "{0} {1} – exactly these:", Texts.Count(plan.Steps.Count, T("Änderung", "change"), T("Änderungen", "changes")), where),
             Margin = new Thickness(0, 4, 0, 14),
         }.Themed("MatText.Muted");
 
@@ -116,7 +116,9 @@ public sealed class TweakConfirmSheet : Grid
         ConfirmButton = null;
         if (!plan.Backup.NeedsDecision)
         {
-            ConfirmButton = plan.Side == TweakSide.Applied ? PageLayout.Primary("check", "Anwenden") : PageLayout.Primary("toggle", "Auf Standard zurücksetzen");
+            ConfirmButton = plan.Side == TweakSide.Applied
+                ? PageLayout.Primary("check", T("Anwenden", "Apply"))
+                : PageLayout.Primary("toggle", T("Auf Standard zurücksetzen", "Reset to default"));
             ConfirmButton.IsDefault = true;
             ConfirmButton.Click += (_, _) => Decide(TweakDecision.Confirm);
             actions.Children.Add(ConfirmButton);
@@ -128,7 +130,7 @@ public sealed class TweakConfirmSheet : Grid
             actions.Children.Add(ConfirmButton);
         }
 
-        CancelButton = new Button { Content = new IconLabel { Icon = "x", Text = "Abbrechen" }, IsCancel = true };
+        CancelButton = new Button { Content = new IconLabel { Icon = "x", Text = T("Abbrechen", "Cancel") }, IsCancel = true };
         CancelButton.Click += (_, _) => Decide(TweakDecision.Cancel);
         actions.Children.Add(CancelButton);
 
@@ -185,7 +187,7 @@ public sealed class TweakConfirmSheet : Grid
         };
         var well = new Border { Child = scroll, Padding = new Thickness(14, 12) }
             .Use(Border.BackgroundProperty, "Mat.Surface2").Use(Border.CornerRadiusProperty, "Mat.Radius");
-        AutomationProperties.SetName(well, "Änderungen");
+        AutomationProperties.SetName(well, T("Änderungen", "Changes"));
         return well;
     }
 
@@ -222,7 +224,7 @@ public sealed class TweakConfirmSheet : Grid
         grid.Children.Add(values);
         if (step.NeedsAdmin)
         {
-            ToolTip.SetTip(values, "Braucht Administratorrechte");
+            ToolTip.SetTip(values, T("Braucht Administratorrechte", "Needs administrator rights"));
         }
 
         AutomationProperties.SetName(grid, $"{Texts.PlaceOf(step, shorten: false)}: {step.Before} → {step.After}");
@@ -243,21 +245,26 @@ public sealed class TweakConfirmSheet : Grid
         }
         else if (plan.IsFinal)
         {
-            notes.Add(("alert", "Mat.DangerText", "Endgültig – „Nichts sichern“ ist eingestellt: das lässt sich nicht im Verlauf rückgängig machen. " +
-                                                  $"{TweakService.OtherWayOf(plan.Side)} bleibt möglich."));
+            notes.Add(("alert", "Mat.DangerText", F("Endgültig – „Nichts sichern“ ist eingestellt: das lässt sich nicht im Verlauf rückgängig machen. " +
+                                                    "{0} bleibt möglich.",
+                                                    "Permanent – “Back up nothing” is set: this cannot be undone in History. {0} remains possible.",
+                                                    TweakService.OtherWayOf(plan.Side))));
         }
         else
         {
             notes.Add(("restore", "Mat.SuccessText", Machine.IsMacOS
-                ? $"Jeder Wert davor kommt mit seinem Typ in die Sicherung – bis {until} stellt „Rückgängig machen“ im Verlauf ihn wieder her."
-                : $"Jeder Wert davor kommt als Schnappschuss und in registry.reg in die Sicherung – bis {until} stellt „Rückgängig machen“ im " +
-                  "Verlauf ihn wieder her."));
+                ? F("Jeder Wert davor kommt mit seinem Typ in die Sicherung – bis {0} stellt „Rückgängig machen“ im Verlauf ihn wieder her.",
+                    "Every value before goes into the backup with its type – until {0}, “Undo” in History restores it.", until)
+                : F("Jeder Wert davor kommt als Schnappschuss und in registry.reg in die Sicherung – bis {0} stellt „Rückgängig machen“ im " +
+                    "Verlauf ihn wieder her.",
+                    "Every value before goes into the backup as a snapshot and in registry.reg – until {0}, “Undo” in History restores it.", until)));
         }
 
         if (plan.NeedsAdmin)
         {
             var names = plan.Steps.Where(step => step.NeedsAdmin).Select(step => GermanText.Quoted(step.Tweak.Name)).Distinct();
-            notes.Add(("shield", "Mat.InfoText", $"Windows fragt gleich einmal nach Administratorrechten – für {string.Join(", ", names)}."));
+            notes.Add(("shield", "Mat.InfoText", F("Windows fragt gleich einmal nach Administratorrechten – für {0}.",
+                "Windows will ask once for administrator rights – for {0}.", string.Join(", ", names))));
         }
 
         foreach (var effect in plan.Effects.Order())
@@ -267,14 +274,14 @@ public sealed class TweakConfirmSheet : Grid
 
         foreach (var tweak in plan.Tweaks.Where(tweak => tweak.Risk == Risk.Caution && plan.Side == TweakSide.Applied))
         {
-            notes.Add(("alert", "Mat.WarningText", $"Vorsicht bei {GermanText.Quoted(tweak.Name)}: {tweak.Note}"));
+            notes.Add(("alert", "Mat.WarningText", F("Vorsicht bei {0}: {1}", "Caution with {0}: {1}", GermanText.Quoted(tweak.Name), tweak.Note)));
         }
 
         var skipped = plan.Skipped.Take(3).Select(skip => $"{GermanText.Quoted(skip.Tweak.Name)} ({skip.Reason.TrimEnd('.')})").ToList();
         if (skipped.Count > 0)
         {
-            var more = plan.Skipped.Count > 3 ? $" und {plan.Skipped.Count - 3} weitere" : "";
-            notes.Add(("info", "Mat.TextMuted", $"Ausgelassen: {string.Join(", ", skipped)}{more}."));
+            var more = plan.Skipped.Count > 3 ? F(" und {0} weitere", " and {0} more", plan.Skipped.Count - 3) : "";
+            notes.Add(("info", "Mat.TextMuted", F("Ausgelassen: {0}{1}.", "Left out: {0}{1}.", string.Join(", ", skipped), more)));
         }
 
         return notes;

@@ -88,13 +88,15 @@ public sealed class RunSession
     internal IDisposable? Work { get; init; }
 
     /// <summary>Why something did not fit into the backup any more: "die Grenze der Sicherung war erreicht" / "auf „C:“ war kein Platz mehr".</summary>
-    private string FullReason => FullDriveName is null ? "die Grenze der Sicherung war erreicht" : $"auf „{FullDriveName}“ war kein Platz mehr für die Sicherung";
+    private string FullReason => FullDriveName is null
+        ? T("die Grenze der Sicherung war erreicht", "the limit of the backup was reached")
+        : F("auf „{0}“ war kein Platz mehr für die Sicherung", "there was no room left for the backup on “{0}”", FullDriveName);
 
     /// <summary>
     /// Why something of this run went without a backup: the setting "Nichts sichern", or the limit or the drive of the backup that was full (the person
     /// chose "Ohne Sicherung fortfahren") – the words of an item a feature words itself (the tweaks).
     /// </summary>
-    internal string WithoutBackupReason => Mode == BackupMode.None && !AccessPolicy.IsBackupRequired ? "Einstellung „Nichts sichern“" : FullReason;
+    internal string WithoutBackupReason => Mode == BackupMode.None && !AccessPolicy.IsBackupRequired ? T("Einstellung „Nichts sichern“", "setting “Back up nothing”") : FullReason;
 
     /// <summary>
     /// The backup decision for a change a feature records itself (a preference of macOS: its value before lives in the journal): whether it counts
@@ -144,7 +146,7 @@ public sealed class RunSession
         var entry = InfoOf(path, out var noAccess);
         if (entry is null)
         {
-            return Add(Skipped(item, noAccess ? NoAccess : "Nicht mehr vorhanden."));
+            return Add(Skipped(item, noAccess ? NoAccess : T("Nicht mehr vorhanden.", "No longer there.")));
         }
 
         if (entry.IsFolder)
@@ -195,7 +197,7 @@ public sealed class RunSession
             BackedUp = backUp,
             Revertible = backUp,
             BackupPath = backUp ? relative : "",
-            Message = options.Message ?? note ?? (entry.IsLink ? "Verknüpfung entfernt (in der Sicherung)." : "In der Sicherung."),
+            Message = options.Message ?? note ?? (entry.IsLink ? T("Verknüpfung entfernt (in der Sicherung).", "Link removed (in the backup).") : T("In der Sicherung.", "In the backup.")),
         });
     }
 
@@ -216,7 +218,7 @@ public sealed class RunSession
         var entry = InfoOf(path, out var noAccess);
         if (entry is null)
         {
-            return Add(Skipped(item, noAccess ? NoAccess : "Nicht mehr vorhanden."));
+            return Add(Skipped(item, noAccess ? NoAccess : T("Nicht mehr vorhanden.", "No longer there.")));
         }
 
         if (!entry.IsFolder)
@@ -273,7 +275,7 @@ public sealed class RunSession
 
         if (InfoOf(path, out var noAccess) is not { Kind: FileEntryKind.File } entry)
         {
-            return Add(Skipped(item, noAccess ? NoAccess : "Nicht mehr vorhanden."));
+            return Add(Skipped(item, noAccess ? NoAccess : T("Nicht mehr vorhanden.", "No longer there.")));
         }
 
         var (backUp, note, skip, _) = Decide(entry.Length, recreatable: false);
@@ -306,7 +308,7 @@ public sealed class RunSession
             BackedUp = backUp,
             Revertible = backUp,
             BackupPath = backUp ? relative : "",
-            Message = options.Message ?? note ?? "Datenbank gesichert.",
+            Message = options.Message ?? note ?? T("Datenbank gesichert.", "Database backed up."),
         });
     }
 
@@ -337,7 +339,7 @@ public sealed class RunSession
 
         if (before is null)
         {
-            return Add(Skipped(item, unreadable ? RegistrySnapshots.UnreadableReason(valueName) : "Nicht mehr vorhanden."));
+            return Add(Skipped(item, unreadable ? RegistrySnapshots.UnreadableReason(valueName) : T("Nicht mehr vorhanden.", "No longer there.")));
         }
 
         var (backUp, note, skip, _) = Decide(before.ByteSize, recreatable: false);
@@ -357,7 +359,7 @@ public sealed class RunSession
         }
 
         return Add(RegistryDone(item, backUp, before.ByteSize, new RegistryItemData { Key = RegistryPath.Normalize(key), ValueName = valueName, Before = before },
-            options.Message ?? note ?? "Entfernt (in der Sicherung und in registry.reg)."));
+            options.Message ?? note ?? T("Entfernt (in der Sicherung und in registry.reg).", "Removed (in the backup and in registry.reg).")));
     }
 
     /// <summary>Writes a registry value (a startup entry disabled through StartupApproved …); the value before is kept for the revert.</summary>
@@ -406,7 +408,7 @@ public sealed class RunSession
         }
 
         var data = new RegistryItemData { Key = RegistryPath.Normalize(key), ValueName = value.Name, Before = before, After = value, CreatedKeys = created };
-        return Add(RegistryDone(item, backUp, 0, data, options.Message ?? note ?? "Geändert (der Wert davor ist in der Sicherung)."));
+        return Add(RegistryDone(item, backUp, 0, data, options.Message ?? note ?? T("Geändert (der Wert davor ist in der Sicherung).", "Changed (the value before is in the backup).")));
     }
 
     /// <summary>Deletes a registry key with its sub keys (Windows); the whole key goes into the item and – when backed up – into registry.reg.</summary>
@@ -432,7 +434,7 @@ public sealed class RunSession
 
         if (snapshot is null)
         {
-            return Add(Skipped(item, "Nicht mehr vorhanden."));
+            return Add(Skipped(item, T("Nicht mehr vorhanden.", "No longer there.")));
         }
 
         var (backUp, note, skip, _) = Decide(snapshot.ByteSize, recreatable: false);
@@ -452,7 +454,8 @@ public sealed class RunSession
             if (!IsUnchanged(key, snapshot))
             {
                 return Add(RegistryDone(item, backUp, snapshot.ByteSize, data with { Partial = true },
-                    $"Teilweise entfernt – ein Unterschlüssel ist geschützt ({ReasonOf(exception)}). Der Schlüssel davor ist in der Sicherung und in registry.reg."));
+                    F("Teilweise entfernt – ein Unterschlüssel ist geschützt ({0}). Der Schlüssel davor ist in der Sicherung und in registry.reg.",
+                        "Partly removed – a subkey is protected ({0}). The key as it was before is in the backup and in registry.reg.", ReasonOf(exception))));
             }
 
             Refund(backUp, snapshot.ByteSize);
@@ -460,7 +463,8 @@ public sealed class RunSession
         }
 
         return Add(RegistryDone(item, backUp, snapshot.ByteSize, data,
-            options.Message ?? note ?? $"Entfernt mit {GermanText.Count(snapshot.ValueCount, "Wert", "Werten")} (in der Sicherung und in registry.reg)."));
+            options.Message ?? note ?? F("Entfernt mit {0} (in der Sicherung und in registry.reg).", "Removed with {0} (in the backup and in registry.reg).",
+                GermanText.Count(snapshot.ValueCount, T("Wert", "value"), T("Werten", "values")))));
     }
 
     /// <summary>
@@ -503,7 +507,7 @@ public sealed class RunSession
         return Add(item with
         {
             Outcome = result.Succeeded ? RunItemOutcome.Removed : RunItemOutcome.Failed,
-            Message = result.Succeeded ? options.Message ?? "Ausgeführt." : $"Fehlgeschlagen: {Shorten(result.Message)}",
+            Message = result.Succeeded ? options.Message ?? T("Ausgeführt.", "Done.") : F("Fehlgeschlagen: {0}", "Failed: {0}", Shorten(result.Message)),
         });
     }
 
@@ -515,7 +519,7 @@ public sealed class RunSession
         if (Machine.Commands.Find(program) is null)
         {
             return Add(Skipped(NewItem((options ?? new ItemOptions()).Kind ?? RunItemKind.Command, description, options ?? new ItemOptions()),
-                $"{program} ist nicht vorhanden."));
+                F("{0} ist nicht vorhanden.", "{0} is not available.", program)));
         }
 
         var result = await Machine.Commands.RunAsync(program, arguments, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -561,7 +565,7 @@ public sealed class RunSession
     {
         try
         {
-            Machine.Files.AppendAllText(MachinePath.Combine(BackupFolder, "log.txt"), $"{GermanText.Stamp(AppClock.Now)}  {text}{Environment.NewLine}");
+            Machine.Files.AppendAllText(MachinePath.Combine(BackupFolder, "log.txt"), $"{GermanText.ProtocolStamp(AppClock.Now)}  {text}{Environment.NewLine}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -704,17 +708,18 @@ public sealed class RunSession
         var mode = required ? BackupMode.All : Mode;
         if (mode == BackupMode.None)
         {
-            return new Decision(false, "Ohne Sicherung entfernt (Einstellung „Nichts sichern“).", null);
+            return new Decision(false, T("Ohne Sicherung entfernt (Einstellung „Nichts sichern“).", "Removed without a backup (setting “Back up nothing”)."), null);
         }
 
         if (mode == BackupMode.Important && recreatable)
         {
-            return new Decision(false, "Ohne Sicherung entfernt – entsteht von selbst neu.", null);
+            return new Decision(false, T("Ohne Sicherung entfernt – entsteht von selbst neu.", "Removed without a backup – it is re-created by itself."), null);
         }
 
         if (recreatable && _recreatableWithoutBackup && !required)
         {
-            return new Decision(false, "Ohne Sicherung entfernt – entsteht von selbst neu (Platz der Sicherung).", null);
+            return new Decision(false, T("Ohne Sicherung entfernt – entsteht von selbst neu (Platz der Sicherung).",
+                "Removed without a backup – it is re-created by itself (room of the backup)."), null);
         }
 
         if (TryReserve(bytes))
@@ -724,12 +729,12 @@ public sealed class RunSession
 
         if (!required && (recreatable || _start.AllowWithoutBackup))
         {
-            return new Decision(false, $"Ohne Sicherung entfernt – {FullReason}.", null, OverLimit: true);
+            return new Decision(false, F("Ohne Sicherung entfernt – {0}.", "Removed without a backup – {0}.", FullReason), null, OverLimit: true);
         }
 
         return new Decision(false, null, FullDriveName is null
-            ? $"Nicht entfernt: die Sicherung hätte die Grenze von {GermanText.Size(_limit)} überschritten."
-            : $"Nicht entfernt: {FullReason}.");
+            ? F("Nicht entfernt: die Sicherung hätte die Grenze von {0} überschritten.", "Not removed: the backup would have gone over its limit of {0}.", GermanText.Size(_limit))
+            : F("Nicht entfernt: {0}.", "Not removed: {0}.", FullReason));
     }
 
     /// <summary>The backup decision: back it up, the note when not, the reason to skip it, and whether it was the limit (not the mode).</summary>
@@ -781,7 +786,7 @@ public sealed class RunSession
         }
         catch (OperationCanceledException)
         {
-            Add(Skipped(item, "Abgebrochen."));
+            Add(Skipped(item, T("Abgebrochen.", "Cancelled.")));
             throw;
         }
 
@@ -823,13 +828,13 @@ public sealed class RunSession
                 BackedUp = backUp,
                 Revertible = backUp,
                 BackupPath = backUp ? relativeBase : "",
-                Message = PendingMessage,
+                Message = PendingText,
             }, log: false);
         }
 
         if (split)
         {
-            direct = Add(NewItem(item.Kind, top, options) with { Outcome = RunItemOutcome.Removed, Message = PendingMessage }, log: false);
+            direct = Add(NewItem(item.Kind, top, options) with { Outcome = RunItemOutcome.Removed, Message = PendingText }, log: false);
         }
 
         // macOS: who owned the top and what inside differs from it, before anything moves (the revert gives it back to them)
@@ -958,47 +963,49 @@ public sealed class RunSession
         var notes = new List<string>();
         if (done)
         {
-            notes.Add(options.Message ?? (split ? null : decision.Note) ?? (backUp ? "In der Sicherung." : "Entfernt."));
+            notes.Add(options.Message ?? (split ? null : decision.Note) ?? (backUp ? T("In der Sicherung.", "In the backup.") : T("Entfernt.", "Removed.")));
         }
 
         if (!removeTop && foldersRemoved > 0)
         {
-            notes.Add($"{GermanText.Count(foldersRemoved, "leerer Ordner", "leere Ordner")} entfernt.");
+            notes.Add(F("{0} entfernt.", "{0} removed.", GermanText.Count(foldersRemoved, T("leerer Ordner", "empty folder"), T("leere Ordner", "empty folders"))));
         }
 
         if (inUse > 0)
         {
-            notes.Add($"{GermanText.Count(inUse, "Datei", "Dateien")} in Verwendung übersprungen.");
+            notes.Add(F("{0} in Verwendung übersprungen.", "{0} skipped (in use).", GermanText.Count(inUse, T("Datei", "file"), T("Dateien", "files"))));
         }
 
         if (denied > 0 && Machine.IsMacOS && MachinePath.GetExtension(top).Equals(".app", StringComparison.OrdinalIgnoreCase))
         {
             // macOS's App Management protects the contents of an app even from root: the person must allow it, a password does not help
-            notes.Add("macOS hat das Ändern der App blockiert – ThixCleaner braucht „App-Verwaltung“ (Systemeinstellungen › Datenschutz & Sicherheit › App-Verwaltung).");
+            notes.Add(T("macOS hat das Ändern der App blockiert – ThixCleaner braucht „App-Verwaltung“ (Systemeinstellungen › Datenschutz & Sicherheit › App-Verwaltung).",
+                "macOS blocked changing the app – ThixCleaner needs “App Management” (System Settings › Privacy & Security › App Management)."));
         }
         else if (denied > 0 || unreadable() > 0)
         {
-            notes.Add("Teile brauchen Administratorrechte und wurden übersprungen.");
+            notes.Add(T("Teile brauchen Administratorrechte und wurden übersprungen.", "Some parts need administrator rights and were skipped."));
         }
 
         if (keptWhole)
         {
-            notes.Add("Nichts davon entfernt – eine App wird nur ganz entfernt.");
+            notes.Add(T("Nichts davon entfernt – eine App wird nur ganz entfernt.", "Nothing of it removed – an app is only removed as a whole."));
         }
 
         if (refused > 0)
         {
-            notes.Add($"{GermanText.Count(refused, "Datei", "Dateien")} geschützt oder ausgenommen ({firstRefusal})");
+            notes.Add(F("{0} geschützt oder ausgenommen ({1})", "{0} protected or excluded ({1})", GermanText.Count(refused, T("Datei", "file"), T("Dateien", "files")), firstRefusal));
         }
 
         if (direct is not null && directFiles > 0)
         {
-            notes.Add($"{GermanText.Count(directFiles, "Datei", "Dateien")} ({GermanText.Size(directBytes)}) passten nicht mehr in die Sicherung und gingen ohne sie.");
+            notes.Add(F("{0} ({1}) passten nicht mehr in die Sicherung und gingen ohne sie.", "{0} ({1}) no longer fit into the backup and went without it.",
+                GermanText.Count(directFiles, T("Datei", "file"), T("Dateien", "files")), GermanText.Size(directBytes)));
         }
 
         if (!done && matches.Count == 0 && refused == 0 && notes.Count == 0)
         {
-            notes.Add("Nichts zu entfernen.");
+            notes.Add(T("Nichts zu entfernen.", "Nothing to remove."));
         }
 
         // the backed-up part is revertible as long as something is in the backup: the files, or the folder itself (an empty folder)
@@ -1011,11 +1018,11 @@ public sealed class RunSession
             BackedUp = inBackup,
             Revertible = inBackup,
             BackupPath = inBackup ? relativeBase : "",
-            Message = string.Join(" ", notes) + (cancelled ? " Abgebrochen." : ""),
+            Message = string.Join(" ", notes) + (cancelled ? T(" Abgebrochen.", " Cancelled.") : ""),
         };
         if (backUp && done && !inBackup)
         {
-            final = final with { Message = final.Message + " Die Sicherung des Ordners ließ sich nicht anlegen – ohne Sicherung." };
+            final = final with { Message = final.Message + T(" Die Sicherung des Ordners ließ sich nicht anlegen – ohne Sicherung.", " The backup of the folder could not be made – without a backup.") };
         }
 
         if (owners is not null && !inBackup)
@@ -1032,8 +1039,8 @@ public sealed class RunSession
                 Bytes = directBytes,
                 FileCount = directFiles,
                 Message = directFiles > 0
-                    ? $"Ohne Sicherung entfernt – {FullReason} (der Rest dieses Ordners ist in der Sicherung)."
-                    : "In Verwendung übersprungen.",
+                    ? F("Ohne Sicherung entfernt – {0} (der Rest dieses Ordners ist in der Sicherung).", "Removed without a backup – {0} (the rest of this folder is in the backup).", FullReason)
+                    : T("In Verwendung übersprungen.", "Skipped (in use)."),
             });
         }
 
@@ -1047,6 +1054,21 @@ public sealed class RunSession
 
     /// <summary>The text of an item recorded before its files move; <see cref="BackupService.CloseInterruptedRuns"/> finds it after a crash.</summary>
     internal const string PendingMessage = "Wird entfernt …";
+
+    private const string PendingMessageEnglish = "Being removed …";
+
+    private static string PendingText => T(PendingMessage, PendingMessageEnglish);
+
+    /// <summary>Whether a stored message is <see cref="PendingMessage"/> – in either language (the run may have been made by the program in the other one).</summary>
+    internal static bool IsPending(string message) => message is PendingMessage or PendingMessageEnglish;
+
+    /// <summary>The message of a rule's item that found nothing (German; stored with the item).</summary>
+    public const string NothingToRemove = "Nichts zu entfernen.";
+
+    private const string NothingToRemoveEnglish = "Nothing to remove.";
+
+    /// <summary>Whether a message is <see cref="NothingToRemove"/> – in either language (a stored item may come from the program in the other one).</summary>
+    public static bool IsNothingToRemove(string message) => message is NothingToRemove or NothingToRemoveEnglish;
 
     /// <summary>The folders a rule's files lie in (up to the root, which stays) with the time they were made – read before anything moves.</summary>
     private static Dictionary<string, DateTimeOffset?> FolderTimes(IEnumerable<FileEntry> files, string top)
@@ -1229,14 +1251,15 @@ public sealed class RunSession
 
         if (entry is { Kind: FileEntryKind.Link })
         {
-            return $"„{root}“ ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.";
+            return F("„{0}“ ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.", "“{0}” is a link – links are never followed.", root);
         }
 
-        return SafetyGuard.ExclusionOf(root, _rules) is { } exclusion ? $"Ausgenommen ({exclusion})." : null;
+        return SafetyGuard.ExclusionOf(root, _rules) is { } exclusion ? F("Ausgenommen ({0}).", "Excluded ({0}).", exclusion) : null;
     }
 
     /// <summary>The reason of a place that cannot even be looked at (missing rights, or macOS's full disk access).</summary>
-    internal const string NoAccess = "Kein Zugriff – Administratorrechte oder (macOS) „Festplattenvollzugriff“ nötig.";
+    internal static string NoAccess => T("Kein Zugriff – Administratorrechte oder (macOS) „Festplattenvollzugriff“ nötig.",
+        "No access – administrator rights or (macOS) “Full Disk Access” needed.");
 
     /// <summary>The entry at the path; a place that may not be looked at is <paramref name="denied"/>.</summary>
     private static FileEntry? InfoOf(string path, out bool denied)
@@ -1257,7 +1280,7 @@ public sealed class RunSession
     {
         if (!Machine.IsWindows)
         {
-            return "Die Registry gibt es nur unter Windows.";
+            return T("Die Registry gibt es nur unter Windows.", "The registry exists only on Windows.");
         }
 
         return isKey ? SafetyGuard.CheckRegistryKey(key) : SafetyGuard.CheckRegistryValue(key, valueName);
@@ -1320,9 +1343,9 @@ public sealed class RunSession
     private static string ReasonOf(Exception exception) => exception switch
     {
         IncompleteSnapshotException => exception.Message,
-        UnauthorizedAccessException or System.Security.SecurityException => "Administratorrechte nötig.",
-        FileNotFoundException or DirectoryNotFoundException => "Nicht mehr vorhanden.",
-        _ => $"In Verwendung oder gesperrt – übersprungen ({Shorten(exception.Message)}).",
+        UnauthorizedAccessException or System.Security.SecurityException => T("Administratorrechte nötig.", "Administrator rights needed."),
+        FileNotFoundException or DirectoryNotFoundException => T("Nicht mehr vorhanden.", "No longer there."),
+        _ => F("In Verwendung oder gesperrt – übersprungen ({0}).", "In use or locked – skipped ({0}).", Shorten(exception.Message)),
     };
 
     private static string Shorten(string text)
@@ -1548,31 +1571,32 @@ public sealed class RunSession
     {
         if (run.Outcome == RunOutcome.Cancelled && removedCount == 0)
         {
-            return "Abgebrochen – nichts entfernt";
+            return T("Abgebrochen – nichts entfernt", "Cancelled – nothing removed");
         }
 
         var parts = new List<string>
         {
-            removedCount == 0 ? "Nichts entfernt" : run.RemovedBytes > 0 ? $"{GermanText.Size(run.RemovedBytes)} bereinigt" : "Bereinigt",
+            removedCount == 0 ? T("Nichts entfernt", "Nothing removed")
+            : run.RemovedBytes > 0 ? F("{0} bereinigt", "{0} cleaned", GermanText.Size(run.RemovedBytes)) : T("Bereinigt", "Cleaned"),
         };
         if (removedCount > 0)
         {
-            parts.Add(GermanText.Count(removedCount, "Element", "Elemente"));
+            parts.Add(GermanText.Count(removedCount, T("Element", "item"), T("Elemente", "items")));
         }
 
         if (run.SkippedCount > 0)
         {
-            parts.Add($"{GermanText.Count(run.SkippedCount)} übersprungen");
+            parts.Add(F("{0} übersprungen", "{0} skipped", GermanText.Count(run.SkippedCount)));
         }
 
         if (run.FailedCount > 0)
         {
-            parts.Add($"{GermanText.Count(run.FailedCount)} fehlgeschlagen");
+            parts.Add(F("{0} fehlgeschlagen", "{0} failed", GermanText.Count(run.FailedCount)));
         }
 
         if (run.Outcome == RunOutcome.Cancelled)
         {
-            parts.Add("abgebrochen");
+            parts.Add(T("abgebrochen", "cancelled"));
         }
 
         return string.Join(" · ", parts);

@@ -96,7 +96,7 @@ internal sealed class Scheduler : IDisposable
             return toast;
         }
 
-        var undo = new Button { Content = "Rückgängig", Margin = new Thickness(-2, 8, 0, 0) }.Themed("MatButton.Link");
+        var undo = new Button { Content = T("Rückgängig", "Undo"), Margin = new Thickness(-2, 8, 0, 0) }.Themed("MatButton.Link");
         undo.Click += async (_, _) =>
         {
             toast.Close();
@@ -118,18 +118,21 @@ internal sealed class Scheduler : IDisposable
             if (result.NeedsAdmin.Count > 0)
             {
                 app.ShowMainWindow(window => window.ShowRun(run.Id));
-                app.Notify("Teilweise wiederhergestellt", $"{Texts.Count(result.Restored, "Element", "Elemente")} {(result.Restored == 1 ? "ist" : "sind")} zurück; der Rest braucht Administratorrechte – im Verlauf zurückholen.", isWarning: true);
+                var restored = Texts.Count(result.Restored, T("Element", "item"), T("Elemente", "items"));
+                app.Notify(T("Teilweise wiederhergestellt", "Partly restored"), result.Restored == 1
+                    ? F("{0} ist zurück; der Rest braucht Administratorrechte – im Verlauf zurückholen.", "{0} is back; the rest needs administrator rights – bring it back in History.", restored)
+                    : F("{0} sind zurück; der Rest braucht Administratorrechte – im Verlauf zurückholen.", "{0} are back; the rest needs administrator rights – bring it back in History.", restored), isWarning: true);
                 return;
             }
 
-            app.Notify(result.Failed == 0 ? "Wiederhergestellt" : "Teilweise wiederhergestellt",
+            app.Notify(result.Failed == 0 ? T("Wiederhergestellt", "Restored") : T("Teilweise wiederhergestellt", "Partly restored"),
                 Texts.AreBack(result.Restored, run) +
-                (result.Failed > 0 ? $" {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf." : ""),
+                (result.Failed > 0 ? F(" {0} nicht – Einzelheiten im Verlauf.", " {0} not – details in History.", Texts.Count(result.Failed, T("Element", "item"), T("Elemente", "items"))) : ""),
                 isWarning: result.Failed > 0, navigate: window => window.ShowRun(run.Id, Pages.RunDetailView.ItemsTab));
         }
         catch (BusinessException exception)
         {
-            app.Notify("Nicht rückgängig gemacht", exception.Message, isWarning: true);
+            app.Notify(T("Nicht rückgängig gemacht", "Not undone"), exception.Message, isWarning: true);
         }
     }
 
@@ -243,7 +246,8 @@ internal sealed class Scheduler : IDisposable
         {
             _failed[run.Profile.Id] = run.DueAt;
             Log.Warning($"The scheduled clean of the profile {run.Profile.Name} failed: {exception.Message}");
-            _app.Notify("Geplante Reinigung nicht gelaufen", $"Das Profil „{run.Profile.Name}“ konnte nicht laufen: {exception.Message}", isWarning: true);
+            _app.Notify(T("Geplante Reinigung nicht gelaufen", "Scheduled cleaning did not run"),
+                F("Das Profil „{0}“ konnte nicht laufen: {1}", "The profile “{0}” could not run: {1}", run.Profile.Name, exception.Message), isWarning: true);
             return true;
         }
 
@@ -270,9 +274,9 @@ internal sealed class Scheduler : IDisposable
         var smart = await Task.Run(() => ScheduleService.SmartCheck(AppClock.Now, _stop.Token));
         if (smart is { IsAboveThreshold: true })
         {
-            _app.Notify($"{Ui.FormatSize(smart.Bytes)} können bereinigt werden",
-                $"Das Profil „{smart.ProfileName}“ hat Platz gefunden. Klicke, um es dir anzusehen – oder „Jetzt reinigen“ " +
-                (OperatingSystem.IsMacOS() ? "in der Menüleiste." : "im Infobereich."),
+            _app.Notify(F("{0} können bereinigt werden", "{0} can be cleaned", Ui.FormatSize(smart.Bytes)),
+                F("Das Profil „{0}“ hat Platz gefunden. Klicke, um es dir anzusehen – oder „Jetzt reinigen“ ", "The profile “{0}” found space. Click to look at it – or “Clean now” ", smart.ProfileName) +
+                (OperatingSystem.IsMacOS() ? T("in der Menüleiste.", "in the menu bar.") : T("im Infobereich.", "in the notification area.")),
                 navigate: window => window.Show(Section.Clean));
         }
     }

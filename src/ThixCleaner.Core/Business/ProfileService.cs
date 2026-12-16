@@ -89,7 +89,7 @@ public static class ProfileService
     public static CleanProfile Update(Guid id, ProfileInput input)
     {
         AccessGuard.EnsureConfigurationEditable();
-        var existing = Get(id) ?? throw new BusinessException("Dieses Profil gibt es nicht mehr.");
+        var existing = Get(id) ?? throw new BusinessException(T("Dieses Profil gibt es nicht mehr.", "This profile no longer exists."));
         var checkedInput = Validate(existing.IsDefault ? input with { Name = DefaultName } : input, existing);
         var profile = Apply(existing, checkedInput) with { UpdateDate = AppClock.Stamp() };
         CleanerStore.Save(profile);
@@ -100,10 +100,10 @@ public static class ProfileService
     public static void Delete(Guid id)
     {
         AccessGuard.EnsureConfigurationEditable();
-        var existing = Get(id) ?? throw new BusinessException("Dieses Profil gibt es nicht mehr.");
+        var existing = Get(id) ?? throw new BusinessException(T("Dieses Profil gibt es nicht mehr.", "This profile no longer exists."));
         if (existing.IsDefault)
         {
-            throw new BusinessException("Das Profil „Standard“ kann nicht gelöscht werden.");
+            throw new BusinessException(T("Das Profil „Standard“ kann nicht gelöscht werden.", "The profile “Standard” cannot be deleted."));
         }
 
         CleanerStore.Delete(EntityKind.Profile, id, AppClock.Stamp(), keepTombstone: true);
@@ -127,30 +127,31 @@ public static class ProfileService
         var name = input.Name.Trim();
         if (name.Length == 0)
         {
-            throw new BusinessException("Bitte einen Namen für das Profil angeben.", nameof(ProfileInput.Name));
+            throw new BusinessException(T("Bitte einen Namen für das Profil angeben.", "Please enter a name for the profile."), nameof(ProfileInput.Name));
         }
 
         if (name.Length > MaxNameLength)
         {
-            throw new BusinessException($"Der Name ist zu lang (höchstens {MaxNameLength} Zeichen).", nameof(ProfileInput.Name));
+            throw new BusinessException(F("Der Name ist zu lang (höchstens {0} Zeichen).", "The name is too long (at most {0} characters).", MaxNameLength), nameof(ProfileInput.Name));
         }
 
         if (CleanerStore.Load<CleanProfile>().Any(other => other.Id != existing?.Id && string.Equals(other.Name, name, StringComparison.CurrentCultureIgnoreCase)))
         {
-            throw new BusinessException($"Ein Profil „{name}“ gibt es schon.", nameof(ProfileInput.Name));
+            throw new BusinessException(F("Ein Profil „{0}“ gibt es schon.", "A profile “{0}” already exists.", name), nameof(ProfileInput.Name));
         }
 
         var description = input.Description.Trim();
         if (description.Length > MaxDescriptionLength)
         {
-            throw new BusinessException($"Die Beschreibung ist zu lang (höchstens {MaxDescriptionLength} Zeichen).", nameof(ProfileInput.Description));
+            throw new BusinessException(F("Die Beschreibung ist zu lang (höchstens {0} Zeichen).", "The description is too long (at most {0} characters).", MaxDescriptionLength),
+                nameof(ProfileInput.Description));
         }
 
         var known = existing?.SelectedCleanerIds.ToHashSet(StringComparer.Ordinal) ?? [];
         var ids = input.SelectedCleanerIds.Select(id => id.Trim()).Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         if (ids.FirstOrDefault(id => !known.Contains(id) && CleanerCatalog.Find(id) is null) is { } unknown)
         {
-            throw new BusinessException($"Den Bereich „{unknown}“ gibt es nicht.", nameof(ProfileInput.SelectedCleanerIds));
+            throw new BusinessException(F("Den Bereich „{0}“ gibt es nicht.", "The area “{0}” does not exist.", unknown), nameof(ProfileInput.SelectedCleanerIds));
         }
 
         var folders = new List<IncludeFolder>();
@@ -159,12 +160,12 @@ public static class ProfileService
             var path = folder.Path.Trim();
             if (SafetyGuard.CheckChosenRoot(path) is { } refusal)
             {
-                throw new BusinessException($"{refusal} ({(path.Length == 0 ? "leer" : path)})", nameof(ProfileInput.IncludeFolders));
+                throw new BusinessException($"{refusal} ({(path.Length == 0 ? T("leer", "empty") : path)})", nameof(ProfileInput.IncludeFolders));
             }
 
             if (folder.MinAgeDays is < 0 or > 3650)
             {
-                throw new BusinessException("Das Mindestalter liegt zwischen 0 und 3650 Tagen.", nameof(ProfileInput.IncludeFolders));
+                throw new BusinessException(T("Das Mindestalter liegt zwischen 0 und 3650 Tagen.", "The minimum age is between 0 and 3650 days."), nameof(ProfileInput.IncludeFolders));
             }
 
             folders.Add(folder with { Path = MachinePath.Normalize(path), Pattern = string.IsNullOrWhiteSpace(folder.Pattern) ? "*" : folder.Pattern.Trim() });
@@ -174,7 +175,7 @@ public static class ProfileService
         var schedule = input.Schedule;
         if (!Enum.IsDefined(schedule.Kind) || !Enum.IsDefined(schedule.Weekday))
         {
-            throw new BusinessException("Diesen Zeitplan gibt es nicht.", nameof(ProfileInput.Schedule));
+            throw new BusinessException(T("Diesen Zeitplan gibt es nicht.", "This schedule does not exist."), nameof(ProfileInput.Schedule));
         }
 
         return input with

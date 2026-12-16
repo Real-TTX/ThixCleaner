@@ -124,8 +124,8 @@ public static partial class TweakService
         if (targets.Count == 0)
         {
             throw new BusinessException(plan.Side == TweakSide.Applied
-                ? "Schon so eingestellt – es gibt nichts anzuwenden."
-                : "Steht schon auf Standard – es gibt nichts zurückzusetzen.");
+                ? T("Schon so eingestellt – es gibt nichts anzuwenden.", "Already set this way – there is nothing to apply.")
+                : T("Steht schon auf Standard – es gibt nichts zurückzusetzen.", "Already at default – there is nothing to reset."));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -210,10 +210,11 @@ public static partial class TweakService
             .ToList();
         return reapplied.Count == 0
             ? null
-            : $"Tweaks wurden von einem Administrator deaktiviert (Richtlinie DisableTweaks) – {NamesOf(reapplied)} " +
+            : F("Tweaks wurden von einem Administrator deaktiviert (Richtlinie DisableTweaks) – {0} ",
+                  "Tweaks were turned off by an administrator (policy DisableTweaks) – {0} ", NamesOf(reapplied)) +
               (reapplied.Count == 1
-                  ? "bleibt auf Standard, denn Rückgängigmachen würde den Tweak wieder anwenden."
-                  : "bleiben auf Standard, denn Rückgängigmachen würde die Tweaks wieder anwenden.");
+                  ? T("bleibt auf Standard, denn Rückgängigmachen würde den Tweak wieder anwenden.", "stays at default, because undoing would apply the tweak again.")
+                  : T("bleiben auf Standard, denn Rückgängigmachen würde die Tweaks wieder anwenden.", "stay at default, because undoing would apply the tweaks again."));
     }
 
     /// <summary>"„A“", "„A“ und „B“", "„A“, „B“ und 2 weitere" – the names of tweaks in a sentence (quotes in a name nested: ‚Bilder‘).</summary>
@@ -224,8 +225,8 @@ public static partial class TweakService
         {
             0 => "",
             1 => names[0],
-            2 or 3 => $"{string.Join(", ", names[..^1])} und {names[^1]}",
-            _ => $"{string.Join(", ", names[..2])} und {GermanText.Count(names.Count - 2)} weitere",
+            2 or 3 => F("{0} und {1}", "{0} and {1}", string.Join(", ", names[..^1]), names[^1]),
+            _ => F("{0} und {1} weitere", "{0} and {1} more", string.Join(", ", names[..2]), GermanText.Count(names.Count - 2)),
         };
     }
 
@@ -249,13 +250,13 @@ public static partial class TweakService
                 : items.Any(item => item.Outcome == RunItemOutcome.Failed) ? RunItemOutcome.Failed
                 : items.All(item => item.Outcome == RunItemOutcome.Skipped) ? RunItemOutcome.Skipped
                 : RunItemOutcome.Removed;
-            var verb = side == TweakSide.Applied ? "Angewendet" : "Auf Standard zurückgesetzt";
+            var verb = side == TweakSide.Applied ? T("Angewendet", "Applied") : T("Auf Standard zurückgesetzt", "Reset to default");
             var message = outcome switch
             {
-                RunItemOutcome.Restored => $"{verb} – rückgängig gemacht",
-                RunItemOutcome.RestoreFailed => $"{verb} – nicht rückgängig gemacht",
-                RunItemOutcome.Failed => $"{verb} – mit Fehlern",
-                RunItemOutcome.Skipped => $"{verb} – übersprungen",
+                RunItemOutcome.Restored => F("{0} – rückgängig gemacht", "{0} – undone", verb),
+                RunItemOutcome.RestoreFailed => F("{0} – nicht rückgängig gemacht", "{0} – not undone", verb),
+                RunItemOutcome.Failed => F("{0} – mit Fehlern", "{0} – with errors", verb),
+                RunItemOutcome.Skipped => F("{0} – übersprungen", "{0} – skipped", verb),
                 _ => verb,
             };
             history.Add(new TweakHistoryEntry(run, side, outcome, message));
@@ -291,10 +292,12 @@ public static partial class TweakService
             default:
                 throw new BusinessException(effect switch
                 {
-                    TweakEffect.SignOut => "Das wirkt nach dem nächsten Abmelden – ThixCleaner meldet nicht selbst ab.",
-                    TweakEffect.Restart => "Das wirkt nach einem Neustart des Computers – ThixCleaner startet ihn nicht selbst neu.",
-                    TweakEffect.Immediately => "Das wirkt sofort – ein Neustart ist nicht nötig.",
-                    _ => "Diesen Neustart gibt es auf diesem System nicht.",
+                    TweakEffect.SignOut => T("Das wirkt nach dem nächsten Abmelden – ThixCleaner meldet nicht selbst ab.",
+                        "This takes effect after the next sign-out – ThixCleaner does not sign you out itself."),
+                    TweakEffect.Restart => T("Das wirkt nach einem Neustart des Computers – ThixCleaner startet ihn nicht selbst neu.",
+                        "This takes effect after a restart of the computer – ThixCleaner does not restart it itself."),
+                    TweakEffect.Immediately => T("Das wirkt sofort – ein Neustart ist nicht nötig.", "This takes effect at once – no restart is needed."),
+                    _ => T("Diesen Neustart gibt es auf diesem System nicht.", "This restart does not exist on this system."),
                 });
         }
     }
@@ -308,15 +311,17 @@ public static partial class TweakService
     {
         if (Machine.IsElevated)
         {
-            throw new BusinessException("ThixCleaner läuft mit Administratorrechten – so startet es den Explorer nicht neu (er liefe danach mit diesen " +
-                                        "Rechten). Bitte abmelden und wieder anmelden.");
+            throw new BusinessException(T("ThixCleaner läuft mit Administratorrechten – so startet es den Explorer nicht neu (er liefe danach mit diesen " +
+                                          "Rechten). Bitte abmelden und wieder anmelden.",
+                                          "ThixCleaner runs with administrator rights – so it does not restart the Explorer (it would then run with these " +
+                                          "rights). Please sign out and sign in again."));
         }
 
         var system = Machine.Paths[KnownFolder.System];
         var taskkill = system is null ? "taskkill" : MachinePath.Combine(system, "taskkill.exe");
         if (Machine.Commands.Find(taskkill) is null)
         {
-            throw new BusinessException("taskkill fehlt – der Explorer lässt sich nicht neu starten.");
+            throw new BusinessException(T("taskkill fehlt – der Explorer lässt sich nicht neu starten.", "taskkill is missing – the Explorer cannot be restarted."));
         }
 
         // Windows starts the shell again by itself (AutoRestartShell); when it does not within a few seconds, ThixCleaner starts it
@@ -343,7 +348,8 @@ public static partial class TweakService
         var started = await Machine.Commands.RunAsync(cmd, ["/c", "start", "", "explorer.exe"], cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!started.Succeeded)
         {
-            throw new BusinessException($"Der Explorer ließ sich nicht wieder starten ({started.Message}). Bitte abmelden und wieder anmelden.");
+            throw new BusinessException(F("Der Explorer ließ sich nicht wieder starten ({0}). Bitte abmelden und wieder anmelden.",
+                "The Explorer could not be started again ({0}). Please sign out and sign in again.", started.Message));
         }
     }
 
@@ -352,19 +358,20 @@ public static partial class TweakService
         if (Machine.IsElevated)
         {
             // as root, killall would end that program of every signed-in user
-            throw new BusinessException($"ThixCleaner läuft mit Administratorrechten – so startet es „{process}“ nicht neu. Bitte abmelden und wieder anmelden.");
+            throw new BusinessException(F("ThixCleaner läuft mit Administratorrechten – so startet es „{0}“ nicht neu. Bitte abmelden und wieder anmelden.",
+                "ThixCleaner runs with administrator rights – so it does not restart “{0}”. Please sign out and sign in again.", process));
         }
 
         const string killall = "/usr/bin/killall";
         if (Machine.Commands.Find(killall) is null)
         {
-            throw new BusinessException("killall fehlt – bitte abmelden und wieder anmelden.");
+            throw new BusinessException(T("killall fehlt – bitte abmelden und wieder anmelden.", "killall is missing – please sign out and sign in again."));
         }
 
         var result = await Machine.Commands.RunAsync(killall, [process], cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            throw new BusinessException($"„{process}“ ließ sich nicht neu starten ({result.Message}).");
+            throw new BusinessException(F("„{0}“ ließ sich nicht neu starten ({1}).", "“{0}” could not be restarted ({1}).", process, result.Message));
         }
     }
 
@@ -483,13 +490,13 @@ public static partial class TweakService
     // ---- Plumbing -----------------------------------------------------------------------------------------------------
 
     private static TweakDefinition Known(string tweakId) =>
-        TweakCatalog.ById(tweakId) ?? throw new BusinessException($"Den Tweak „{tweakId}“ gibt es nicht.");
+        TweakCatalog.ById(tweakId) ?? throw new BusinessException(F("Den Tweak „{0}“ gibt es nicht.", "The tweak “{0}” does not exist.", tweakId));
 
     private static List<TweakDefinition> KnownAll(IReadOnlyCollection<string> tweakIds)
     {
         if (tweakIds.Count == 0)
         {
-            throw new BusinessException("Bitte mindestens einen Tweak auswählen.");
+            throw new BusinessException(T("Bitte mindestens einen Tweak auswählen.", "Please select at least one tweak."));
         }
 
         return [.. tweakIds.Distinct(StringComparer.Ordinal).Select(Known)];
@@ -522,38 +529,40 @@ public static partial class TweakService
     {
         var done = tweaks.Where(tweak => DoneOf(tweak, items) == true).ToList();
         var partial = tweaks.Where(tweak => DoneOf(tweak, items) is null).ToList();
-        var verb = side == TweakSide.Applied ? "angewendet" : "auf Standard zurückgesetzt";
+        var verb = side == TweakSide.Applied ? T("angewendet", "applied") : T("auf Standard zurückgesetzt", "reset to default");
         var parts = new List<string>();
         if (done.Count > 0)
         {
-            parts.Add(done.Count == 1 ? $"{GermanText.Quoted(done[0].Name)} {verb}" : $"{GermanText.Count(done.Count)} Tweaks {verb}");
+            parts.Add(done.Count == 1 ? $"{GermanText.Quoted(done[0].Name)} {verb}" : F("{0} Tweaks {1}", "{0} tweaks {1}", GermanText.Count(done.Count), verb));
         }
 
         if (partial.Count > 0)
         {
-            parts.Add(partial.Count == 1 ? $"{GermanText.Quoted(partial[0].Name)} teilweise {verb}" : $"{GermanText.Count(partial.Count)} Tweaks teilweise {verb}");
+            parts.Add(partial.Count == 1
+                ? F("{0} teilweise {1}", "{0} partially {1}", GermanText.Quoted(partial[0].Name), verb)
+                : F("{0} Tweaks teilweise {1}", "{0} tweaks partially {1}", GermanText.Count(partial.Count), verb));
         }
 
         if (parts.Count == 0)
         {
-            parts.Add(side == TweakSide.Applied ? "Kein Tweak angewendet" : "Kein Tweak zurückgesetzt");
+            parts.Add(side == TweakSide.Applied ? T("Kein Tweak angewendet", "No tweak applied") : T("Kein Tweak zurückgesetzt", "No tweak reset"));
         }
 
         var skipped = items.Count(item => item.Outcome == RunItemOutcome.Skipped);
         var failed = items.Count(item => item.Outcome == RunItemOutcome.Failed);
         if (skipped > 0)
         {
-            parts.Add($"{GermanText.Count(skipped, "Wert", "Werte")} übersprungen");
+            parts.Add(F("{0} übersprungen", "{0} skipped", GermanText.Count(skipped, T("Wert", "value"), T("Werte", "values"))));
         }
 
         if (failed > 0)
         {
-            parts.Add($"{GermanText.Count(failed, "Wert", "Werte")} fehlgeschlagen");
+            parts.Add(F("{0} fehlgeschlagen", "{0} failed", GermanText.Count(failed, T("Wert", "value"), T("Werte", "values"))));
         }
 
         if (cancelled)
         {
-            parts.Add("abgebrochen");
+            parts.Add(T("abgebrochen", "cancelled"));
         }
 
         return string.Join(" · ", parts);
@@ -573,12 +582,12 @@ public static partial class TweakService
     /// <summary>"Wirkt nach einem Neustart des Explorers." – the sentence of an effect (empty: at once).</summary>
     internal static string EffectSentence(TweakEffect effect) => effect switch
     {
-        TweakEffect.ExplorerRestart => "Wirkt nach einem Neustart des Explorers.",
-        TweakEffect.FinderRestart => "Wirkt nach einem Neustart des Finders.",
-        TweakEffect.DockRestart => "Wirkt nach einem Neustart des Docks.",
-        TweakEffect.MenuBarRestart => "Wirkt nach einem Neustart der Menüleiste.",
-        TweakEffect.SignOut => "Wirkt nach dem nächsten Abmelden.",
-        TweakEffect.Restart => "Wirkt nach einem Neustart des Computers.",
+        TweakEffect.ExplorerRestart => T("Wirkt nach einem Neustart des Explorers.", "Takes effect after a restart of the Explorer."),
+        TweakEffect.FinderRestart => T("Wirkt nach einem Neustart des Finders.", "Takes effect after a restart of the Finder."),
+        TweakEffect.DockRestart => T("Wirkt nach einem Neustart des Docks.", "Takes effect after a restart of the Dock."),
+        TweakEffect.MenuBarRestart => T("Wirkt nach einem Neustart der Menüleiste.", "Takes effect after a restart of the menu bar."),
+        TweakEffect.SignOut => T("Wirkt nach dem nächsten Abmelden.", "Takes effect after the next sign-out."),
+        TweakEffect.Restart => T("Wirkt nach einem Neustart des Computers.", "Takes effect after a restart of the computer."),
         _ => "",
     };
 }

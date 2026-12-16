@@ -17,23 +17,24 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class ProfilesPage : UserControl, IPage
 {
-    public const string Heading = "Profile";
+    public static string Heading => T("Profile", "Profiles");
 
-    public const string Intro = "Reinigungsprofile: welche Bereiche, eigene Ordner, Ausnahmen und ein Zeitplan. „Standard“ sind die Voreinstellungen.";
+    public static string Intro => T("Reinigungsprofile: welche Bereiche, eigene Ordner, Ausnahmen und ein Zeitplan. „Standard“ sind die Voreinstellungen.",
+        "Cleaning profiles: which areas, custom folders, exclusions and a schedule. “Standard” uses the defaults.");
 
     /// <summary>The filters of the toolbar.</summary>
-    public static readonly string[] Filters = ["Alle Profile", "Mit Zeitplan", "Ohne Zeitplan"];
+    public static string[] Filters => [T("Alle Profile", "All profiles"), T("Mit Zeitplan", "With schedule"), T("Ohne Zeitplan", "Without schedule")];
 
     /// <summary>The orders of the toolbar.</summary>
-    public static readonly string[] Sorts = ["Nach Name", "Zuletzt geändert"];
+    public static string[] Sorts => [T("Nach Name", "By name"), T("Zuletzt geändert", "Last changed")];
 
-    private readonly ListToolbar _toolbar = new("Profile durchsuchen", Filters, Sorts);
+    private readonly ListToolbar _toolbar = new(T("Profile durchsuchen", "Search profiles"), Filters, Sorts);
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
     private readonly InfoBar _lockNote = new();
     private readonly TextBlock _count = new();
-    private readonly Button _newButton = PageLayout.Primary("plus", "Neues Profil");
-    private readonly Button _editButton = PageLayout.Button("edit", "Bearbeiten");
+    private readonly Button _newButton = PageLayout.Primary("plus", T("Neues Profil", "New profile"));
+    private readonly Button _editButton = PageLayout.Button("edit", T("Bearbeiten", "Edit"));
     private readonly Control _listView;
     private readonly ProfileForm _form = new();
     private List<CleanProfile> _profiles = [];
@@ -43,16 +44,16 @@ public sealed class ProfilesPage : UserControl, IPage
         this.Use(BackgroundProperty, "Mat.Surface");
         _table = new DataTable(
         [
-            new TableColumn("Profil", new GridLength(3, GridUnitType.Star), row => NameCell(Profile(row))),
-            new TableColumn("Bereiche", new GridLength(1.3, GridUnitType.Star), row => AreasCell(Profile(row))),
-            new TableColumn("Eigene Ordner", new GridLength(1, GridUnitType.Star), row => TableCells.Text(
-                Profile(row).IncludeFolders.Count == 0 ? "–" : Texts.Count(Profile(row).IncludeFolders.Count, "Ordner", "Ordner"), muted: Profile(row).IncludeFolders.Count == 0)),
-            new TableColumn("Zeitplan", new GridLength(1.6, GridUnitType.Star), row => ScheduleCell(Profile(row))),
-            new TableColumn("Dieses Gerät", new GridLength(1.2, GridUnitType.Star), row => DeviceCell(Profile(row))),
-        ], "Profile")
+            new TableColumn(T("Profil", "Profile"), new GridLength(3, GridUnitType.Star), row => NameCell(Profile(row))),
+            new TableColumn(T("Bereiche", "Areas"), new GridLength(1.3, GridUnitType.Star), row => AreasCell(Profile(row))),
+            new TableColumn(T("Eigene Ordner", "Custom folders"), new GridLength(1, GridUnitType.Star), row => TableCells.Text(
+                Profile(row).IncludeFolders.Count == 0 ? "–" : Texts.Count(Profile(row).IncludeFolders.Count, T("Ordner", "folder"), T("Ordner", "folders")), muted: Profile(row).IncludeFolders.Count == 0)),
+            new TableColumn(T("Zeitplan", "Schedule"), new GridLength(1.6, GridUnitType.Star), row => ScheduleCell(Profile(row))),
+            new TableColumn(T("Dieses Gerät", "This device"), new GridLength(1.2, GridUnitType.Star), row => DeviceCell(Profile(row))),
+        ], T("Profile", "Profiles"))
         {
             KeyOf = row => Profile(row).Id,
-            EmptyText = "Kein Profil passt zur Suche oder zum Filter.",
+            EmptyText = T("Kein Profil passt zur Suche oder zum Filter.", "No profile matches the search or the filter."),
         };
         _table.SelectionChanged += (_, _) => UpdateActions();
         _table.RowActivated += (_, row) => ShowProfile(Profile(row).Id);
@@ -157,7 +158,7 @@ public sealed class ProfilesPage : UserControl, IPage
     {
         if (ProfileService.Get(id) is not { } profile)
         {
-            _message.Show("Dieses Profil gibt es nicht mehr.", InfoSeverity.Warning);
+            _message.Show(T("Dieses Profil gibt es nicht mehr.", "This profile no longer exists."), InfoSeverity.Warning);
             Load();
             return;
         }
@@ -172,7 +173,7 @@ public sealed class ProfilesPage : UserControl, IPage
         _profiles = [.. ProfileService.List()];
         var editable = AccessGuard.CanEditConfiguration;
         _newButton.IsVisible = editable;
-        ((IconLabel)_editButton.Content!).Text = editable ? "Bearbeiten" : "Ansehen";
+        ((IconLabel)_editButton.Content!).Text = editable ? T("Bearbeiten", "Edit") : T("Ansehen", "View");
         ((IconLabel)_editButton.Content!).Icon = editable ? "edit" : "eye";
         if (editable)
         {
@@ -193,7 +194,7 @@ public sealed class ProfilesPage : UserControl, IPage
         if (Content == _form && _form.ProfileId is { } id && ProfileService.Get(id) is null)
         {
             ShowList();
-            _message.Show("Das Profil wurde auf einem anderen Gerät gelöscht.", InfoSeverity.Info);
+            _message.Show(T("Das Profil wurde auf einem anderen Gerät gelöscht.", "The profile was deleted on another device."), InfoSeverity.Info);
             return;
         }
 
@@ -220,8 +221,8 @@ public sealed class ProfilesPage : UserControl, IPage
         var list = shown.ToList();
         _table.Items = [.. list];
         _count.Text = list.Count == _profiles.Count
-            ? Texts.Count(_profiles.Count, "Profil", "Profile")
-            : $"{Ui.FormatCount(list.Count)} von {Texts.Count(_profiles.Count, "Profil", "Profilen")}";
+            ? Texts.Count(_profiles.Count, T("Profil", "profile"), T("Profile", "profiles"))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(list.Count), Texts.Count(_profiles.Count, T("Profil", "profile"), T("Profilen", "profiles")));
         UpdateActions();
     }
 
@@ -235,14 +236,14 @@ public sealed class ProfilesPage : UserControl, IPage
             return cell;
         }
 
-        DataTable.AddBadge(cell, new Border { Child = new TextBlock { Text = "Eingebaut" } }.Themed("MatBadge.Soft"));
+        DataTable.AddBadge(cell, new Border { Child = new TextBlock { Text = T("Eingebaut", "Built in") } }.Themed("MatBadge.Soft"));
         return cell;
     }
 
     private static Control AreasCell(CleanProfile profile)
     {
-        var count = Texts.Count(ProfileService.CleanersOf(profile).Count, "Bereich", "Bereiche");
-        return TableCells.Pair(count, profile.IsDefault && profile.SelectedCleanerIds.Count == 0 ? "die Voreinstellungen" : "");
+        var count = Texts.Count(ProfileService.CleanersOf(profile).Count, T("Bereich", "area"), T("Bereiche", "areas"));
+        return TableCells.Pair(count, profile.IsDefault && profile.SelectedCleanerIds.Count == 0 ? T("die Voreinstellungen", "the defaults") : "");
     }
 
     private static Control ScheduleCell(CleanProfile profile)
@@ -258,7 +259,7 @@ public sealed class ProfilesPage : UserControl, IPage
             Children =
             {
                 new IconLabel { Icon = "clock", Text = Texts.Of(profile.Schedule), IconSize = 14 },
-                new TextBlock { Text = profile.Quiet ? "leise – nur eine Mitteilung" : "mit Fenster", FontSize = MatTokens.Type.FsXs, Margin = new Thickness(22, 0, 0, 0) }
+                new TextBlock { Text = profile.Quiet ? T("leise – nur eine Mitteilung", "quiet – just a notification") : T("mit Fenster", "with window"), FontSize = MatTokens.Type.FsXs, Margin = new Thickness(22, 0, 0, 0) }
                     .Themed("MatText.Muted"),
             },
         };
@@ -272,8 +273,9 @@ public sealed class ProfilesPage : UserControl, IPage
         }
 
         // a word that describes (the column says "Dieses Gerät"), not a command that looks like a button
-        var mark = new IconLabel { Icon = "check", Text = "Gewählt", IconSize = 14, VerticalAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(mark, "Dieses Profil nehmen „Jetzt reinigen“, „Alles bereinigen“ und die intelligente Reinigung auf diesem Gerät.");
+        var mark = new IconLabel { Icon = "check", Text = T("Gewählt", "Chosen"), IconSize = 14, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(mark, T("Dieses Profil nehmen „Jetzt reinigen“, „Alles bereinigen“ und die intelligente Reinigung auf diesem Gerät.",
+            "“Clean now”, “Clean all” and smart cleaning use this profile on this device."));
         return mark;
     }
 }

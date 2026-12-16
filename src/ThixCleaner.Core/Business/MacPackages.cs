@@ -41,5 +41,7 @@ public static class MacPackages
 
     /// <summary>The German reason a path inside a package is not removed alone, or null.</summary>
     public static string? RefusalOf(string path) =>
-        PackageAbove(path) is { } package ? $"Liegt in „{MachinePath.GetFileName(package)}“ – ein Paket wird nur als Ganzes entfernt." : null;
+        PackageAbove(path) is { } package
+            ? F("Liegt in „{0}“ – ein Paket wird nur als Ganzes entfernt.", "Lies in “{0}” – a package is only removed as a whole.", MachinePath.GetFileName(package))
+            : null;
 }

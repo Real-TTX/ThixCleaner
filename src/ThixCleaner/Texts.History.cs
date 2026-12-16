@@ -76,7 +76,7 @@ internal static partial class Texts
     {
         if (run.IsRemote)
         {
-            return "nur die Zusammenfassung";
+            return T("nur die Zusammenfassung", "summary only");
         }
 
         if (!run.HasBackup || run.BackupExpiresAt is not { } expiry)
@@ -84,7 +84,7 @@ internal static partial class Texts
             return "";
         }
 
-        return run.BackedUpBytes > 0 ? $"{Ui.FormatSize(run.BackedUpBytes)} bis {Until(expiry)}" : $"bis {Until(expiry)}";
+        return run.BackedUpBytes > 0 ? F("{0} bis {1}", "{0} until {1}", Ui.FormatSize(run.BackedUpBytes), Until(expiry)) : F("bis {0}", "until {0}", Until(expiry));
     }
 
     /// <summary>
@@ -95,23 +95,34 @@ internal static partial class Texts
     {
         if (run.IsRemote)
         {
-            return $"Dieser Lauf stammt von „{run.DeviceName}“. Über die Cloud kommt nur seine Zusammenfassung – ohne Dateipfade, ohne Elemente. Rückgängig machen geht nur dort.";
+            return F("Dieser Lauf stammt von „{0}“. Über die Cloud kommt nur seine Zusammenfassung – ohne Dateipfade, ohne Elemente. Rückgängig machen geht nur dort.",
+                "This run comes from “{0}”. Only its summary comes through the cloud – without file paths, without items. It can only be undone there.", run.DeviceName);
         }
 
         var until = run.BackupExpiresAt is { } expiry
-            ? $" – bis {Until(expiry)}, dann läuft die Sicherung ab, und was noch darin liegt, kommt nicht mehr zurück"
+            ? F(" – bis {0}, dann läuft die Sicherung ab, und was noch darin liegt, kommt nicht mehr zurück",
+                " – until {0}; then the backup expires, and what is still in it no longer comes back", Until(expiry))
             : "";
         var back = HistoryService.Items(run.Id).Where(IsChoosable).ToList();
-        var taken = TakenPlace(back).Length > 0 ? " Ist ein Platz inzwischen belegt, kommt die Datei daneben als „… (wiederhergestellt)“." : "";
+        var taken = TakenPlace(back).Length > 0
+            ? T(" Ist ein Platz inzwischen belegt, kommt die Datei daneben als „… (wiederhergestellt)“.",
+                " If a place is taken by now, the file comes back next to it as “… (wiederhergestellt)”.")
+            : "";
         return run.BackupState switch
         {
-            BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored =>
-                $"„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{until}.{taken}{RevertRules(back)} Einzelne Elemente " +
+            BackupState.Backed or BackupState.Partial or BackupState.PartlyRestored => F(
+                "„Rückgängig machen“ legt alles, was in der Sicherung liegt, an seinen Platz zurück{0}.{1}{2} Einzelne Elemente " +
                 "holst du unter „Elemente“ zurück. Was ohne Sicherung entfernt wurde, bleibt weg.",
-            BackupState.Restored => "Alles, was sich zurückholen ließ, ist wieder an seinem Platz. Das Protokoll sagt, was wohin kam.",
-            BackupState.Expired => "Die Sicherung ist abgelaufen, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
-            BackupState.Deleted => "Die Sicherung wurde gelöscht, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
-            _ => "Dieser Lauf hatte keine Sicherung (Einstellung „Nichts sichern“, nur Caches oder Endgültiges wie ein geleerter DNS-Cache) – er lässt sich nicht rückgängig machen.",
+                "“Undo” puts everything in the backup back in its place{0}.{1}{2} You can bring back single items under “Items”. " +
+                "What was removed without a backup stays gone.", until, taken, RevertRules(back)),
+            BackupState.Restored => T("Alles, was sich zurückholen ließ, ist wieder an seinem Platz. Das Protokoll sagt, was wohin kam.",
+                "Everything that could be brought back is in its place again. The log says what went where."),
+            BackupState.Expired => T("Die Sicherung ist abgelaufen, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
+                "The backup has expired and its space is free again – this run can no longer be undone. The log stays for 90 days."),
+            BackupState.Deleted => T("Die Sicherung wurde gelöscht, der Platz ist wieder frei – dieser Lauf lässt sich nicht mehr rückgängig machen. Das Protokoll bleibt 90 Tage.",
+                "The backup was deleted and its space is free again – this run can no longer be undone. The log stays for 90 days."),
+            _ => T("Dieser Lauf hatte keine Sicherung (Einstellung „Nichts sichern“, nur Caches oder Endgültiges wie ein geleerter DNS-Cache) – er lässt sich nicht rückgängig machen.",
+                "This run had no backup (setting “Back up nothing”, only caches or something permanent such as a flushed DNS cache) – it cannot be undone."),
         };
     }
 
@@ -125,8 +136,11 @@ internal static partial class Texts
         var items = HistoryService.Items(run.Id);
         var back = items.Where(IsChoosable).ToList();
         var gone = items.Count(item => item is { Outcome: RunItemOutcome.Removed, Revertible: false } && !HistoryService.IsCompanion(item));
-        return $"„{TitleOf(run)}“: {ComesBack(back)}{TakenPlace(back)}" +
-               RevertRules(back) + (gone > 0 ? $" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {Count(gone, "Element", "Elemente")}." : "");
+        return F("„{0}“: {1}{2}", "“{0}”: {1}{2}", TitleOf(run), ComesBack(back), TakenPlace(back)) +
+               RevertRules(back) + (gone > 0
+                   ? F(" Nicht zurück kommt, was ohne Sicherung entfernt wurde: {0}.", " What was removed without a backup does not come back: {0}.",
+                       Count(gone, T("Element", "item"), T("Elemente", "items")))
+                   : "");
     }
 
     /// <summary>
@@ -138,8 +152,9 @@ internal static partial class Texts
         var bytes = items.Sum(item => item.Bytes);
         var size = bytes > 0 ? $" ({Ui.FormatSize(bytes)})" : "";
         return items.Count == 1
-            ? $"1 Element{size} kommt aus der Sicherung an seinen Platz zurück."
-            : $"{Count(items.Count, "Element", "Elemente")}{size} kommen aus der Sicherung an ihren Platz zurück.";
+            ? F("1 Element{0} kommt aus der Sicherung an seinen Platz zurück.", "1 item{0} comes back from the backup to its place.", size)
+            : F("{0}{1} kommen aus der Sicherung an ihren Platz zurück.", "{0}{1} come back from the backup to their places.",
+                Count(items.Count, T("Element", "item"), T("Elemente", "items")), size);
     }
 
     /// <summary>
@@ -148,12 +163,14 @@ internal static partial class Texts
     /// </summary>
     private static string TakenPlace(IReadOnlyCollection<RunItem> items) =>
         items.Count == 0 || items.Any(item => RunSession.DataOf(item) is null && item.Kind != RunItemKind.Preference)
-            ? " Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt."
+            ? T(" Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt.",
+                " If a place is taken by now, the file is put next to it as “… (wiederhergestellt)”.")
             : "";
 
     /// <summary>The notification after a revert: "1 Element von „…“ ist wieder da." / "4 Elemente von „…“ sind wieder da."</summary>
-    public static string AreBack(int count, CleanRun run) =>
-        $"{Count(count, "Element", "Elemente")} von „{TitleOf(run)}“ {(count == 1 ? "ist" : "sind")} wieder da.";
+    public static string AreBack(int count, CleanRun run) => count == 1
+        ? F("{0} von „{1}“ ist wieder da.", "{0} of “{1}” is back.", Count(count, T("Element", "item"), T("Elemente", "items")), TitleOf(run))
+        : F("{0} von „{1}“ sind wieder da.", "{0} of “{1}” are back.", Count(count, T("Element", "item"), T("Elemente", "items")), TitleOf(run));
 
     /// <summary>
     /// The rules of the way back that apply to these items (docs/DESIGN.md › Revert), each only when such an item is there: a browser database gets the
@@ -165,20 +182,26 @@ internal static partial class Texts
         var rules = new List<string>();
         if (items.Any(item => item.Kind == RunItemKind.DatabaseRows))
         {
-            rules.Add("Cookies und Browserverlauf kommen als Einträge in die Datenbank, wie sie jetzt ist – was der Browser seitdem gespeichert hat " +
-                      "(Lesezeichen, neuerer Verlauf), bleibt; der Browser muss dafür geschlossen sein.");
+            rules.Add(T("Cookies und Browserverlauf kommen als Einträge in die Datenbank, wie sie jetzt ist – was der Browser seitdem gespeichert hat " +
+                        "(Lesezeichen, neuerer Verlauf), bleibt; der Browser muss dafür geschlossen sein.",
+                        "Cookies and browser history come back as entries into the database as it is now – what the browser has saved since " +
+                        "(bookmarks, newer history) stays; the browser must be closed for this."));
         }
 
         if (items.Any(item => RunSession.DataOf(item) is not null))
         {
-            rules.Add("Ein Registry-Wert oder -Schlüssel, der seitdem neu geschrieben wurde, wird nie überschrieben – er bleibt, wie er jetzt ist, und " +
-                      $"das Element heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+            rules.Add(F("Ein Registry-Wert oder -Schlüssel, der seitdem neu geschrieben wurde, wird nie überschrieben – er bleibt, wie er jetzt ist, und " +
+                        "das Element heißt „{0}“.",
+                        "A registry value or key written again since is never overwritten – it stays as it is now, and the item is marked “{0}”.",
+                        Of(RunItemOutcome.RestoreFailed)));
         }
 
         if (items.Any(item => item.Kind == RunItemKind.Preference))
         {
-            rules.Add("Eine Einstellung von macOS, die seitdem geändert wurde, wird nie überschrieben – sie bleibt, wie sie jetzt ist, und das Element " +
-                      $"heißt „{Of(RunItemOutcome.RestoreFailed)}“.");
+            rules.Add(F("Eine Einstellung von macOS, die seitdem geändert wurde, wird nie überschrieben – sie bleibt, wie sie jetzt ist, und das Element " +
+                        "heißt „{0}“.",
+                        "A macOS setting changed since is never overwritten – it stays as it is now, and the item is marked “{0}”.",
+                        Of(RunItemOutcome.RestoreFailed)));
         }
 
         if (EffectRule(items) is { Length: > 0 } effects)
@@ -188,7 +211,8 @@ internal static partial class Texts
 
         if (items.Any(item => HistoryService.OriginalPathOf(item) is not null))
         {
-            rules.Add("Ein Eintrag des Papierkorbs kommt nur ganz zurück, mit seinen Angaben.");
+            rules.Add(T("Ein Eintrag des Papierkorbs kommt nur ganz zurück, mit seinen Angaben.",
+                $"An entry of the {(Machine.IsMacOS ? "Trash" : "Recycle Bin")} only comes back whole, with its details."));
         }
 
         return rules.Count == 0 ? "" : " " + string.Join(" ", rules);
@@ -203,7 +227,7 @@ internal static partial class Texts
     /// " · die nächste Sicherung läuft am 7.12. ab" (empty when no backup has a deadline).
     /// </summary>
     public static string NextExpiry(HistoryTotals totals) =>
-        totals.NextExpiry is { } expiry ? $" · die nächste Sicherung läuft am {Until(expiry)} ab" : "";
+        totals.NextExpiry is { } expiry ? F(" · die nächste Sicherung läuft am {0} ab", " · the next backup expires on {0}", Until(expiry)) : "";
 
     /// <summary>
     /// How many elements a run removed – what "Bereinigt" counts, the same number as its summary: skipped and failed items are not, items put back
@@ -221,7 +245,7 @@ internal static partial class Texts
             if (data.Name.Length > 0 && TweakCatalog.FromCleanerId(item.CleanerId) is not null)
             {
                 // a tweak's value or key is named by the tweak; the value's name stays in sight, so two values of one key never look alike
-                var value = data.KeyBefore is not null ? "" : $" › {(data.ValueName.Length > 0 ? data.ValueName : "(Standard)")}";
+                var value = data.KeyBefore is not null ? "" : $" › {(data.ValueName.Length > 0 ? data.ValueName : T("(Standard)", "(Default)"))}";
                 return (data.Name, Pages.ReviewSteps.Shorten(data.Key) + value);
             }
 
@@ -237,7 +261,7 @@ internal static partial class Texts
                 return (data.Name, data.Key);
             }
 
-            return (data.ValueName.Length == 0 ? "(Standard)" : data.ValueName, data.Key);
+            return (data.ValueName.Length == 0 ? T("(Standard)", "(Default)") : data.ValueName, data.Key);
         }
 
         // a macOS setting of a tweak is named by the tweak, its domain and key are where it lives
@@ -250,9 +274,10 @@ internal static partial class Texts
         if (HistoryService.OriginalPathOf(item) is { } original)
         {
             var file = MachinePath.GetFileName(original);
+            var bin = Machine.IsMacOS ? "Trash" : "Recycle Bin";
             return HistoryService.IsCompanion(item)
-                ? ($"Angaben zu „{file}“", "Papierkorb · kommt mit der Datei zurück")
-                : (file, $"Papierkorb · {MachinePath.GetParent(original)}");
+                ? (F("Angaben zu „{0}“", "Details of “{0}”", file), T("Papierkorb · kommt mit der Datei zurück", $"{bin} · comes back with the file"))
+                : (file, F("Papierkorb · {0}", bin + " · {0}", MachinePath.GetParent(original)));
         }
 
         if (!MachinePath.IsRooted(item.Location))
@@ -272,7 +297,7 @@ internal static partial class Texts
         }
 
         var size = Ui.FormatSize(item.Bytes);
-        return item.FileCount > 1 ? $"{size} · {Count(item.FileCount, "Datei", "Dateien")}" : size;
+        return item.FileCount > 1 ? $"{size} · {Count(item.FileCount, T("Datei", "file"), T("Dateien", "files"))}" : size;
     }
 
     /// <summary>
@@ -283,7 +308,7 @@ internal static partial class Texts
         item.Outcome == RunItemOutcome.Removed && RunSession.IsChange(item) ? Changed : Of(item.Outcome);
 
     /// <summary>The word of an item that changed a setting.</summary>
-    public const string Changed = "Geändert";
+    public static string Changed => T("Geändert", "Changed");
 
     /// <summary>
     /// A run whose items have no size (tweaks, switched startup entries): Verlauf shows what it changed and "–", never "Bereinigt 0 B" or
@@ -295,7 +320,9 @@ internal static partial class Texts
     public static string RemovedOf(CleanRun run) => HasNoSizes(run) ? "–" : Ui.FormatSize(run.RemovedBytes);
 
     /// <summary>What a run without sizes changed: "5 Werte" (tweaks), "2 Elemente".</summary>
-    public static string ChangedOf(CleanRun run, int count) => run.Kind == RunKind.Tweak ? Count(count, "Wert", "Werte") : Count(count, "Element", "Elemente");
+    public static string ChangedOf(CleanRun run, int count) => run.Kind == RunKind.Tweak
+        ? Count(count, T("Wert", "value"), T("Werte", "values"))
+        : Count(count, T("Element", "item"), T("Elemente", "items"));
 
     /// <summary>What a revert did: "6 Elemente wiederhergestellt." / "5 wiederhergestellt, 1 nicht – …".</summary>
     public static string RevertOutcome(RevertResult result)
@@ -304,12 +331,15 @@ internal static partial class Texts
         var restored = result.Items.Count(item => item.Outcome == RunItemOutcome.Restored && !HistoryService.IsCompanion(item));
         if (result.Failed == 0)
         {
-            return restored == 0 ? "Es gab nichts zurückzulegen." : $"{Count(restored, "Element", "Elemente")} wiederhergestellt.";
+            return restored == 0
+                ? T("Es gab nichts zurückzulegen.", "There was nothing to put back.")
+                : F("{0} wiederhergestellt.", "{0} restored.", Count(restored, T("Element", "item"), T("Elemente", "items")));
         }
 
         var first = result.Items.First(item => item.Outcome == RunItemOutcome.RestoreFailed);
-        return $"{Ui.FormatCount(restored)} wiederhergestellt, {Ui.FormatCount(result.Failed)} nicht – zum Beispiel {Core.Infrastructure.GermanText.Quoted(NameOf(first).Name)}: {first.Message} " +
-               "Die Elemente zeigen, was mit jedem geschah.";
+        return F("{0} wiederhergestellt, {1} nicht – zum Beispiel {2}: {3} Die Elemente zeigen, was mit jedem geschah.",
+            "{0} restored, {1} not – for example {2}: {3} The items show what happened to each.",
+            Ui.FormatCount(restored), Ui.FormatCount(result.Failed), Core.Infrastructure.GermanText.Quoted(NameOf(first).Name), first.Message);
     }
 
     /// <summary>
@@ -320,22 +350,25 @@ internal static partial class Texts
     /// </summary>
     public static string DoesNotFit(BackupPlan plan)
     {
-        var over = $"{Ui.FormatSize(plan.OverLimitBytes)} passen nicht mehr in die Sicherung";
+        var over = F("{0} passen nicht mehr in die Sicherung", "{0} no longer fit into the backup", Ui.FormatSize(plan.OverLimitBytes));
         if (!plan.IsShortOfSpace)
         {
-            return $"{over} (höchstens {Ui.FormatSize(plan.LimitBytes)}).";
+            return F("{0} (höchstens {1}).", "{0} (at most {1}).", over, Ui.FormatSize(plan.LimitBytes));
         }
 
-        var drive = plan.BackupDrive.Length > 0 ? $"„{plan.BackupDrive}“" : "dem Laufwerk der Sicherung";
-        return $"{over} – auf {drive} sind nur noch {Ui.FormatSize(plan.FreeBytes ?? 0)} frei, und das Laufwerk darf nicht volllaufen.";
+        var drive = plan.BackupDrive.Length > 0 ? F("„{0}“", "“{0}”", plan.BackupDrive) : T("dem Laufwerk der Sicherung", "the backup drive");
+        return F("{0} – auf {1} sind nur noch {2} frei, und das Laufwerk darf nicht volllaufen.",
+            "{0} – only {2} are free on {1}, and the drive must not fill up.", over, drive, Ui.FormatSize(plan.FreeBytes ?? 0));
     }
 
     /// <summary>The hint under a backup mode in the settings (what it means for the next clean).</summary>
     public static string BackupModeHint(BackupMode mode) => mode switch
     {
-        BackupMode.All => "Empfohlen. Jede Reinigung lässt sich rückgängig machen, solange ihre Sicherung da ist.",
-        BackupMode.Important => "Spart Platz in der Sicherung: Caches kommen nicht zurück, alles andere schon.",
-        _ => "Nur wenn du ganz sicher bist – jede Bestätigung sagt dann „Endgültig“.",
+        BackupMode.All => T("Empfohlen. Jede Reinigung lässt sich rückgängig machen, solange ihre Sicherung da ist.",
+            "Recommended. Every cleaning can be undone as long as its backup is there."),
+        BackupMode.Important => T("Spart Platz in der Sicherung: Caches kommen nicht zurück, alles andere schon.",
+            "Saves space in the backup: caches do not come back, everything else does."),
+        _ => T("Nur wenn du ganz sicher bist – jede Bestätigung sagt dann „Endgültig“.", "Only if you are quite sure – every confirmation then says “Permanent”."),
     };
 
     /// <summary>"Bei der Anmeldung" needs no time; only "Wöchentlich" a weekday.</summary>
@@ -346,5 +379,7 @@ internal static partial class Texts
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
 
     /// <summary>The words of a policy that locks a view (the views show them instead of their buttons).</summary>
-    public const string LockedConfiguration = "Von deiner Organisation festgelegt: Profile, Ausnahmen, Cookies und Einstellungen sind schreibgeschützt (Richtlinie LockConfiguration). Reinigen geht weiterhin.";
+    public static string LockedConfiguration => T(
+        "Von deiner Organisation festgelegt: Profile, Ausnahmen, Cookies und Einstellungen sind schreibgeschützt (Richtlinie LockConfiguration). Reinigen geht weiterhin.",
+        "Set by your organization: profiles, exclusions, cookies and settings are read-only (policy LockConfiguration). Cleaning still works.");
 }

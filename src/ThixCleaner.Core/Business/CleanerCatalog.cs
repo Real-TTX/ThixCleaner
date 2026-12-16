@@ -11,10 +11,14 @@ namespace ThixCleaner.Core.Business;
 /// </summary>
 public static partial class CleanerCatalog
 {
-    private static readonly Lazy<IReadOnlyList<CleanerDefinition>> Definitions = new(Build);
+    // The names and descriptions are in the language of the program: the catalog is built once per language (the language changes only with a restart;
+    // the tests switch it within one process).
+    private static readonly Lazy<IReadOnlyList<CleanerDefinition>> GermanDefinitions = new(Build);
+
+    private static readonly Lazy<IReadOnlyList<CleanerDefinition>> EnglishDefinitions = new(Build);
 
     /// <summary>Every cleaner of both systems (each with all its rules).</summary>
-    public static IReadOnlyList<CleanerDefinition> All => Definitions.Value;
+    public static IReadOnlyList<CleanerDefinition> All => (IsGerman ? GermanDefinitions : EnglishDefinitions).Value;
 
     /// <summary>The cleaners of a system, each with that system's rules only, in catalog order.</summary>
     public static IReadOnlyList<CleanerDefinition> For(OsPlatform platform) =>

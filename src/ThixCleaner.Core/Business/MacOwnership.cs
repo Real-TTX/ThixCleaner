@@ -203,12 +203,14 @@ public static class MacOwnership
         var notes = new List<string>();
         if (!applied)
         {
-            notes.Add("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.");
+            notes.Add(T("Besitzer und Rechte der Ordner ließen sich nicht ganz wiederherstellen.", "The owners and permissions of the folders could not be fully restored."));
         }
 
         if (changed > 0)
         {
-            notes.Add($"{GermanText.Count(changed, "Datei hat", "Dateien haben")} jetzt einen anderen Besitzer als vorher.");
+            notes.Add(changed == 1
+                ? T("1 Datei hat jetzt einen anderen Besitzer als vorher.", "1 file now has a different owner than before.")
+                : F("{0} Dateien haben jetzt einen anderen Besitzer als vorher.", "{0} files now have a different owner than before.", GermanText.Count(changed)));
         }
 
         return notes.Count > 0 ? string.Join(" ", notes) : null;

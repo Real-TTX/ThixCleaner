@@ -11,7 +11,8 @@ registry cleaner, startup manager, uninstaller, software updater, disk analyzer,
 the rules of the Thix apps. A desktop app with a window and – with "Anwendung ins Tray minimieren", on by default – a tray / menu bar icon, setup, autostart, over-the-air updates (optional full
 auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, app id **`clean`**, the general sync). The golden rule:
 nothing is removed without a journal entry, and by default everything goes into a backup first, so it can be reverted (DESIGN.md).
-UI language German; code, comments and identifiers English.
+UI in **German and English** (MatDesign docs/LANGUAGES.md): the system decides, the setting Sprache/Language (Einstellungen › Allgemein) overrides it
+at the next start; code, comments and identifiers English.
 
 **Tray-Standard (entschieden 13.12.2026):** "Anwendung ins Tray minimieren" **on**, autostart **on** – the schedule and the smart cleaning run
 in the process of ThixCleaner and would silently stop after the window closed with it off; `AppSettings.MinimizeToTray` defaults to `true`, so
@@ -180,7 +181,8 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   `THIXCLEANER_SCREENSHOTS=<folder>` keeps the screenshots. One test file per area.
 - `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on the demo computer (`DemoMachine`, DESIGN.md) with a data folder of its own in
   the temp folder (fresh at every start) and the samples with their history.
-- **Snapshots:** `dotnet run --project src/ThixCleaner -- --snapshot <folder>` draws every window headless (light, dark, 1x, natural size)
+- **Snapshots:** `dotnet run --project src/ThixCleaner -- --snapshot <folder> [--language en]` draws every window headless (German without
+  `--language`) (light, dark, 1x, natural size)
   on the demo computer of this system with `SampleData` (profiles, exclusions, cookies, the demo history), pinned clock 30.11.2026 14:32,
   version 1.0.0, computer ANNA-PC (on a Mac: "Annas MacBook Pro"): `setup-*`, the scenes of the pages (`main-overview` (after a check),
   `main-clean` (tree + results), `main-clean-confirm`, `main-clean-confirm-drive-full` (the drive of the backups nearly full for this picture
@@ -210,7 +212,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
   Copy it again with `node ../MatCloud/tools/contract-copy.js src/ThixCleaner.Core`; `UiTests.The_copy_of_the_MatCloud_contract_is_unchanged`
   holds it. The app id `clean` is `CloudApps.Clean`, used through `AppInfo.CloudAppId`.
-- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.5.1): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
+- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.6.1): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
   The menu of the program on macOS is MatDesktop's (`MatAppMenu.Install` in `App.Initialize`; no `UseMatAppMenu()`: the program's own
   `MacOSPlatformOptions` set `DisableDefaultApplicationMenuItems`, which the menu reads): "Über ThixCleaner" opens the main window on About, "Einstellungen …" (⌘,) on the settings, "ThixCleaner beenden" (⌘Q) ends it like the tray's "Beenden".
 - Icons: `cd tools && npm install && node render-icons.js` renders `branding/*.svg` into `branding/png` and `src/ThixCleaner/Assets`
@@ -380,7 +382,7 @@ src/ThixCleaner          (Avalonia app)
                          boxes, "Auswählen" menu), HistoryPage ("Verlauf": totals, toolbar Art / Gerät / Sicherung / order, the runs; RunDetailView
                          with the tabs Übersicht | Elemente | Protokoll, revert of a run or of checked items, delete / open the backup, export the
                          protocol), ProfilesPage + ProfileForm (Allgemein | Bereiche (CleanerTree) | Eigene Ordner | Ausnahmen | Zeitplan;
-                         "Standard" protected), SettingsPage (Allgemein – "Anwendung ins Tray minimieren" after the autostart – | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates |
+                         "Standard" protected), SettingsPage (Allgemein – "Anwendung ins Tray minimieren" after the autostart, Sprache (MatLanguageRow) after Erscheinungsbild – | Reinigung & Sicherung | Ausnahmen | Cookies | Zeitplan | Cloud | Updates |
                          Erweitert) with Settings/ BackupSettingsView, ExclusionsView + ExclusionForm, CookiesView + CookieForm,
                          ScheduleSettingsView, SettingsParts; Confirmation (the question a view asks through its Confirm – tests answer it),
                          TableCells (one-line cells), AboutPage
@@ -453,6 +455,21 @@ revert of a feature's runs: the tweak set), `Scenes()` of every page in its own 
 - **Platforms:** one code base; what the machine is (menu sections, cleaners, paths) follows `Machine.Platform`, so the demo can show the
   other system; what the running program is (window, tray, setup, P/Invoke) follows `OperatingSystem.IsWindows()/IsMacOS()`. macOS cannot be
   checked from Windows: CI builds and tests it, the owner tries it on a Mac.
+- **Texts: German and English.** Every text a person reads is a pair, German first: `T("Speichern", "Save")` / `F("{0} Dateien", "{0} files", n)`
+  in `src/ThixCleaner` (global static using of `MatDesktop.MatLanguage`; `MatLanguage.T` in a generic class with a type parameter `T`), the same in
+  `src/ThixCleaner.Core` (`CoreLanguage`), `{mat:T Speichern, Save}` in AXAML. `App.ApplyLanguage` (in `App.Initialize`, from `AppSettings.Language`;
+  `App.LanguageForTests` first) sets the cultures of the process; `Program.Main` starts with `MatRestart.WaitForPrevious`; `--clean` / `--health-check`
+  apply the setting too, the elevated helper speaks the system's language (it reads no settings). Sizes, counts and dates follow the culture
+  (`GermanText` and `Ui.Format*` keep their names; `GermanText.Quoted` gives „…“ or “…”). The catalogs (cleaners, tweaks) are built once per
+  language. Stays German, as data: the protocol of a backup (log.txt with `GermanText.ProtocolStamp`; `HistoryActions` reads its German words), names
+  on the disk (" (wiederhergestellt)", the backup folders), registry.reg, the demo computer, its demo history and the samples (profiles,
+  exclusions, cookies – the person's own, synced), the built-in profile's name "Standard" (stored, synced and found by `--clean Standard`), log
+  lines and problem reports. A run's `Summary` and its items' `Message` are stored in the language in force when the run was made: compare a stored
+  message only through the helpers that know both (`RunSession.IsNothingToRemove` / `IsPending`, `RevertService.IsAdminNeeded`; the consts
+  `RevertService.AdminNeeded`, `ProtectedByWindows`, `RunSession.PendingMessage` and `RunBusyException.Text` stay German for the tests, the shown
+  ones are `…Text` / `Localized`). Never change the German text of a pair without the tests (they read German: `GermanTexts` pins German words and
+  de-DE formats; `THIXCLEANER_TEST_SYSTEM_CULTURE=en-US` plays an English CI runner – run the tests once with it before a push); `LanguageTests`
+  draws every picture of the snapshots and the settings tabs in English and fails for a German word. The self test runs in German.
 - Edit text files with the editor tools (UTF-8): Windows PowerShell 5.1 `Get-Content`/`Set-Content` double-encode umlauts.
 
 ## Versioning, branches, CI

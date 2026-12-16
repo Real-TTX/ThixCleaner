@@ -16,7 +16,13 @@ public static partial class TweakCatalog
 {
     public const string CleanerPrefix = TweakDefinition.CleanerPrefix;
 
-    private static readonly Lazy<IReadOnlyList<TweakDefinition>> Catalog = new(() => [.. WindowsTweaks(), .. MacTweaks()]);
+    // The names, descriptions and notes are in the language of the program: the catalog is built once per language (the language changes only with a
+    // restart; the tests switch it within one process).
+    private static readonly Lazy<IReadOnlyList<TweakDefinition>> GermanCatalog = new(() => [.. WindowsTweaks(), .. MacTweaks()]);
+
+    private static readonly Lazy<IReadOnlyList<TweakDefinition>> EnglishCatalog = new(() => [.. WindowsTweaks(), .. MacTweaks()]);
+
+    private static Lazy<IReadOnlyList<TweakDefinition>> Catalog => IsGerman ? GermanCatalog : EnglishCatalog;
 
     private static IReadOnlyList<TweakDefinition>? _forTests;
 
@@ -38,17 +44,17 @@ public static partial class TweakCatalog
     /// <summary>The German word of an area.</summary>
     public static string CategoryName(TweakCategory category) => category switch
     {
-        TweakCategory.Privacy => "Datenschutz",
-        TweakCategory.Start => "Startmenü",
-        TweakCategory.Tips => "Tipps & Werbung",
+        TweakCategory.Privacy => T("Datenschutz", "Privacy"),
+        TweakCategory.Start => T("Startmenü", "Start menu"),
+        TweakCategory.Tips => T("Tipps & Werbung", "Tips & ads"),
         TweakCategory.Explorer => "Explorer",
-        TweakCategory.ContextMenu => "Kontextmenü",
-        TweakCategory.Taskbar => "Taskleiste",
-        TweakCategory.Performance => "Leistung",
-        TweakCategory.Input => "Eingabe",
+        TweakCategory.ContextMenu => T("Kontextmenü", "Context menu"),
+        TweakCategory.Taskbar => T("Taskleiste", "Taskbar"),
+        TweakCategory.Performance => T("Leistung", "Performance"),
+        TweakCategory.Input => T("Eingabe", "Input"),
         TweakCategory.Finder => "Finder",
         TweakCategory.Dock => "Dock",
-        TweakCategory.Screenshots => "Bildschirmfotos",
+        TweakCategory.Screenshots => T("Bildschirmfotos", "Screenshots"),
         _ => "System",
     };
 

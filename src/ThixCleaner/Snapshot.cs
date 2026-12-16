@@ -60,6 +60,12 @@ internal static class Snapshot
 
     private static readonly string[] Themes = ["light", "dark"];
 
+    /// <summary>LanguageTests: every picture as it is drawn (its file name, the window or dialog), before it is saved.</summary>
+    internal static Action<string, TopLevel>? InspectForTests { get; set; }
+
+    /// <summary>LanguageTests: only these themes ("light": the words are the same in both).</summary>
+    internal static string[]? ThemesForTests { get; set; }
+
     private static readonly string[] SetupPictures = [.. Enum.GetValues<SetupSnapshotPage>().Select(page => $"setup-{page.ToString().ToLowerInvariant()}")];
 
     /// <summary>The pictures of the main window: the scenes of every page in the order of the menu, then the settings, About and the window.</summary>
@@ -158,7 +164,7 @@ internal static class Snapshot
             SampleData.Create();
             // the setting Language is the one the pictures are drawn in (the row shows it chosen, without "Jetzt neu starten")
             SettingsService.Update(settings => settings with { Language = MatDesktop.MatLanguage.Setting });
-            foreach (var theme in Themes)
+            foreach (var theme in ThemesForTests ?? Themes)
             {
                 Application.Current.RequestedThemeVariant = theme == "dark" ? ThemeVariant.Dark : ThemeVariant.Light;
                 RenderSetup(folder, theme, report);
@@ -206,10 +212,10 @@ internal static class Snapshot
                 return;
             }
 
-            run.Progress.Report(new MatSetupReport($"Installiere ThixCleaner nach {ProgramFolder}", MatSetupStepState.Done));
-            run.Progress.Report(new MatSetupReport("Programmdatei kopiert", MatSetupStepState.Done));
-            run.Progress.Report(new MatSetupReport("Startmenü-Eintrag angelegt", MatSetupStepState.Done));
-            run.Progress.Report(new MatSetupReport("Autostart bei der Windows-Anmeldung eingerichtet", MatSetupStepState.Running, 65));
+            run.Progress.Report(new MatSetupReport(F("Installiere ThixCleaner nach {0}", "Installing ThixCleaner to {0}", ProgramFolder), MatSetupStepState.Done));
+            run.Progress.Report(new MatSetupReport(T("Programmdatei kopiert", "Program file copied"), MatSetupStepState.Done));
+            run.Progress.Report(new MatSetupReport(T("Startmenü-Eintrag angelegt", "Start menu entry created"), MatSetupStepState.Done));
+            run.Progress.Report(new MatSetupReport(T("Autostart bei der Windows-Anmeldung eingerichtet", "Startup at Windows sign-in set up"), MatSetupStepState.Running, 65));
             await hold.Task;
         });
         window.Show();
@@ -308,6 +314,7 @@ internal static class Snapshot
 
     private static void Save(TopLevel topLevel, string folder, string name, SnapshotReport report)
     {
+        InspectForTests?.Invoke(name, topLevel);
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         // "using" keeps the bitmap alive until Skia has encoded it (otherwise the finalizer may free its pixels mid-encode) and frees it right after
         using var frame = topLevel.CaptureRenderedFrame() ?? throw new InvalidOperationException($"{name}: no frame was rendered");

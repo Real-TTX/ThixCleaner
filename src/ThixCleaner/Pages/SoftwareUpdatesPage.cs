@@ -19,19 +19,20 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class SoftwareUpdatesPage : UserControl, IPage
 {
-    public const string Heading = "Software-Updates";
+    public static string Heading => T("Software-Updates", "Software updates");
 
-    public const string Intro = "Programme, für die es eine neuere Version gibt – unter Windows über winget, unter macOS über Homebrew und den App Store.";
+    public static string Intro => T("Programme, für die es eine neuere Version gibt – unter Windows über winget, unter macOS über Homebrew und den App Store.",
+        "Programs that have a newer version – on Windows through winget, on macOS through Homebrew and the App Store.");
 
-    public const string EmptyText = "Noch nicht gesucht – „Nach Updates suchen“ fragt nach neueren Versionen.";
+    public static string EmptyText => T("Noch nicht gesucht – „Nach Updates suchen“ fragt nach neueren Versionen.", "Not searched yet – “Check for updates” asks for newer versions.");
 
-    public const string NothingText = "Alles ist auf dem neuesten Stand.";
+    public static string NothingText => T("Alles ist auf dem neuesten Stand.", "Everything is up to date.");
 
-    private static readonly string[] WindowsSources = ["Alle Quellen", "winget", "Microsoft Store"];
-    private static readonly string[] MacSources = ["Alle Quellen", "Homebrew", "Homebrew Casks", "App Store"];
-    private static readonly string[] Sorts = ["Nach Name", "Nach Quelle"];
+    private static string[] WindowsSources => [T("Alle Quellen", "All sources"), "winget", "Microsoft Store"];
+    private static string[] MacSources => [T("Alle Quellen", "All sources"), "Homebrew", "Homebrew Casks", "App Store"];
+    private static string[] Sorts => [T("Nach Name", "By name"), T("Nach Quelle", "By source")];
 
-    private readonly ListToolbar _toolbar = new("Updates durchsuchen", WindowsSources, Sorts);
+    private readonly ListToolbar _toolbar = new(T("Updates durchsuchen", "Search updates"), WindowsSources, Sorts);
     private readonly DataTable _table;
     private readonly StackPanel _empty;
     private readonly MatIcon _emptyIcon;
@@ -39,10 +40,10 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
     private readonly InfoBar _message = new();
     private readonly TextBlock _count = new();
     private readonly TilePanel _tiles = new() { MinTileWidth = 210 };
-    private readonly StatTile _updatesTile = new("refresh", "Updates", compact: true);
-    private readonly Button _updateChosen = PageLayout.Primary("download", "Ausgewählte aktualisieren");
-    private readonly Button _updateAll = PageLayout.Button("layers", "Alle aktualisieren");
-    private readonly Button _search = PageLayout.Button("search", "Nach Updates suchen");
+    private readonly StatTile _updatesTile = new("refresh", T("Updates", "Updates"), compact: true);
+    private readonly Button _updateChosen = PageLayout.Primary("download", T("Ausgewählte aktualisieren", "Update selected"));
+    private readonly Button _updateAll = PageLayout.Button("layers", T("Alle aktualisieren", "Update all"));
+    private readonly Button _search = PageLayout.Button("search", T("Nach Updates suchen", "Check for updates"));
     private readonly HashSet<string> _checked = new(StringComparer.OrdinalIgnoreCase);
     private UpdateCheck? _check;
     private OsPlatform? _platform;
@@ -55,11 +56,11 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
         _table = new DataTable(
         [
             new TableColumn("", new GridLength(40), row => CheckCell((OutdatedProgram)row)),
-            new TableColumn("Name", new GridLength(2.4, GridUnitType.Star), row => NameCell((OutdatedProgram)row)),
-            new TableColumn("Installiert", new GridLength(1, GridUnitType.Star), row => DataTable.Text(((OutdatedProgram)row).InstalledVersion, muted: true)),
-            new TableColumn("Verfügbar", new GridLength(1, GridUnitType.Star), row => DataTable.Text(((OutdatedProgram)row).AvailableVersion, strong: true)),
-            new TableColumn("Quelle", new GridLength(130), row => DataTable.Text(((OutdatedProgram)row).Source, muted: true)),
-        ], "Software-Updates", pageSize: 50)
+            new TableColumn(T("Name", "Name"), new GridLength(2.4, GridUnitType.Star), row => NameCell((OutdatedProgram)row)),
+            new TableColumn(T("Installiert", "Installed"), new GridLength(1, GridUnitType.Star), row => DataTable.Text(((OutdatedProgram)row).InstalledVersion, muted: true)),
+            new TableColumn(T("Verfügbar", "Available"), new GridLength(1, GridUnitType.Star), row => DataTable.Text(((OutdatedProgram)row).AvailableVersion, strong: true)),
+            new TableColumn(T("Quelle", "Source"), new GridLength(130), row => DataTable.Text(((OutdatedProgram)row).Source, muted: true)),
+        ], T("Software-Updates", "Software updates"), pageSize: 50)
         {
             KeyOf = row => ((OutdatedProgram)row).Key,
         };
@@ -110,7 +111,9 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
             return;
         }
 
-        SetBusy(true, Machine.IsWindows ? "Frage winget nach neueren Versionen …" : "Frage Homebrew und den App Store nach neueren Versionen …");
+        SetBusy(true, Machine.IsWindows
+            ? T("Frage winget nach neueren Versionen …", "Asking winget for newer versions…")
+            : T("Frage Homebrew und den App Store nach neueren Versionen …", "Asking Homebrew and the App Store for newer versions…"));
         try
         {
             var check = await SoftwareUpdateService.CheckAsync();
@@ -133,7 +136,7 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException)
         {
-            _message.Show($"Die Suche nach Updates ging nicht: {exception.Message}", InfoSeverity.Error);
+            _message.Show(F("Die Suche nach Updates ging nicht: {0}", "The search for updates did not work: {0}", exception.Message), InfoSeverity.Error);
         }
         finally
         {
@@ -158,7 +161,7 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
         }
 
         _updatesTile.Value = check is null ? "–" : Ui.FormatCount(check.Programs.Count);
-        _updatesTile.SetDetail(check is null ? "noch nicht gesucht" : $"gesucht {Ui.FormatDateTimeInline(check.CheckedAt)}");
+        _updatesTile.SetDetail(check is null ? T("noch nicht gesucht", "not searched yet") : F("gesucht {0}", "searched {0}", Ui.FormatDateTimeInline(check.CheckedAt)));
         _tiles.Children.Add(_updatesTile);
         ShowRows();
     }
@@ -185,9 +188,10 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
         _empty.IsVisible = programs.Count == 0;
         _emptyIcon.Icon = _check is null ? "refresh" : "check-circle";
         _emptyText.Text = _check is null ? EmptyText : NothingText;
-        _table.EmptyText = programs.Count > 0 ? "Keine Updates passen zur Suche." : "";
+        _table.EmptyText = programs.Count > 0 ? T("Keine Updates passen zur Suche.", "No updates match the search.") : "";
         _count.Text = programs.Count == 0 ? ""
-            : $"{Texts.Count(programs.Count, "Update", "Updates")} · {Ui.FormatCount(_checked.Count(key => programs.Any(program => program.Key == key)))} ausgewählt";
+            : F("{0} · {1} ausgewählt", "{0} · {1} selected",
+                Texts.Count(programs.Count, T("Update", "update"), T("Updates", "updates")), Ui.FormatCount(_checked.Count(key => programs.Any(program => program.Key == key))));
         UpdateButtons();
     }
 
@@ -221,16 +225,18 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
             return;
         }
 
-        var names = chosen.Count <= 3 ? string.Join(", ", chosen.Select(program => $"„{program.Name}“")) : Texts.Count(chosen.Count, "Programm", "Programme");
-        var tool = Machine.IsWindows ? "winget" : "Homebrew und den App Store";
-        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), $"{Texts.Count(chosen.Count, "Programm", "Programme")} aktualisieren?",
-                $"{names} werden über {tool} aktualisiert – Installationsprogramme fragen vielleicht nach Administratorrechten. " +
-                "Endgültig: ein Update lässt sich nicht rückgängig machen.", "Aktualisieren"))
+        var names = chosen.Count <= 3 ? string.Join(", ", chosen.Select(program => F("„{0}“", "“{0}”", program.Name))) : Texts.Count(chosen.Count, T("Programm", "program"), T("Programme", "programs"));
+        var tool = Machine.IsWindows ? "winget" : T("Homebrew und den App Store", "Homebrew and the App Store");
+        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), F("{0} aktualisieren?", "Update {0}?", Texts.Count(chosen.Count, T("Programm", "program"), T("Programme", "programs"))),
+                F("{0} werden über {1} aktualisiert – Installationsprogramme fragen vielleicht nach Administratorrechten. " +
+                    "Endgültig: ein Update lässt sich nicht rückgängig machen.",
+                    "{0} will be updated through {1} – installers may ask for administrator rights. Permanent: an update cannot be undone.", names, tool),
+                T("Aktualisieren", "Update")))
         {
             return;
         }
 
-        SetBusy(true, $"Aktualisiere {names} …");
+        SetBusy(true, F("Aktualisiere {0} …", "Updating {0}…", names));
         try
         {
             var progress = new Progress<string>(text => _message.Show(text, InfoSeverity.Info));
@@ -240,11 +246,12 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
             Show(SoftwareUpdateService.LastCheck());
             if (result.Succeeded)
             {
-                _message.Show($"{Texts.Count(done, "Programm", "Programme")} aktualisiert – der Verlauf hat das Protokoll.", InfoSeverity.Success);
+                _message.Show(F("{0} aktualisiert – der Verlauf hat das Protokoll.", "{0} updated – History has the log.", Texts.Count(done, T("Programm", "program"), T("Programme", "programs"))), InfoSeverity.Success);
             }
             else
             {
-                _message.Show($"{Ui.FormatCount(done)} von {Texts.Count(result.Items.Count, "Programm", "Programmen")} aktualisiert. {result.Problem}", InfoSeverity.Warning);
+                _message.Show(F("{0} von {1} aktualisiert. {2}", "{0} of {1} updated. {2}",
+                    Ui.FormatCount(done), Texts.Count(result.Items.Count, T("Programm", "program"), T("Programmen", "programs")), result.Problem), InfoSeverity.Warning);
             }
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException)
@@ -260,7 +267,7 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
     private Control CheckCell(OutdatedProgram program)
     {
         var box = new CheckBox { IsChecked = _checked.Contains(program.Key) && program.CanUpdate, IsEnabled = program.CanUpdate, MinWidth = 0 };
-        AutomationProperties.SetName(box, $"„{program.Name}“ aktualisieren");
+        AutomationProperties.SetName(box, F("„{0}“ aktualisieren", "Update “{0}”", program.Name));
         box.IsCheckedChanged += (_, _) =>
         {
             if (box.IsChecked == true)
@@ -273,7 +280,8 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
             }
 
             var programs = _check?.Programs ?? [];
-            _count.Text = $"{Texts.Count(programs.Count, "Update", "Updates")} · {Ui.FormatCount(_checked.Count(key => programs.Any(known => known.Key == key)))} ausgewählt";
+            _count.Text = F("{0} · {1} ausgewählt", "{0} · {1} selected",
+                Texts.Count(programs.Count, T("Update", "update"), T("Updates", "updates")), Ui.FormatCount(_checked.Count(key => programs.Any(known => known.Key == key))));
             UpdateButtons();
         };
         return box;
@@ -282,9 +290,9 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
     private static Control NameCell(OutdatedProgram program)
     {
         // Homebrew names a formula by its id: the line under it tells what it is instead of repeating it
-        var id = program.Tool == UpdateTool.Homebrew && program.Id == program.Name ? program.IsCask ? "Cask (App)" : "Formel (Kommandozeilenprogramm)" : program.Id;
+        var id = program.Tool == UpdateTool.Homebrew && program.Id == program.Name ? program.IsCask ? T("Cask (App)", "Cask (app)") : T("Formel (Kommandozeilenprogramm)", "Formula (command-line program)") : program.Id;
         var second = program.Note.Length > 0 ? $"{id} · {program.Note}"
-            : program.OnlyAlone ? $"{id} · nur einzeln (wird bei „Alle aktualisieren“ ausgelassen)"
+            : program.OnlyAlone ? F("{0} · nur einzeln (wird bei „Alle aktualisieren“ ausgelassen)", "{0} · only on its own (left out by “Update all”)", id)
             : id;
         return StartupPage.NameCell(program.Name, second);
     }
@@ -293,7 +301,8 @@ public sealed class SoftwareUpdatesPage : UserControl, IPage
     {
         var tile = new StatTile(state.Tool == UpdateTool.AppStore ? "store" : "terminal", Texts.Of(state.Tool), compact: true)
         {
-            Value = !state.IsAvailable ? state.IsOptional ? "Nicht installiert" : "Nicht verfügbar" : state.Failed ? "Fehler" : "Bereit",
+            Value = !state.IsAvailable ? state.IsOptional ? T("Nicht installiert", "Not installed") : T("Nicht verfügbar", "Not available")
+                : state.Failed ? T("Fehler", "Error") : T("Bereit", "Ready"),
         };
         if (state.IsAvailable && !state.Failed)
         {

@@ -19,13 +19,15 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class HistoryPage : UserControl, IPage
 {
-    public const string Heading = "Verlauf";
+    public static string Heading => T("Verlauf", "History");
 
-    public const string Intro = "Jeder Lauf – jede Reinigung und jede Änderung – mit seinen Elementen und seinem Protokoll; was in der Sicherung liegt, holst du hier zurück.";
+    public static string Intro => T("Jeder Lauf – jede Reinigung und jede Änderung – mit seinen Elementen und seinem Protokoll; was in der Sicherung liegt, holst du hier zurück.",
+        "Every run – every cleaning and every change – with its items and its log; whatever is in the backup, you get back here.");
 
-    public const string EmptyText = "Noch kein Lauf. Sobald ThixCleaner etwas entfernt oder ändert, steht es hier – mit allem, was du zurückholen kannst.";
+    public static string EmptyText => T("Noch kein Lauf. Sobald ThixCleaner etwas entfernt oder ändert, steht es hier – mit allem, was du zurückholen kannst.",
+        "No run yet. As soon as ThixCleaner removes or changes something, it shows up here – with everything you can get back.");
 
-    public const string NothingFoundText = "Kein Lauf passt zur Suche oder zu den Filtern.";
+    public static string NothingFoundText => T("Kein Lauf passt zur Suche oder zu den Filtern.", "No run matches the search or the filters.");
 
     /// <summary>The states of the filter "Sicherung" after "Jede Sicherung", in this order.</summary>
     public static readonly IReadOnlyList<BackupState> BackupFilterStates =
@@ -42,11 +44,11 @@ public sealed class HistoryPage : UserControl, IPage
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
     private readonly TextBlock _count = new();
-    private readonly StatTile _runsTile = new("restore", "Läufe auf diesem Gerät", compact: true);
-    private readonly StatTile _removedTile = new("broom", "Bereinigt", compact: true);
-    private readonly StatTile _backupTile = new("archive", "In der Sicherung", compact: true);
-    private readonly Button _openButton = PageLayout.Button("eye", "Öffnen");
-    private readonly Button _revertButton = PageLayout.Button("restore", "Rückgängig machen");
+    private readonly StatTile _runsTile = new("restore", T("Läufe auf diesem Gerät", "Runs on this device"), compact: true);
+    private readonly StatTile _removedTile = new("broom", T("Bereinigt", "Cleaned"), compact: true);
+    private readonly StatTile _backupTile = new("archive", T("In der Sicherung", "In the backup"), compact: true);
+    private readonly Button _openButton = PageLayout.Button("eye", T("Öffnen", "Open"));
+    private readonly Button _revertButton = PageLayout.Button("restore", T("Rückgängig machen", "Undo"));
     private readonly Control _listView;
     private readonly RunDetailView _detail = new();
     private IReadOnlyList<string> _devices = [];
@@ -56,30 +58,30 @@ public sealed class HistoryPage : UserControl, IPage
     {
         this.Use(BackgroundProperty, "Mat.Surface");
         _kinds = [.. Enum.GetValues<RunKind>().Where(kind => kind != (Machine.IsMacOS ? RunKind.Registry : RunKind.Leftovers))];
-        _toolbar = new ListToolbar("Verlauf durchsuchen", ["Alle Arten", .. _kinds.Select(Texts.Of)]);
+        _toolbar = new ListToolbar(T("Verlauf durchsuchen", "Search history"), [T("Alle Arten", "All kinds"), .. _kinds.Select(Texts.Of)]);
         _toolbar.Search.Width = 220; // the four choices and the count fit in one line next to it
-        AutomationProperties.SetName(_toolbar.Filter!, "Art");
-        ToolTip.SetTip(_toolbar.Filter!, "Art");
-        AddFilter(_deviceFilter, "Gerät");
-        _backupFilter.ItemsSource = new[] { "Jede Sicherung" }.Concat(BackupFilterStates.Select(Texts.Of)).ToList();
+        AutomationProperties.SetName(_toolbar.Filter!, T("Art", "Kind"));
+        ToolTip.SetTip(_toolbar.Filter!, T("Art", "Kind"));
+        AddFilter(_deviceFilter, T("Gerät", "Device"));
+        _backupFilter.ItemsSource = new[] { T("Jede Sicherung", "Any backup") }.Concat(BackupFilterStates.Select(Texts.Of)).ToList();
         _backupFilter.SelectedIndex = 0;
-        AddFilter(_backupFilter, "Sicherung");
+        AddFilter(_backupFilter, T("Sicherung", "Backup"));
         _sort.ItemsSource = Sorts.Select(Texts.Of).ToList();
         _sort.SelectedIndex = 0;
-        AddFilter(_sort, "Sortierung");
+        AddFilter(_sort, T("Sortierung", "Sort order"));
         _toolbar.Changed += (_, _) => Show();
 
         _table = new DataTable(
         [
-            new TableColumn("Datum", new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(Ui.FormatDateTime(Run(row).StartedAt))),
-            new TableColumn("Art", new GridLength(1.2, GridUnitType.Star), row => TableCells.TwoLines(Texts.Of(Run(row).Kind), "", Texts.IconOf(Run(row).Kind))),
-            new TableColumn("Profil / Auslöser", new GridLength(1.5, GridUnitType.Star), row => TableCells.Pair(
+            new TableColumn(T("Datum", "Date"), new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(Ui.FormatDateTime(Run(row).StartedAt))),
+            new TableColumn(T("Art", "Kind"), new GridLength(1.2, GridUnitType.Star), row => TableCells.TwoLines(Texts.Of(Run(row).Kind), "", Texts.IconOf(Run(row).Kind))),
+            new TableColumn(T("Profil / Auslöser", "Profile / trigger"), new GridLength(1.5, GridUnitType.Star), row => TableCells.Pair(
                 Run(row).ProfileName.Length > 0 ? Run(row).ProfileName : "–", Texts.Of(Run(row).Trigger))),
-            new TableColumn("Elemente", new GridLength(0.8, GridUnitType.Star), row => TableCells.Text(Ui.FormatCount(Run(row).ItemCount)), HorizontalAlignment.Right),
-            new TableColumn("Bereinigt", new GridLength(0.9, GridUnitType.Star), row => TableCells.Text(Texts.RemovedOf(Run(row))), HorizontalAlignment.Right),
-            new TableColumn("Sicherung", new GridLength(1.7, GridUnitType.Star), row => BackupCell(Run(row))),
-            new TableColumn("Gerät", new GridLength(1.4, GridUnitType.Star), row => DeviceCell(Run(row))),
-        ], "Läufe")
+            new TableColumn(T("Elemente", "Items"), new GridLength(0.8, GridUnitType.Star), row => TableCells.Text(Ui.FormatCount(Run(row).ItemCount)), HorizontalAlignment.Right),
+            new TableColumn(T("Bereinigt", "Cleaned"), new GridLength(0.9, GridUnitType.Star), row => TableCells.Text(Texts.RemovedOf(Run(row))), HorizontalAlignment.Right),
+            new TableColumn(T("Sicherung", "Backup"), new GridLength(1.7, GridUnitType.Star), row => BackupCell(Run(row))),
+            new TableColumn(T("Gerät", "Device"), new GridLength(1.4, GridUnitType.Star), row => DeviceCell(Run(row))),
+        ], T("Läufe", "Runs"))
         {
             KeyOf = row => Run(row).Id,
             EmptyText = EmptyText,
@@ -209,7 +211,7 @@ public sealed class HistoryPage : UserControl, IPage
     {
         if (HistoryService.Get(runId) is not { } run)
         {
-            _message.Show("Diesen Lauf gibt es nicht mehr.", InfoSeverity.Warning);
+            _message.Show(T("Diesen Lauf gibt es nicht mehr.", "This run no longer exists."), InfoSeverity.Warning);
             Load();
             return;
         }
@@ -228,7 +230,7 @@ public sealed class HistoryPage : UserControl, IPage
             var chosen = _deviceFilter.SelectedIndex >= 2 && _deviceFilter.SelectedIndex < _devices.Count ? _devices[_deviceFilter.SelectedIndex] : null;
             var keep = Math.Max(0, Math.Min(_deviceFilter.SelectedIndex, 1));
             var others = HistoryService.Devices().Where(device => !string.Equals(device, Machine.ComputerName, StringComparison.OrdinalIgnoreCase));
-            _devices = ["Alle Geräte", $"Dieses Gerät ({Machine.ComputerName})", .. others];
+            _devices = [T("Alle Geräte", "All devices"), F("Dieses Gerät ({0})", "This device ({0})", Machine.ComputerName), .. others];
             _deviceFilter.ItemsSource = _devices;
             var index = chosen is null ? -1 : _devices.ToList().FindIndex(device => string.Equals(device, chosen, StringComparison.OrdinalIgnoreCase));
             _deviceFilter.SelectedIndex = index >= 2 ? index : keep;
@@ -306,7 +308,9 @@ public sealed class HistoryPage : UserControl, IPage
         var total = HistoryService.Runs(new RunQuery { PageSize = 1 }).Total;
         _table.EmptyText = total == 0 ? EmptyText : NothingFoundText;
         _table.Items = [.. page.Runs];
-        _count.Text = page.Total == total ? Texts.Count(total, "Lauf", "Läufe") : $"{Ui.FormatCount(page.Total)} von {Texts.Count(total, "Lauf", "Läufen")}";
+        _count.Text = page.Total == total
+            ? Texts.Count(total, T("Lauf", "run"), T("Läufe", "runs"))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(page.Total), Texts.Count(total, T("Lauf", "run"), T("Läufen", "runs")));
         UpdateActions();
     }
 
@@ -314,13 +318,13 @@ public sealed class HistoryPage : UserControl, IPage
     {
         var totals = HistoryService.Totals();
         _runsTile.Value = Ui.FormatCount(totals.RunCount);
-        _runsTile.Detail = totals.LastRun is { } last ? $"Zuletzt: {Ui.FormatDateTime(last)}" : "Noch kein Lauf";
+        _runsTile.Detail = totals.LastRun is { } last ? F("Zuletzt: {0}", "Last: {0}", Ui.FormatDateTime(last)) : T("Noch kein Lauf", "No run yet");
         _removedTile.Value = Ui.FormatSize(totals.RemovedBytes);
-        _removedTile.Detail = "von allen Läufen zusammen";
+        _removedTile.Detail = T("von allen Läufen zusammen", "by all runs together");
         _backupTile.Value = Ui.FormatSize(totals.BackupBytes);
         _backupTile.Detail = totals.RevertibleRuns == 0
-            ? "Nichts zum Zurückholen"
-            : Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen") + Texts.NextExpiry(totals);
+            ? T("Nichts zum Zurückholen", "Nothing to get back")
+            : Texts.Count(totals.RevertibleRuns, T("Sicherung", "backup"), T("Sicherungen", "backups")) + Texts.NextExpiry(totals);
     }
 
     private CleanRun? Selected() => _table.SelectedItem as CleanRun;
@@ -348,7 +352,7 @@ public sealed class HistoryPage : UserControl, IPage
 
     private static StackPanel BackupCell(CleanRun run)
     {
-        var (word, color) = run.IsRemote ? ("Auf dem anderen Gerät", "Mat.TextFaint") : (Texts.Of(run.BackupState), Texts.ColorOf(run.BackupState));
+        var (word, color) = run.IsRemote ? (T("Auf dem anderen Gerät", "On the other device"), "Mat.TextFaint") : (Texts.Of(run.BackupState), Texts.ColorOf(run.BackupState));
         return TableCells.Pair(new StatePill().Show(word, color), Texts.BackupDetailOf(run), indent: 17);
     }
 

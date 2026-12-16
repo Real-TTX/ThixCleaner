@@ -17,7 +17,7 @@ public static class HistoryService
         if (query.Search.Trim() is { Length: > 0 } search)
         {
             runs = runs.Where(run => Contains(run.ProfileName, search) || Contains(run.Summary, search) || Contains(run.DeviceName, search)
-                                     || Contains(BackupService.KindText(run.Kind), search));
+                                     || Contains(BackupService.KindWord(run.Kind), search));
         }
 
         if (query.Kind is { } kind)

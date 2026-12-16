@@ -38,10 +38,12 @@ public partial class SettingsPage : UserControl
     {
         InitializeComponent();
         // the place of the running program's icon (never both systems' words at once)
-        AutostartRow.Description = $"Mit „Anwendung ins Tray minimieren“ startet ThixCleaner unsichtbar {Ui.TrayPlace} – so laufen Zeitpläne und die Hinweise der intelligenten Reinigung; sonst mit seinem Fenster.";
+        AutostartRow.Description = F("Mit „Anwendung ins Tray minimieren“ startet ThixCleaner unsichtbar {0} – so laufen Zeitpläne und die Hinweise der intelligenten Reinigung; sonst mit seinem Fenster.",
+            "With “Minimize to tray”, ThixCleaner starts hidden {0} – so schedules and the notes of smart cleaning run; otherwise with its window.", Ui.TrayPlace);
         TrayRow.Description = TrayBehavior.Description;
-        PolicyText.Text =$"Administratoren können ThixCleaner per Richtlinie einschränken ({string.Join(", ", AccessPolicy.Names)}) – unter Windows in " +
-                          $"{AccessPolicy.WindowsPolicyKey}, unter macOS per Konfigurationsprofil {AccessPolicy.MacPolicyDomain}.";
+        PolicyText.Text = F("Administratoren können ThixCleaner per Richtlinie einschränken ({0}) – unter Windows in {1}, unter macOS per Konfigurationsprofil {2}.",
+            "Administrators can restrict ThixCleaner by policy ({0}) – on Windows in {1}, on macOS with the configuration profile {2}.",
+            string.Join(", ", AccessPolicy.Names), AccessPolicy.WindowsPolicyKey, AccessPolicy.MacPolicyDomain);
 
         AutostartSwitch.IsCheckedChanged += (_, _) => Apply(() =>
         {
@@ -139,8 +141,8 @@ public partial class SettingsPage : UserControl
             ChannelText.Text = AppInfo.Channel switch
             {
                 "release" => "Release",
-                "nightly" => "Nightly (Vorabversion)",
-                _ => "Lokaler Build – keine Updates",
+                "nightly" => T("Nightly (Vorabversion)", "Nightly (pre-release)"),
+                _ => T("Lokaler Build – keine Updates", "Local build – no updates"),
             };
             LastCheckText.Text = UpdateService.LastCheck is { } last ? Ui.FormatDateTime(last) : "–";
             CheckUpdateButton.IsEnabled = UpdateService.CanUpdate;
@@ -165,7 +167,8 @@ public partial class SettingsPage : UserControl
         CloudLogin.IsEnabled = !AccessPolicy.IsCloudDisabled;
         if (AccessPolicy.IsCloudDisabled)
         {
-            CloudMessage.Show("Von deiner Organisation festgelegt: die Cloud-Synchronisierung ist ausgeschaltet (Richtlinie DisableCloud).", InfoSeverity.Warning);
+            CloudMessage.Show(T("Von deiner Organisation festgelegt: die Cloud-Synchronisierung ist ausgeschaltet (Richtlinie DisableCloud).",
+                "Set by your organization: cloud sync is turned off (policy DisableCloud)."), InfoSeverity.Warning);
         }
         else if (status.State == CloudState.SignedOut)
         {
@@ -259,7 +262,7 @@ public partial class SettingsPage : UserControl
             if (await SyncService.ConnectInBrowserAsync(ServerUrlBox.Text ?? "", DeviceNameBox.Text ?? "", start => Ui.Post(() => ShowBrowserCode(start)),
                     Ui.OpenExternal, _browserSignIn.Token))
             {
-                CloudMessage.Show("Verbunden. Deine Profile, Ausnahmen und der Verlauf werden jetzt mit der Cloud abgeglichen.", InfoSeverity.Success);
+                CloudMessage.Show(ConnectedText, InfoSeverity.Success);
             }
         }
         catch (BusinessException exception)
@@ -335,7 +338,7 @@ public partial class SettingsPage : UserControl
             FormErrors.ShowError(this, null, "");
             await SyncService.ConnectAsync(ServerUrlBox.Text ?? "", UserNameBox.Text ?? "", PasswordBox.Text ?? "", DeviceNameBox.Text ?? "");
             PasswordBox.Text = "";
-            CloudMessage.Show("Verbunden. Deine Profile, Ausnahmen und der Verlauf werden jetzt mit der Cloud abgeglichen.", InfoSeverity.Success);
+            CloudMessage.Show(ConnectedText, InfoSeverity.Success);
         }
         catch (BusinessException exception)
         {
@@ -351,21 +354,26 @@ public partial class SettingsPage : UserControl
         }
     }
 
+    /// <summary>What a sign-in that worked says (both ways).</summary>
+    private static string ConnectedText => T("Verbunden. Deine Profile, Ausnahmen und der Verlauf werden jetzt mit der Cloud abgeglichen.",
+        "Connected. Your profiles, exclusions and history are now synced with the cloud.");
+
     private void OnSyncNowClick(object? sender, RoutedEventArgs e) => SyncService.Kick();
 
     private void OnOpenCloudClick(object? sender, RoutedEventArgs e) => Ui.OpenExternal(SettingsService.Get().Cloud.ServerUrl);
 
     private async void OnDisconnectClick(object? sender, RoutedEventArgs e)
     {
-        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), "Von der Cloud abmelden?",
-                "Dieser Computer wird aus deinem Cloud-Konto entfernt und gleicht nicht mehr ab. Deine Daten auf diesem Computer bleiben erhalten.",
-                "Abmelden", isDestructive: true))
+        if (!await ConfirmDialog.AskAsync(Ui.WindowOf(this), T("Von der Cloud abmelden?", "Sign out of the cloud?"),
+                T("Dieser Computer wird aus deinem Cloud-Konto entfernt und gleicht nicht mehr ab. Deine Daten auf diesem Computer bleiben erhalten.",
+                    "This computer is removed from your cloud account and no longer syncs. Your data on this computer is kept."),
+                T("Abmelden", "Sign out"), isDestructive: true))
         {
             return;
         }
 
         await SyncService.DisconnectAsync();
-        CloudMessage.Show("Abgemeldet.", InfoSeverity.Info);
+        CloudMessage.Show(T("Abgemeldet.", "Signed out."), InfoSeverity.Info);
         LoadCloud();
     }
 
@@ -415,7 +423,7 @@ public partial class SettingsPage : UserControl
                 Log.Error("Installing the update failed", exception);
             }
 
-            UpdateMessage.Show($"Das Update ist fehlgeschlagen: {exception.Message}", InfoSeverity.Error);
+            UpdateMessage.Show(F("Das Update ist fehlgeschlagen: {0}", "The update failed: {0}", exception.Message), InfoSeverity.Error);
             InstallUpdateButton.IsEnabled = true;
             CheckUpdateButton.IsEnabled = UpdateService.CanUpdate;
             UpdateProgress.IsVisible = false;

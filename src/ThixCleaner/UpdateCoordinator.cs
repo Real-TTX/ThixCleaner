@@ -54,7 +54,8 @@ internal static class UpdateCoordinator
         // the restart would cut a run in the middle (and an elevated part of it would never reach the journal)
         if (BackupService.HasActiveRuns)
         {
-            throw new Core.Models.BusinessException("Gerade läuft eine Reinigung oder Änderung – das Update lässt sich installieren, sobald sie fertig ist.");
+            throw new Core.Models.BusinessException(T("Gerade läuft eine Reinigung oder Änderung – das Update lässt sich installieren, sobald sie fertig ist.",
+                "A cleaning or change is running right now – the update can be installed as soon as it’s done."));
         }
 
         await UpdateService.DownloadAndStartInstallerAsync(manifest, progress, showWindowAfter: showWindow || App.Instance.IsMainWindowShown);
@@ -72,8 +73,9 @@ internal static class UpdateCoordinator
         }
 
         _notifiedFailedBuild = manifest.BuildNumber;
-        App.Instance.Notify("Update nicht installiert",
-            $"ThixCleaner {manifest.Version} ließ sich nicht installieren (Details in update.log). Einstellungen › Updates › „Update installieren“ versucht es erneut.",
+        App.Instance.Notify(T("Update nicht installiert", "Update not installed"),
+            F("ThixCleaner {0} ließ sich nicht installieren (Details in update.log). Einstellungen › Updates › „Update installieren“ versucht es erneut.",
+                "ThixCleaner {0} could not be installed (details in update.log). Settings › Updates › “Install update” tries again.", manifest.Version),
             isWarning: true);
     }
 

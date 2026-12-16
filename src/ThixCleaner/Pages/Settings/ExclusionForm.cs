@@ -25,11 +25,11 @@ public sealed class ExclusionForm : UserControl
     private readonly InfoBar _message = new();
     private readonly ComboBox _kind = new() { MinWidth = 200 };
     private readonly TextBox _value = FormFields.TextBox(mono: true);
-    private readonly Button _browse = PageLayout.Button("folder-open", "Wählen…");
+    private readonly Button _browse = PageLayout.Button("folder-open", T("Wählen…", "Choose…"));
     private readonly MatFormField _valueField;
-    private readonly TextBox _note = FormFields.TextBox("z. B. Arbeitsordner – nie anfassen");
+    private readonly TextBox _note = FormFields.TextBox(T("z. B. Arbeitsordner – nie anfassen", "e.g. Work folder – never touch"));
     private readonly StackPanel _fields;
-    private readonly Button _saveButton = PageLayout.Primary("save", "Speichern");
+    private readonly Button _saveButton = PageLayout.Primary("save", T("Speichern", "Save"));
     private readonly Button _backButton = PageLayout.Back();
     private readonly Button _deleteButton = PageLayout.Delete();
     private ExclusionRule? _rule;
@@ -40,9 +40,9 @@ public sealed class ExclusionForm : UserControl
         Choose = ChooseAsync;
         _kind.ItemsSource = Kinds.Select(Texts.Of).ToList();
         _kind.SelectionChanged += (_, _) => ShowKind();
-        AutomationProperties.SetName(_kind, "Art");
-        AutomationProperties.SetName(_value, "Ausnahme");
-        AutomationProperties.SetName(_note, "Notiz");
+        AutomationProperties.SetName(_kind, T("Art", "Kind"));
+        AutomationProperties.SetName(_value, T("Ausnahme", "Exclusion"));
+        AutomationProperties.SetName(_note, T("Notiz", "Note"));
         _browse.Click += async (_, _) =>
         {
             if (await Choose(SelectedKind) is { Length: > 0 } chosen)
@@ -55,11 +55,11 @@ public sealed class ExclusionForm : UserControl
         valueLine.Children.Add(_value);
         Grid.SetColumn(_browse, 1);
         valueLine.Children.Add(_browse);
-        _valueField = FormFields.Field("Ausnahme", valueLine, nameof(ExclusionInput.Value));
+        _valueField = FormFields.Field(T("Ausnahme", "Exclusion"), valueLine, nameof(ExclusionInput.Value));
         _fields = FormFields.Column(
-            FormFields.Field("Art", _kind, nameof(ExclusionInput.Kind)),
+            FormFields.Field(T("Art", "Kind"), _kind, nameof(ExclusionInput.Kind)),
             _valueField,
-            FormFields.Field("Notiz", _note, nameof(ExclusionInput.Note), "Warum es die Ausnahme gibt – nur für dich."));
+            FormFields.Field(T("Notiz", "Note"), _note, nameof(ExclusionInput.Note), T("Warum es die Ausnahme gibt – nur für dich.", "Why the exclusion exists – just for you.")));
         _fields.Margin = new Thickness(0, 6, 0, 0);
 
         _saveButton.IsDefault = true;
@@ -112,10 +112,10 @@ public sealed class ExclusionForm : UserControl
         _message.Hide();
         FormErrors.ShowError(this, null, "");
         var editable = AccessGuard.CanEditConfiguration;
-        _title.Text = rule is null ? "Neue Ausnahme" : $"Ausnahme „{rule.Value}“";
+        _title.Text = rule is null ? T("Neue Ausnahme", "New exclusion") : F("Ausnahme „{0}“", "Exclusion “{0}”", rule.Value);
         _subtitle.Text = rule is null
-            ? "Was hier steht, entfernt ThixCleaner nie – in keiner Reinigung, auf keinem deiner Geräte."
-            : $"{Texts.Of(rule.Kind)} · geändert {SettingsParts.Changed(rule.UpdateDate)}";
+            ? T("Was hier steht, entfernt ThixCleaner nie – in keiner Reinigung, auf keinem deiner Geräte.", "ThixCleaner never removes what is listed here – in no cleaning, on none of your devices.")
+            : F("{0} · geändert {1}", "{0} · changed {1}", Texts.Of(rule.Kind), SettingsParts.Changed(rule.UpdateDate));
         _kind.SelectedIndex = Kinds.ToList().IndexOf(rule?.Kind ?? ExclusionKind.Folder);
         _value.Text = rule?.Value ?? "";
         _note.Text = rule?.Note ?? "";
@@ -144,7 +144,7 @@ public sealed class ExclusionForm : UserControl
         try
         {
             var saved = _rule is { } rule ? ExclusionService.Update(rule.Id, Read()) : ExclusionService.Create(Read());
-            Closed?.Invoke(this, $"Die Ausnahme „{saved.Value}“ ist gespeichert.");
+            Closed?.Invoke(this, F("Die Ausnahme „{0}“ ist gespeichert.", "The exclusion “{0}” is saved.", saved.Value));
             return true;
         }
         catch (BusinessException exception)
@@ -161,8 +161,9 @@ public sealed class ExclusionForm : UserControl
             return;
         }
 
-        if (!await Confirm(new Confirmation("Ausnahme löschen?",
-                $"„{rule.Value}“ ist dann auf allen deinen Geräten keine Ausnahme mehr – künftige Reinigungen dürfen es wieder entfernen.", "Löschen",
+        if (!await Confirm(new Confirmation(T("Ausnahme löschen?", "Delete exclusion?"),
+                F("„{0}“ ist dann auf allen deinen Geräten keine Ausnahme mehr – künftige Reinigungen dürfen es wieder entfernen.",
+                    "“{0}” is then no longer an exclusion on any of your devices – future cleanings may remove it again.", rule.Value), T("Löschen", "Delete"),
                 IsDestructive: true)))
         {
             return;
@@ -171,7 +172,7 @@ public sealed class ExclusionForm : UserControl
         try
         {
             ExclusionService.Delete(rule.Id);
-            Closed?.Invoke(this, $"Die Ausnahme „{rule.Value}“ ist gelöscht.");
+            Closed?.Invoke(this, F("Die Ausnahme „{0}“ ist gelöscht.", "The exclusion “{0}” is deleted.", rule.Value));
         }
         catch (BusinessException exception)
         {
@@ -186,10 +187,11 @@ public sealed class ExclusionForm : UserControl
         _browse.IsVisible = kind != ExclusionKind.Pattern;
         (_valueField.Label, _valueField.Hint, _value.Watermark) = kind switch
         {
-            ExclusionKind.Folder => ("Ordner", "Der Ordner mit allem, was darin liegt.", windows ? @"C:\Users\Anna\Projekte" : "/Users/anna/Projekte"),
-            ExclusionKind.File => ("Datei", "Genau diese eine Datei.", windows ? @"C:\Users\Anna\Downloads\Wichtig.pdf" : "/Users/anna/Downloads/Wichtig.pdf"),
-            _ => ("Muster", "Ein Muster ohne Trennzeichen passt auf jeden Namen im Pfad („*.kdbx“), eins mit Trennzeichen auf den ganzen Pfad. „;“ trennt mehrere.",
-                windows ? @"*.kdbx oder *\Projekte\*" : "*.kdbx oder */Projekte/*"),
+            ExclusionKind.Folder => (T("Ordner", "Folder"), T("Der Ordner mit allem, was darin liegt.", "The folder with everything in it."), windows ? @"C:\Users\Anna\Projekte" : "/Users/anna/Projekte"),
+            ExclusionKind.File => (T("Datei", "File"), T("Genau diese eine Datei.", "Exactly this one file."), windows ? @"C:\Users\Anna\Downloads\Wichtig.pdf" : "/Users/anna/Downloads/Wichtig.pdf"),
+            _ => (T("Muster", "Pattern"), T("Ein Muster ohne Trennzeichen passt auf jeden Namen im Pfad („*.kdbx“), eins mit Trennzeichen auf den ganzen Pfad. „;“ trennt mehrere.",
+                    "A pattern without a separator matches any name in the path (“*.kdbx”), one with a separator the whole path. “;” separates several."),
+                windows ? T(@"*.kdbx oder *\Projekte\*", @"*.kdbx or *\Projekte\*") : T("*.kdbx oder */Projekte/*", "*.kdbx or */Projekte/*")),
         };
     }
 
@@ -202,11 +204,11 @@ public sealed class ExclusionForm : UserControl
 
         if (kind == ExclusionKind.Folder)
         {
-            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Ordner ausnehmen", AllowMultiple = false });
+            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Ordner ausnehmen", "Exclude folder"), AllowMultiple = false });
             return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
         }
 
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Datei ausnehmen", AllowMultiple = false });
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = T("Datei ausnehmen", "Exclude file"), AllowMultiple = false });
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 }

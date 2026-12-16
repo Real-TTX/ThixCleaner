@@ -232,9 +232,10 @@ public static class RegistrySnapshots
         var missing = registry.ValueNames(normalized).FirstOrDefault(name => !values.Any(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
         if (missing is not null)
         {
-            throw new IncompleteSnapshotException(
-                $"Der Wert „{(missing.Length == 0 ? "(Standard)" : missing)}“ in {normalized} lässt sich nicht lesen und damit nicht sichern – ohne vollständige " +
-                "Sicherung wird der Schlüssel nicht entfernt.");
+            throw new IncompleteSnapshotException(F(
+                "Der Wert „{0}“ in {1} lässt sich nicht lesen und damit nicht sichern – ohne vollständige Sicherung wird der Schlüssel nicht entfernt.",
+                "The value “{0}” in {1} cannot be read and so cannot be backed up – without a complete backup the key is not removed.",
+                missing.Length == 0 ? T("(Standard)", "(Default)") : missing, normalized));
         }
 
         return new RegistryKeySnapshot
@@ -271,7 +272,8 @@ public static class RegistrySnapshots
 
     /// <summary>Why a value that cannot be read is left as it is.</summary>
     public static string UnreadableReason(string name) =>
-        $"Der Wert „{(name.Length == 0 ? "(Standard)" : name)}“ ist da, lässt sich aber nicht lesen und damit nicht sichern – er bleibt, wie er ist.";
+        F("Der Wert „{0}“ ist da, lässt sich aber nicht lesen und damit nicht sichern – er bleibt, wie er ist.",
+            "The value “{0}” is there but cannot be read and so cannot be backed up – it stays as it is.", name.Length == 0 ? T("(Standard)", "(Default)") : name);
 
     /// <summary>Whether two values hold the same data (record equality compares the arrays by reference, so not with ==).</summary>
     public static bool SameData(RegistryValue? first, RegistryValue? second)

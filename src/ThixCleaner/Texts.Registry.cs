@@ -8,25 +8,25 @@ internal static partial class Texts
     /// <summary>One problem of the kind ("Ungültiger Programmpfad").</summary>
     public static string Of(RegistryIssueType type) => type switch
     {
-        RegistryIssueType.MissingSharedDll => "Fehlende gemeinsame DLL",
-        RegistryIssueType.InvalidAppPath => "Ungültiger Programmpfad",
-        RegistryIssueType.ObsoleteUninstallEntry => "Veralteter Deinstallationseintrag",
-        RegistryIssueType.InvalidStartupEntry => "Ungültiger Autostart-Eintrag",
-        RegistryIssueType.MuiCacheEntry => "MUI-Cache eines fehlenden Programms",
-        RegistryIssueType.UnusedFileExtension => "Ungenutzte Dateiendung",
-        _ => "Defekte Verknüpfung",
+        RegistryIssueType.MissingSharedDll => T("Fehlende gemeinsame DLL", "Missing shared DLL"),
+        RegistryIssueType.InvalidAppPath => T("Ungültiger Programmpfad", "Invalid program path"),
+        RegistryIssueType.ObsoleteUninstallEntry => T("Veralteter Deinstallationseintrag", "Obsolete uninstall entry"),
+        RegistryIssueType.InvalidStartupEntry => T("Ungültiger Autostart-Eintrag", "Invalid startup entry"),
+        RegistryIssueType.MuiCacheEntry => T("MUI-Cache eines fehlenden Programms", "MUI cache of a missing program"),
+        RegistryIssueType.UnusedFileExtension => T("Ungenutzte Dateiendung", "Unused file extension"),
+        _ => T("Defekte Verknüpfung", "Broken shortcut"),
     };
 
     /// <summary>The heading of the kind's group in the table ("Ungültige Programmpfade").</summary>
     public static string PluralOf(RegistryIssueType type) => type switch
     {
-        RegistryIssueType.MissingSharedDll => "Fehlende gemeinsame DLLs",
-        RegistryIssueType.InvalidAppPath => "Ungültige Programmpfade",
-        RegistryIssueType.ObsoleteUninstallEntry => "Veraltete Deinstallationseinträge",
-        RegistryIssueType.InvalidStartupEntry => "Ungültige Autostart-Einträge",
-        RegistryIssueType.MuiCacheEntry => "MUI-Cache fehlender Programme",
-        RegistryIssueType.UnusedFileExtension => "Ungenutzte Dateiendungen",
-        _ => "Defekte Verknüpfungen",
+        RegistryIssueType.MissingSharedDll => T("Fehlende gemeinsame DLLs", "Missing shared DLLs"),
+        RegistryIssueType.InvalidAppPath => T("Ungültige Programmpfade", "Invalid program paths"),
+        RegistryIssueType.ObsoleteUninstallEntry => T("Veraltete Deinstallationseinträge", "Obsolete uninstall entries"),
+        RegistryIssueType.InvalidStartupEntry => T("Ungültige Autostart-Einträge", "Invalid startup entries"),
+        RegistryIssueType.MuiCacheEntry => T("MUI-Cache fehlender Programme", "MUI cache of missing programs"),
+        RegistryIssueType.UnusedFileExtension => T("Ungenutzte Dateiendungen", "Unused file extensions"),
+        _ => T("Defekte Verknüpfungen", "Broken shortcuts"),
     };
 
     /// <summary>The icon of the kind (MatDesktop's sprite).</summary>
@@ -58,15 +58,15 @@ internal static partial class Texts
     /// <summary>What the folder holds, in a few words ("Einstellungen", "Zwischenspeicher" …).</summary>
     public static string ExplainOf(LeftoverArea area) => area switch
     {
-        LeftoverArea.ApplicationSupport => "Daten der App",
-        LeftoverArea.Caches => "Zwischenspeicher",
-        LeftoverArea.Preferences => "Einstellungen",
-        LeftoverArea.Containers => "Sandbox der App",
-        LeftoverArea.SavedApplicationState => "Fensterzustand",
-        LeftoverArea.HttpStorages => "Cookies und Webdaten",
-        LeftoverArea.WebKit => "Webinhalte",
-        LeftoverArea.Logs => "Protokolle",
-        _ => "Startet bei der Anmeldung",
+        LeftoverArea.ApplicationSupport => T("Daten der App", "App data"),
+        LeftoverArea.Caches => T("Zwischenspeicher", "Cache"),
+        LeftoverArea.Preferences => T("Einstellungen", "Settings"),
+        LeftoverArea.Containers => T("Sandbox der App", "App sandbox"),
+        LeftoverArea.SavedApplicationState => T("Fensterzustand", "Window state"),
+        LeftoverArea.HttpStorages => T("Cookies und Webdaten", "Cookies and web data"),
+        LeftoverArea.WebKit => T("Webinhalte", "Web content"),
+        LeftoverArea.Logs => T("Protokolle", "Logs"),
+        _ => T("Startet bei der Anmeldung", "Starts at sign-in"),
     };
 
     public static string IconOf(LeftoverArea area) => area switch
@@ -82,5 +82,5 @@ internal static partial class Texts
     };
 
     /// <summary>"1 Problem", "27 Probleme".</summary>
-    public static string Problems(int count) => Count(count, "Problem", "Probleme");
+    public static string Problems(int count) => Count(count, T("Problem", "problem"), T("Probleme", "problems"));
 }

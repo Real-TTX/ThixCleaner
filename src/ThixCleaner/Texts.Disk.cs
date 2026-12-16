@@ -7,14 +7,14 @@ internal static partial class Texts
 {
     public static string Of(FileCategory category) => category switch
     {
-        FileCategory.Pictures => "Bilder",
-        FileCategory.Music => "Musik",
-        FileCategory.Videos => "Videos",
-        FileCategory.Documents => "Dokumente",
-        FileCategory.Archives => "Archive",
-        FileCategory.Installers => "Installationsdateien",
-        FileCategory.Programs => "Programme",
-        _ => "Sonstige",
+        FileCategory.Pictures => T("Bilder", "Pictures"),
+        FileCategory.Music => T("Musik", "Music"),
+        FileCategory.Videos => T("Videos", "Videos"),
+        FileCategory.Documents => T("Dokumente", "Documents"),
+        FileCategory.Archives => T("Archive", "Archives"),
+        FileCategory.Installers => T("Installationsdateien", "Installers"),
+        FileCategory.Programs => T("Programme", "Programs"),
+        _ => T("Sonstige", "Other"),
     };
 
     /// <summary>The icon of a category (MatDesktop's sprite).</summary>
@@ -45,14 +45,14 @@ internal static partial class Texts
 
     /// <summary>"15,2 %", "7,0 %", "0,3 %" – one decimal, so a column of shares lines up.</summary>
     public static string Share(long part, long whole) =>
-        whole <= 0 ? "–" : (100.0 * part / whole).ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("de-DE")) + " %";
+        whole <= 0 ? "–" : F("{0:0.0} %", "{0:0.0}%", 100.0 * part / whole);
 
     public static string Of(DuplicateCriteria criterion) => criterion switch
     {
-        DuplicateCriteria.Name => "Name",
-        DuplicateCriteria.Size => "Größe",
-        DuplicateCriteria.Date => "Änderungsdatum",
-        DuplicateCriteria.Content => "Inhalt",
+        DuplicateCriteria.Name => T("Name", "Name"),
+        DuplicateCriteria.Size => T("Größe", "Size"),
+        DuplicateCriteria.Date => T("Änderungsdatum", "Date modified"),
+        DuplicateCriteria.Content => T("Inhalt", "Content"),
         _ => "",
     };
 
@@ -67,32 +67,32 @@ internal static partial class Texts
         {
             0 => "–",
             1 => words[0],
-            _ => $"{string.Join(", ", words.Take(words.Count - 1))} und {words[^1]}",
+            _ => F("{0} und {1}", "{0} and {1}", string.Join(", ", words.Take(words.Count - 1)), words[^1]),
         };
     }
 
     public static string Of(DuplicateKeep keep) => keep switch
     {
-        DuplicateKeep.Newest => "Alle außer der neuesten",
-        DuplicateKeep.Oldest => "Alle außer der ältesten",
-        _ => "Alle außer im ersten Ordner",
+        DuplicateKeep.Newest => T("Alle außer der neuesten", "All except the newest"),
+        DuplicateKeep.Oldest => T("Alle außer der ältesten", "All except the oldest"),
+        _ => T("Alle außer im ersten Ordner", "All except in the first folder"),
     };
 
     /// <summary>What a removal did: "3 Dateien entfernt · 4,20 GB · in der Sicherung bis 7.12." (+ what was skipped).</summary>
     public static string DiskRemovalLine(FileRemovalResult result)
     {
-        var parts = new List<string> { $"{Count(result.Removed, "Element", "Elemente")} entfernt" };
+        var parts = new List<string> { F("{0} entfernt", "{0} removed", Count(result.Removed, T("Element", "item"), T("Elemente", "items"))) };
         if (result.RemovedBytes > 0)
         {
             parts.Add(Ui.FormatSize(result.RemovedBytes));
         }
 
         parts.Add(result.Run.BackupExpiresAt is { } expiry && result.Run.BackedUpBytes > 0
-            ? $"in der Sicherung bis {Until(expiry)}"
-            : "ohne Sicherung");
+            ? F("in der Sicherung bis {0}", "in the backup until {0}", Until(expiry))
+            : T("ohne Sicherung", "without backup"));
         if (result.Skipped > 0)
         {
-            parts.Add($"{Count(result.Skipped, "Element", "Elemente")} übersprungen");
+            parts.Add(F("{0} übersprungen", "{0} skipped", Count(result.Skipped, T("Element", "item"), T("Elemente", "items"))));
         }
 
         return string.Join(" · ", parts);
@@ -103,19 +103,21 @@ internal static partial class Texts
     {
         if (plan.IsFinal)
         {
-            return "Endgültig: nichts davon kommt in die Sicherung (Einstellung „Nichts sichern“).";
+            return T("Endgültig: nichts davon kommt in die Sicherung (Einstellung „Nichts sichern“).",
+                "Permanent: none of it goes into the backup (setting “Back up nothing”).");
         }
 
         var days = Core.Business.SettingsService.Get().BackupRetentionDays;
-        var line = $"{Ui.FormatSize(plan.BackupBytes)} kommen zuerst in die Sicherung und lassen sich {days} Tage lang zurückholen (Verlauf).";
+        var line = F("{0} kommen zuerst in die Sicherung und lassen sich {1} Tage lang zurückholen (Verlauf).",
+            "{0} go into the backup first and can be brought back for {1} days (History).", Ui.FormatSize(plan.BackupBytes), days);
         if (plan.DirectBytes > 0)
         {
-            line += $" {Ui.FormatSize(plan.DirectBytes)} werden ohne Sicherung entfernt.";
+            line += F(" {0} werden ohne Sicherung entfernt.", " {0} are removed without a backup.", Ui.FormatSize(plan.DirectBytes));
         }
 
         if (plan.ReleasedBytes > 0)
         {
-            line += $" Dafür werden {Ui.FormatSize(plan.ReleasedBytes)} älterer Sicherungen freigegeben.";
+            line += F(" Dafür werden {0} älterer Sicherungen freigegeben.", " To make room, {0} of older backups are released.", Ui.FormatSize(plan.ReleasedBytes));
         }
 
         return line;

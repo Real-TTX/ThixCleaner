@@ -14,16 +14,17 @@ namespace ThixCleaner.Pages.Settings;
 /// </summary>
 public sealed class CookieForm : UserControl
 {
-    private const string DomainHint = "Eine Adresse wie https://www.example.com/login wird zu „example.com“ – mit allen Subdomains.";
+    private static string DomainHint => T("Eine Adresse wie https://www.example.com/login wird zu „example.com“ – mit allen Subdomains.",
+        "An address like https://www.example.com/login becomes “example.com” – with all subdomains.");
 
     private readonly TextBlock _title = new();
     private readonly TextBlock _subtitle = new();
     private readonly InfoBar _message = new();
     private readonly TextBox _domain = FormFields.TextBox("example.com", mono: true);
     private readonly MatFormField _domainField;
-    private readonly TextBox _note = FormFields.TextBox("z. B. Angemeldet bleiben");
+    private readonly TextBox _note = FormFields.TextBox(T("z. B. Angemeldet bleiben", "e.g. Stay signed in"));
     private readonly StackPanel _fields;
-    private readonly Button _saveButton = PageLayout.Primary("save", "Speichern");
+    private readonly Button _saveButton = PageLayout.Primary("save", T("Speichern", "Save"));
     private readonly Button _backButton = PageLayout.Back();
     private readonly Button _deleteButton = PageLayout.Delete();
     private CookieKeep? _keep;
@@ -32,10 +33,10 @@ public sealed class CookieForm : UserControl
     {
         Confirm = Confirmation.DialogFor(this);
         AutomationProperties.SetName(_domain, "Domain");
-        AutomationProperties.SetName(_note, "Notiz");
+        AutomationProperties.SetName(_note, T("Notiz", "Note"));
         _domainField = FormFields.Field("Domain", _domain, nameof(CookieKeepInput.Domain), DomainHint);
         _domain.TextChanged += (_, _) => ShowPreview();
-        _fields = FormFields.Column(_domainField, FormFields.Field("Notiz", _note, nameof(CookieKeepInput.Note), "Warum die Cookies bleiben – nur für dich."));
+        _fields = FormFields.Column(_domainField, FormFields.Field(T("Notiz", "Note"), _note, nameof(CookieKeepInput.Note), T("Warum die Cookies bleiben – nur für dich.", "Why the cookies stay – just for you.")));
         _fields.Margin = new Thickness(0, 6, 0, 0);
 
         _saveButton.IsDefault = true;
@@ -79,10 +80,11 @@ public sealed class CookieForm : UserControl
         _message.Hide();
         FormErrors.ShowError(this, null, "");
         var editable = AccessGuard.CanEditConfiguration;
-        _title.Text = keep is null ? "Cookies behalten" : $"Cookies von {keep.Domain}";
+        _title.Text = keep is null ? T("Cookies behalten", "Keep cookies") : F("Cookies von {0}", "Cookies of {0}", keep.Domain);
         _subtitle.Text = keep is null
-            ? "Die Cookies dieser Domain bleiben, wenn ThixCleaner die Cookies der Browser bereinigt – du bleibst dort angemeldet."
-            : $"Gilt auch für alle Subdomains (*.{keep.Domain}) · geändert {SettingsParts.Changed(keep.UpdateDate)}";
+            ? T("Die Cookies dieser Domain bleiben, wenn ThixCleaner die Cookies der Browser bereinigt – du bleibst dort angemeldet.",
+                "The cookies of this domain stay when ThixCleaner cleans the browsers’ cookies – you stay signed in there.")
+            : F("Gilt auch für alle Subdomains (*.{0}) · geändert {1}", "Also applies to all subdomains (*.{0}) · changed {1}", keep.Domain, SettingsParts.Changed(keep.UpdateDate));
         _domain.Text = keep?.Domain ?? "";
         _note.Text = keep?.Note ?? "";
         ShowPreview();
@@ -109,7 +111,7 @@ public sealed class CookieForm : UserControl
         try
         {
             var saved = _keep is { } keep ? CookieKeepService.Update(keep.Id, Read()) : CookieKeepService.Create(Read());
-            Closed?.Invoke(this, $"Die Cookies von {saved.Domain} bleiben.");
+            Closed?.Invoke(this, F("Die Cookies von {0} bleiben.", "The cookies of {0} stay.", saved.Domain));
             return true;
         }
         catch (BusinessException exception)
@@ -126,9 +128,10 @@ public sealed class CookieForm : UserControl
             return;
         }
 
-        if (!await Confirm(new Confirmation("Eintrag löschen?",
-                $"Die Cookies von {keep.Domain} werden dann bei der nächsten Cookie-Reinigung mit entfernt – auf allen deinen Geräten. Du musst dich dort " +
-                "danach neu anmelden.", "Löschen", IsDestructive: true)))
+        if (!await Confirm(new Confirmation(T("Eintrag löschen?", "Delete entry?"),
+                F("Die Cookies von {0} werden dann bei der nächsten Cookie-Reinigung mit entfernt – auf allen deinen Geräten. Du musst dich dort danach neu anmelden.",
+                    "The cookies of {0} are then removed at the next cookie cleaning – on all your devices. You’ll have to sign in there again afterwards.", keep.Domain),
+                T("Löschen", "Delete"), IsDestructive: true)))
         {
             return;
         }
@@ -136,7 +139,7 @@ public sealed class CookieForm : UserControl
         try
         {
             CookieKeepService.Delete(keep.Id);
-            Closed?.Invoke(this, $"{keep.Domain} ist von der Liste.");
+            Closed?.Invoke(this, F("{0} ist von der Liste.", "{0} is off the list.", keep.Domain));
         }
         catch (BusinessException exception)
         {
@@ -157,7 +160,7 @@ public sealed class CookieForm : UserControl
         try
         {
             var domain = CookieKeepService.NormalizeDomain(text);
-            _domainField.Hint = $"Gespeichert wird „{domain}“ – mit allen Subdomains (*.{domain}).";
+            _domainField.Hint = F("Gespeichert wird „{0}“ – mit allen Subdomains (*.{0}).", "Saved as “{0}” – with all subdomains (*.{0}).", domain);
         }
         catch (BusinessException)
         {

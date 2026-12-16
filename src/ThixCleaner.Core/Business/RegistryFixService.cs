@@ -30,7 +30,7 @@ public static class RegistryFixService
         AccessGuard.EnsureRegistryFixAllowed();
         if (issues.Count == 0)
         {
-            throw new BusinessException("Bitte zuerst die Probleme auswählen, die behoben werden sollen.");
+            throw new BusinessException(T("Bitte zuerst die Probleme auswählen, die behoben werden sollen.", "Please select the problems to fix first."));
         }
 
         var session = BackupService.BeginRun(new RunStart(RunKind.Registry) { Plan = plan, AllowWithoutBackup = allowWithoutBackup });
@@ -77,13 +77,14 @@ public static class RegistryFixService
             var options = new ItemOptions { CleanerId = RegistryScanService.CleanerIdOf(chosen.Type), Kind = KindOf(chosen) };
             if (chosen.Type == RegistryIssueType.ObsoleteUninstallEntry && AccessPolicy.IsUninstallDisabled)
             {
-                session.Skip(chosen.Location, "Deinstallationseinträge dürfen nicht entfernt werden – ein Administrator hat es abgeschaltet (Richtlinie DisableUninstall).", options);
+                session.Skip(chosen.Location, T("Deinstallationseinträge dürfen nicht entfernt werden – ein Administrator hat es abgeschaltet (Richtlinie DisableUninstall).",
+                    "Uninstall entries may not be removed – an administrator turned it off (policy DisableUninstall)."), options);
                 continue;
             }
 
             if (RegistryScanService.Recheck(chosen) is not { } issue)
             {
-                session.Skip(chosen.Location, "Kein Problem mehr – übersprungen.", options);
+                session.Skip(chosen.Location, T("Kein Problem mehr – übersprungen.", "No longer a problem – skipped."), options);
                 continue;
             }
 

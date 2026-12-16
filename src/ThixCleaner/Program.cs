@@ -24,6 +24,8 @@ internal static class Program
         if (job >= 0)
         {
             ProblemReports.Install(showMessageBox: false);
+            // its messages (the items of the run) follow the language of the system: the helper reads no settings, it may run as another account
+            MatDesktop.MatLanguage.Apply(null);
             return job + 2 < args.Length ? ElevationService.ExecuteJobFile(args[job + 1], args[job + 2]) : 2;
         }
 
@@ -71,6 +73,9 @@ internal static class Program
             {
                 Machine.UseDemo(demoMachine);
             }
+
+            // German or English as the window (the setting Language, else the system)
+            MatDesktop.MatLanguage.Apply(SettingsService.Get().Language);
 
             // Ctrl+C ends the run as "Abgebrochen" with what it did (exit code 3), never in the middle of a file
             using var cancel = new CancellationTokenSource();

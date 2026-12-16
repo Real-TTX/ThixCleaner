@@ -17,7 +17,16 @@ namespace ThixCleaner.Core.Business;
 /// </summary>
 public static class RevertService
 {
+    /// <summary>The German reason of an item that needs administrator rights to go back (a constant: the tests take it); <see cref="AdminNeededText"/> is what is stored.</summary>
     public const string AdminNeeded = "Administratorrechte nötig.";
+
+    private const string AdminNeededEnglish = "Administrator rights needed.";
+
+    /// <summary>The reason of an item that needs administrator rights to go back, in the language in force.</summary>
+    public static string AdminNeededText => T(AdminNeeded, AdminNeededEnglish);
+
+    /// <summary>Whether a message is <see cref="AdminNeeded"/> in either language (the helper's result, a stored item of the program in the other one).</summary>
+    public static bool IsAdminNeeded(string? message) => message is AdminNeeded or AdminNeededEnglish;
 
     private static readonly Dictionary<RunItemKind, Func<RunItem, string?>> Handlers = [];
 
@@ -69,7 +78,7 @@ public static class RevertService
         var items = HistoryService.WithCompanions(all, all.Where(item => itemIds.Contains(item.Id)).ToList());
         if (items.Count == 0)
         {
-            throw new BusinessException("Keines der ausgewählten Elemente kann wiederhergestellt werden.");
+            throw new BusinessException(T("Keines der ausgewählten Elemente kann wiederhergestellt werden.", "None of the selected items can be restored."));
         }
 
         EnsureAllowed(run, items);
@@ -82,7 +91,7 @@ public static class RevertService
         var result = await ElevationService.RunJobAsync(job, cancellationToken).ConfigureAwait(false);
         var updated = result.Completed
             ? result.Items.Where(item => items.Any(original => original.Id == item.Id)).ToList()
-            : items.Select(item => Failed(item, result.Declined ? "Administratorrechte abgelehnt." : result.Error)).ToList();
+            : items.Select(item => Failed(item, result.Declined ? T("Administratorrechte abgelehnt.", "Administrator rights declined.") : result.Error)).ToList();
         if (updated.Count > 0)
         {
             CleanerStore.SaveItems(updated);
@@ -99,17 +108,17 @@ public static class RevertService
     /// </summary>
     private static IDisposable Begin(Guid runId, out CleanRun run)
     {
-        var before = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
+        var before = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException(T("Diesen Lauf gibt es nicht mehr.", "This run no longer exists."));
         AccessGuard.EnsureBackupAvailable(before);
         if (BackupService.IsActive(before))
         {
-            throw new BusinessException("Dieser Lauf ist noch nicht fertig.");
+            throw new BusinessException(T("Dieser Lauf ist noch nicht fertig.", "This run is not finished yet."));
         }
 
         var gate = BackupService.BeginRevert(runId);
         try
         {
-            run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
+            run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException(T("Diesen Lauf gibt es nicht mehr.", "This run no longer exists."));
             AccessGuard.EnsureBackupAvailable(run);
             return gate;
         }
@@ -134,7 +143,7 @@ public static class RevertService
 
         if (itemIds is not null && chosen.Count == 0)
         {
-            throw new BusinessException("Keines der ausgewählten Elemente kann wiederhergestellt werden.");
+            throw new BusinessException(T("Keines der ausgewählten Elemente kann wiederhergestellt werden.", "None of the selected items can be restored."));
         }
 
         EnsureAllowed(run, chosen);
@@ -168,9 +177,9 @@ public static class RevertService
             {
                 // macOS: what belonged to another user, or goes into a folder the user may not write, is never moved by the user (it would come
                 // back as the user's): the elevated helper puts it back with its owner
-                outcome = !IsInBackup(item.BackupPath) ? new Outcome("Die Sicherung dieses Elements fehlt.")
+                outcome = !IsInBackup(item.BackupPath) ? new Outcome(T("Die Sicherung dieses Elements fehlt.", "The backup of this item is missing."))
                     : item.Kind == RunItemKind.DatabaseRows ? RestoreCopy(item, backupFolder)
-                    : !elevated && MacOwnership.NeedsHelper(item, backupFolder) ? new Outcome(AdminNeeded, NeedsAdmin: true)
+                    : !elevated && MacOwnership.NeedsHelper(item, backupFolder) ? new Outcome(AdminNeededText, NeedsAdmin: true)
                     : RestoreFiles(item, backupFolder, asRoot: elevated || Machine.IsElevated);
             }
             else if (RunSession.DataOf(item) is { } data)
@@ -181,7 +190,8 @@ public static class RevertService
             {
                 // a feature's own way back (a login item, a preference of macOS) never needs administrator rights: the helper never runs it – as root
                 // it would act on root's own settings with a value a forged job names
-                outcome = new Outcome("Das stellt der Hilfsprozess nicht wieder her – es braucht keine Administratorrechte.");
+                outcome = new Outcome(T("Das stellt der Hilfsprozess nicht wieder her – es braucht keine Administratorrechte.",
+                    "The helper does not restore this – it needs no administrator rights."));
             }
             else if (HandlerOf(item.Kind) is { } handler)
             {
@@ -191,16 +201,16 @@ public static class RevertService
             }
             else
             {
-                outcome = new Outcome("Dafür gibt es keine Sicherung.");
+                outcome = new Outcome(T("Dafür gibt es keine Sicherung.", "There is no backup for this."));
             }
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
         {
-            return (Failed(item, AdminNeeded), true);
+            return (Failed(item, AdminNeededText), true);
         }
         catch (IOException exception)
         {
-            outcome = new Outcome($"In Verwendung oder gesperrt ({exception.Message.Trim()}).");
+            outcome = new Outcome(F("In Verwendung oder gesperrt ({0}).", "In use or locked ({0}).", exception.Message.Trim()));
         }
 
         if (outcome.Failure is { } failure)
@@ -208,10 +218,10 @@ public static class RevertService
             // a failure for good (the place changed since): the item stays as it is, nothing offers it again
             var failed = outcome.Final ? item with { Outcome = RunItemOutcome.RestoreFailed, Revertible = false, Message = failure, UpdateDate = AppClock.Stamp() }
                 : Failed(item, failure);
-            return (failed, outcome.NeedsAdmin || failure == AdminNeeded);
+            return (failed, outcome.NeedsAdmin || IsAdminNeeded(failure));
         }
 
-        var message = outcome.Note ?? "Wiederhergestellt.";
+        var message = outcome.Note ?? T("Wiederhergestellt.", "Restored.");
         return (item with { Outcome = RunItemOutcome.Restored, Revertible = false, Message = message, UpdateDate = AppClock.Stamp() }, false);
     }
 
@@ -296,7 +306,7 @@ public static class RevertService
                 return new Outcome(null, Settled(backupFolder, item, trace));
             }
 
-            return new Outcome("Die Sicherung dieses Elements fehlt.");
+            return new Outcome(T("Die Sicherung dieses Elements fehlt.", "The backup of this item is missing."));
         }
 
         if (!entry.IsFolder)
@@ -305,7 +315,8 @@ public static class RevertService
             MakeFolder(MachinePath.GetParent(target)!, trace);
             Machine.Files.MoveFile(source, target);
             trace?.Files.Add(("", target));
-            var placed = MachinePath.AreEqual(target, item.Location) ? null : $"Wiederhergestellt als „{MachinePath.GetFileName(target)}“ (der Platz war belegt).";
+            var placed = MachinePath.AreEqual(target, item.Location) ? null
+                : F("Wiederhergestellt als „{0}“ (der Platz war belegt).", "Restored as “{0}” (the place was taken).", MachinePath.GetFileName(target));
             return new Outcome(null, Joined(placed, Settled(backupFolder, item, trace)));
         }
 
@@ -354,17 +365,23 @@ public static class RevertService
         var settled = Settled(backupFolder, item, trace);
         if (denied > 0 && moved == 0 && failed == 0)
         {
-            return new Outcome(AdminNeeded, NeedsAdmin: true);
+            return new Outcome(AdminNeededText, NeedsAdmin: true);
         }
 
         if (denied + failed > 0)
         {
             // what was denied is still in the backup: the elevated helper puts it back (NeedsAdmin), whatever went back now stays
-            return new Outcome(Joined($"{GermanText.Count(denied + failed)} von {GermanText.Count(denied + failed + moved, "Datei", "Dateien")} konnten nicht zurückgelegt werden" +
-                               (denied > 0 ? " (Administratorrechte nötig)." : " (in Verwendung)."), settled), NeedsAdmin: denied > 0);
+            return new Outcome(Joined(F("{0} von {1} konnten nicht zurückgelegt werden", "{0} of {1} could not be put back",
+                                   GermanText.Count(denied + failed), GermanText.Count(denied + failed + moved, T("Datei", "file"), T("Dateien", "files"))) +
+                               (denied > 0 ? T(" (Administratorrechte nötig).", " (administrator rights needed).") : T(" (in Verwendung).", " (in use).")), settled),
+                NeedsAdmin: denied > 0);
         }
 
-        var renamedNote = renamed > 0 ? $"Wiederhergestellt – {GermanText.Count(renamed, "Datei", "Dateien")} daneben als „… (wiederhergestellt)“, der Platz war belegt." : null;
+        // the name "… (wiederhergestellt)" is the file's name on the disk (German in both languages)
+        var renamedNote = renamed > 0
+            ? F("Wiederhergestellt – {0} daneben als „… (wiederhergestellt)“, der Platz war belegt.", "Restored – {0} next to it as “… (wiederhergestellt)”, the place was taken.",
+                GermanText.Count(renamed, T("Datei", "file"), T("Dateien", "files")))
+            : null;
         return new Outcome(null, Joined(renamedNote, settled));
     }
 
@@ -399,23 +416,24 @@ public static class RevertService
         var cleaner = CleanerCatalog.ById(item.CleanerId);
         if (cleaner is null || cleaner.Action is not (CleanerAction.BrowserCookies or CleanerAction.BrowserHistory))
         {
-            return new Outcome("Diese Datenbank kennt ThixCleaner nicht – sie wird nicht verändert.");
+            return new Outcome(T("Diese Datenbank kennt ThixCleaner nicht – sie wird nicht verändert.", "ThixCleaner does not know this database – it is not changed."));
         }
 
         if (cleaner.BlockingProcesses.FirstOrDefault(Machine.Processes.IsRunning) is { } running)
         {
-            return new Outcome($"Bitte zuerst „{running}“ schließen und dann noch einmal.");
+            return new Outcome(F("Bitte zuerst „{0}“ schließen und dann noch einmal.", "Please close “{0}” first, then try again.", running));
         }
 
         if (BrowserData.OpenJournalOf(item.Location) is { } journal)
         {
-            return new Outcome($"Die Datenbank ist noch geöffnet ({MachinePath.GetFileName(journal)}) – bitte {cleaner.Group} einmal starten und wieder beenden, dann noch einmal.");
+            return new Outcome(F("Die Datenbank ist noch geöffnet ({0}) – bitte {1} einmal starten und wieder beenden, dann noch einmal.",
+                "The database is still open ({0}) – please start {1} once and quit it again, then try again.", MachinePath.GetFileName(journal), cleaner.Group));
         }
 
         var source = MachinePath.Combine(backupFolder, item.BackupPath);
         if (!Machine.Files.FileExists(source))
         {
-            return new Outcome("Die Sicherung dieses Elements fehlt.");
+            return new Outcome(T("Die Sicherung dieses Elements fehlt.", "The backup of this item is missing."));
         }
 
         var keepAs = MachinePath.Combine(MachinePath.GetParent(source)!, $"vor der Wiederherstellung – {MachinePath.GetFileName(source)}");
@@ -426,8 +444,9 @@ public static class RevertService
         }
 
         return new Outcome(null, note ?? (cleaner.Action == CleanerAction.BrowserCookies
-            ? "Wiederhergestellt – die entfernten Cookies sind zurück, neuere bleiben."
-            : "Wiederhergestellt – der entfernte Verlauf ist zurück, Neueres (auch Lesezeichen) bleibt."));
+            ? T("Wiederhergestellt – die entfernten Cookies sind zurück, neuere bleiben.", "Restored – the removed cookies are back, newer ones stay.")
+            : T("Wiederhergestellt – der entfernte Verlauf ist zurück, Neueres (auch Lesezeichen) bleibt.",
+                "Restored – the removed history is back, anything newer (bookmarks too) stays.")));
     }
 
     /// <summary>
@@ -443,9 +462,11 @@ public static class RevertService
         if (asAdministrator && !ElevationService.AllowsRestore(cleanerId, data))
         {
             return new Outcome(ElevationService.IsFeaturePlace(data.Key)
-                ? $"„{data.Key}“ wird mit Administratorrechten nur zurückgeschrieben, was ThixCleaner dort selbst geändert hat – dafür fehlt der " +
-                  "Beleg (etwa bei einem Lauf einer älteren Version). Der Wert davor steht in registry.reg der Sicherung."
-                : $"„{data.Key}“ wird so nicht zurückgeschrieben.");
+                ? F("„{0}“ wird mit Administratorrechten nur zurückgeschrieben, was ThixCleaner dort selbst geändert hat – dafür fehlt der " +
+                    "Beleg (etwa bei einem Lauf einer älteren Version). Der Wert davor steht in registry.reg der Sicherung.",
+                    "With administrator rights, “{0}” is only written back where ThixCleaner changed it itself – the record of that is missing " +
+                    "(for example for a run of an older version). The value before is in registry.reg of the backup.", data.Key)
+                : F("„{0}“ wird so nicht zurückgeschrieben.", "“{0}” is not written back this way.", data.Key));
         }
 
         Outcome outcome;
@@ -455,7 +476,7 @@ public static class RevertService
         }
         catch (Exception exception) when ((exception is UnauthorizedAccessException or System.Security.SecurityException) && IsUserKey(data.Key))
         {
-            return new Outcome(ProtectedByWindows);
+            return new Outcome(ProtectedByWindowsText);
         }
 
         if (asAdministrator && outcome.Failure is null && ElevationService.IsFeaturePlace(data.Key))
@@ -481,6 +502,9 @@ public static class RevertService
     /// <summary>The reason of a value below HKCU that Windows does not let programs change (applying or putting back): never tried as administrator.</summary>
     internal const string ProtectedByWindows = "Windows lässt diesen Wert nicht von Programmen ändern – er bleibt, wie er ist.";
 
+    /// <summary><see cref="ProtectedByWindows"/> (German, a constant: TweakService and the tests take it) in the language in force – what an item stores.</summary>
+    internal static string ProtectedByWindowsText => T(ProtectedByWindows, "Windows doesn’t let programs change this value – it stays as it is.");
+
     private static bool IsUserKey(string key)
     {
         try
@@ -501,7 +525,7 @@ public static class RevertService
     {
         if (!Machine.IsWindows)
         {
-            return new Outcome("Die Registry gibt es nur unter Windows.");
+            return new Outcome(T("Die Registry gibt es nur unter Windows.", "The registry exists only on Windows."));
         }
 
         if (SafetyGuard.CheckRegistryValue(data.Key, data.ValueName) is { } refusal)
@@ -515,7 +539,7 @@ public static class RevertService
             if (KeysOf(key).FirstOrDefault(sub => !RegistryPath.IsAtOrInside(sub, data.Key) || SafetyGuard.CheckRegistryKey(sub) is not null
                                                   || elevated && !ElevationService.IsJobRegistryKey(sub)) is { } outside)
             {
-                return new Outcome($"„{outside}“ wird nicht zurückgeschrieben.");
+                return new Outcome(F("„{0}“ wird nicht zurückgeschrieben.", "“{0}” is not written back.", outside));
             }
 
             if (!data.Partial && Machine.Registry.KeyExists(key.Key))
@@ -529,12 +553,12 @@ public static class RevertService
 
         if (elevated && !ElevationService.IsJobRegistryKey(data.Key))
         {
-            return new Outcome($"„{data.Key}“ wird nicht zurückgeschrieben.");
+            return new Outcome(F("„{0}“ wird nicht zurückgeschrieben.", "“{0}” is not written back.", data.Key));
         }
 
         if (data.Before is { } before && !before.Name.Equals(data.ValueName, StringComparison.OrdinalIgnoreCase))
         {
-            return new Outcome("Die Daten dieses Elements passen nicht zusammen.");
+            return new Outcome(T("Die Daten dieses Elements passen nicht zusammen.", "The data of this item does not fit together."));
         }
 
         // the value must still be what the change left: the new value (After), or none when it was removed – one written since that cannot be read is
@@ -609,7 +633,8 @@ public static class RevertService
     }
 
     /// <summary>The reason of a value or key that was changed since the run (final: nothing offers it again).</summary>
-    internal const string ChangedSince = "Seit der Änderung verändert – nicht zurückgeschrieben (der Wert von heute bleibt).";
+    internal static string ChangedSince => T("Seit der Änderung verändert – nicht zurückgeschrieben (der Wert von heute bleibt).",
+        "Changed since – not written back (today’s value stays).");
 
     private static IEnumerable<string> KeysOf(RegistryKeySnapshot snapshot) => [snapshot.Key, .. snapshot.SubKeys.SelectMany(KeysOf)];
 
@@ -635,7 +660,7 @@ public static class RevertService
         try
         {
             var lines = changed.Select(item =>
-                $"{GermanText.Stamp(AppClock.Now)}  {(item.Outcome == RunItemOutcome.Restored ? "Wiederhergestellt" : "Nicht wiederhergestellt")}: {item.Location} – {item.Message}");
+                $"{GermanText.ProtocolStamp(AppClock.Now)}  {(item.Outcome == RunItemOutcome.Restored ? "Wiederhergestellt" : "Nicht wiederhergestellt")}: {item.Location} – {item.Message}");
             Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"), string.Join(Environment.NewLine, lines) + Environment.NewLine);
             var journal = new BackupJournal { Run = updated, Items = all };
             Machine.Files.WriteAllText(MachinePath.Combine(folder, "journal.json"),

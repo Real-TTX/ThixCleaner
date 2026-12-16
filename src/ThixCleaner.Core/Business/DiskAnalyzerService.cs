@@ -81,7 +81,7 @@ public static class DiskAnalyzerService
         var text = folder.Trim();
         if (text.Length == 0)
         {
-            return "Bitte einen Ordner wählen.";
+            return T("Bitte einen Ordner wählen.", "Please choose a folder.");
         }
 
         if (SafetyGuard.CheckChosenRoot(text) is { } refusal)
@@ -92,14 +92,14 @@ public static class DiskAnalyzerService
         var entry = Machine.Files.TryInfo(MachinePath.Normalize(text), out var denied);
         if (denied)
         {
-            return "Kein Zugriff auf diesen Ordner.";
+            return T("Kein Zugriff auf diesen Ordner.", "No access to this folder.");
         }
 
         return entry switch
         {
-            null => "Diesen Ordner gibt es nicht.",
-            { Kind: FileEntryKind.Link } => "Das ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.",
-            { Kind: FileEntryKind.File } => "Das ist eine Datei, kein Ordner.",
+            null => T("Diesen Ordner gibt es nicht.", "This folder does not exist."),
+            { Kind: FileEntryKind.Link } => T("Das ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.", "That is a link – links are never followed."),
+            { Kind: FileEntryKind.File } => T("Das ist eine Datei, kein Ordner.", "That is a file, not a folder."),
             _ => null,
         };
     }
@@ -237,7 +237,7 @@ public static class DiskAnalyzerService
         var chosen = Chosen(request.Scan, request.Paths);
         if (chosen.Count == 0)
         {
-            throw new BusinessException("Bitte zuerst einen Ordner oder eine Datei auswählen.");
+            throw new BusinessException(T("Bitte zuerst einen Ordner oder eine Datei auswählen.", "Please select a folder or a file first."));
         }
 
         if (SafetyGuard.CheckChosenFolder(request.Scan.Root) is { } area)
@@ -249,7 +249,7 @@ public static class DiskAnalyzerService
         var refusals = chosen.Select(entry => RefusalOf(entry.Path, request.Scan.Root, rules)).ToList();
         if (refusals.All(reason => reason is not null))
         {
-            throw new BusinessException(chosen.Count == 1 ? refusals[0]! : $"Nichts davon darf entfernt werden: {refusals[0]}");
+            throw new BusinessException(chosen.Count == 1 ? refusals[0]! : F("Nichts davon darf entfernt werden: {0}", "None of it may be removed: {0}", refusals[0]));
         }
 
         if (request.AllowWithoutBackup)
@@ -321,7 +321,7 @@ public static class DiskAnalyzerService
     {
         if (Machine.Files.Info(path) is null)
         {
-            throw new BusinessException("Das gibt es nicht mehr.");
+            throw new BusinessException(T("Das gibt es nicht mehr.", "That no longer exists."));
         }
 
         if (!Machine.IsThisComputer)
@@ -336,7 +336,7 @@ public static class DiskAnalyzerService
     // ---- Plumbing -------------------------------------------------------------------------------------------------
 
     /// <summary>Why a system file or folder (the page file, "System Volume Information") stays, whatever SafetyGuard allows below a drive.</summary>
-    private const string SystemFile = "Eine Datei des Systems wird nie entfernt.";
+    private static string SystemFile => T("Eine Datei des Systems wird nie entfernt.", "A file of the system is never removed.");
 
     /// <summary>SafetyGuard's answer for the place, and the system files of the disk analyzer.</summary>
     private static string? RefusalOf(string path, string root, RemovalRules rules) =>
@@ -352,11 +352,12 @@ public static class DiskAnalyzerService
             if (MachinePath.AreEqual(path, scan.Root))
             {
                 // the drive or folder itself is the allowed area, never removed itself
-                throw new BusinessException(SafetyGuard.ProtectionOf(scan.Root) ?? "Der analysierte Ordner selbst wird nie entfernt – nur was darin liegt.");
+                throw new BusinessException(SafetyGuard.ProtectionOf(scan.Root) ?? T("Der analysierte Ordner selbst wird nie entfernt – nur was darin liegt.",
+                "The analyzed folder itself is never removed – only what lies in it."));
             }
 
             var entry = all.FirstOrDefault(candidate => MachinePath.AreEqual(candidate.Path, path))
-                ?? throw new BusinessException($"„{MachinePath.GetFileName(path)}“ gehört nicht zu dieser Analyse.");
+                ?? throw new BusinessException(F("„{0}“ gehört nicht zu dieser Analyse.", "“{0}” does not belong to this analysis.", MachinePath.GetFileName(path)));
             chosen.Add(entry);
         }
 

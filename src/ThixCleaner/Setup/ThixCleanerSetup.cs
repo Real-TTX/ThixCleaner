@@ -47,7 +47,7 @@ internal static class ThixCleanerSetup
                                                   or System.Runtime.InteropServices.COMException or System.Security.SecurityException)
             {
                 Log.Error(isUninstall ? "Uninstall failed" : "Setup failed", exception);
-                throw new InvalidOperationException($"{exception.Message}\n\nDetails stehen im Protokoll ({AppPaths.LogDirectory}).", exception);
+                throw new InvalidOperationException(exception.Message + F("\n\nDetails stehen im Protokoll ({0}).", "\n\nDetails are in the log ({0}).", AppPaths.LogDirectory), exception);
             }
         });
 
@@ -76,35 +76,40 @@ internal static class ThixCleanerSetup
         {
             MatSetupMode.Uninstall =>
             [
-                MatSetupStep.Uninstall("Programm, Startmenü-Eintrag, Desktop-Verknüpfung und Autostart werden entfernt. Dein Verlauf, deine Profile und die Sicherungen der letzten Reinigungen bleiben erhalten (Profile und Ausnahmen auch in der MatCloud, wenn verbunden)."),
+                MatSetupStep.Uninstall(T("Programm, Startmenü-Eintrag, Desktop-Verknüpfung und Autostart werden entfernt. Dein Verlauf, deine Profile und die Sicherungen der letzten Reinigungen bleiben erhalten (Profile und Ausnahmen auch in der MatCloud, wenn verbunden).",
+                    "The program, its Start menu entry, the desktop shortcut and the startup entry are removed. Your history, your profiles and the backups of your recent cleanings are kept (profiles and exclusions also in MatCloud, when connected).")),
             ],
             MatSetupMode.Update =>
             [
-                MatSetupStep.Welcome(string.Empty, Note("Ein laufendes ThixCleaner wird beendet und danach wieder gestartet. Verlauf, Profile und Sicherungen bleiben erhalten.")),
+                MatSetupStep.Welcome(string.Empty, Note(T("Ein laufendes ThixCleaner wird beendet und danach wieder gestartet. Verlauf, Profile und Sicherungen bleiben erhalten.",
+                    "A running ThixCleaner is closed and started again afterwards. History, profiles and backups are kept."))),
             ],
             _ =>
             [
                 // SETUP-03: for the user, without administrator rights, and where to. The folder on a line of its own: wrapped
                 // inside a sentence the path breaks after "C:".
                 MatSetupStep.Welcome(
-                    "ThixCleaner räumt deinen Computer auf: temporäre Dateien, Browser-Spuren, Registry, Autostart, Programme und Speicher – und legt alles, was es entfernt, zuerst in eine Sicherung, damit du es zurückholen kannst.",
-                    Note($"Wird für dein Benutzerkonto installiert – ohne Administratorrechte – nach\n{programFolder}")),
+                    T("ThixCleaner räumt deinen Computer auf: temporäre Dateien, Browser-Spuren, Registry, Autostart, Programme und Speicher – und legt alles, was es entfernt, zuerst in eine Sicherung, damit du es zurückholen kannst.",
+                        "ThixCleaner tidies up your computer: temporary files, browser traces, registry, startup, programs and disk – and puts everything it removes into a backup first, so you can bring it back."),
+                    Note(F("Wird für dein Benutzerkonto installiert – ohne Administratorrechte – nach\n{0}", "Installed for your user account – without administrator rights – to\n{0}", programFolder))),
                 MatSetupStep.WithOptions(null, [.. Options()]),
             ],
         };
 
         var finish = isUninstall
             ? MatSetupStep.Finish(UninstalledText(deleteData: false), offersStart: false)
-            : MatSetupStep.Finish($"ThixCleaner {AppInfo.Version} ist installiert. Öffne es über das Startmenü (mit „Anwendung ins Tray minimieren“ auch über das Symbol im Infobereich).");
+            : MatSetupStep.Finish(F("ThixCleaner {0} ist installiert. Öffne es über das Startmenü (mit „Anwendung ins Tray minimieren“ auch über das Symbol im Infobereich).",
+                "ThixCleaner {0} is installed. Open it from the Start menu (with “Minimize to tray” also from its icon in the notification area).", AppInfo.Version));
         var version = isUninstall ? installedVersion ?? AppInfo.Version : AppInfo.Version;
         var window = new MatSetupWindow(new MatSetup(AppInfo.ProductName, version, AppInfo.Channel, mode, steps, work)
         {
             Logo = Ui.Logo,
             WordMark = WordMark(),
-            InstalledVersion = installedVersion ?? "eine ältere Version",
+            InstalledVersion = installedVersion ?? T("eine ältere Version", "an older version"),
             Finish = finish,
-            DeleteDataText = "Auch meine Daten auf diesem Computer löschen",
-            DeleteDataDescription = "Die Datenbank mit Verlauf, Profilen und Ausnahmen, die Sicherungen der Reinigungen (danach lässt sich nichts mehr zurückholen) und die Einstellungen. Ohne Haken bleiben sie für eine spätere Installation erhalten.",
+            DeleteDataText = T("Auch meine Daten auf diesem Computer löschen", "Also delete my data on this computer"),
+            DeleteDataDescription = T("Die Datenbank mit Verlauf, Profilen und Ausnahmen, die Sicherungen der Reinigungen (danach lässt sich nichts mehr zurückholen) und die Einstellungen. Ohne Haken bleiben sie für eine spätere Installation erhalten.",
+                "The database with history, profiles and exclusions, the backups of the cleanings (after that nothing can be brought back) and the settings. Without the check mark they are kept for a later installation."),
         });
         return window;
     }
@@ -118,7 +123,7 @@ internal static class ThixCleanerSetup
         var config = InstallerOptions.Config;
         if (config.Autostart is { } autostart)
         {
-            yield return MatSetupOption.Autostart("Mit „Anwendung ins Tray minimieren“ im Infobereich, ohne Fenster") with { IsOn = autostart.Default };
+            yield return MatSetupOption.Autostart(T("Mit „Anwendung ins Tray minimieren“ im Infobereich, ohne Fenster", "With “Minimize to tray” in the notification area, without a window")) with { IsOn = autostart.Default };
         }
 
         if (config.MinimizeToTray is { } tray)
@@ -128,12 +133,12 @@ internal static class ThixCleanerSetup
 
         if (config.DesktopShortcut is { } shortcut)
         {
-            yield return MatSetupOption.DesktopShortcut("Ein Startmenü-Eintrag wird immer angelegt") with { IsOn = shortcut.Default };
+            yield return MatSetupOption.DesktopShortcut(T("Ein Startmenü-Eintrag wird immer angelegt", "A Start menu entry is always created")) with { IsOn = shortcut.Default };
         }
 
         if (config.AutomaticUpdates is { } updates)
         {
-            yield return MatSetupOption.AutomaticUpdates("Neue Versionen ohne Rückfrage, ThixCleaner startet danach neu") with { IsOn = updates.Default };
+            yield return MatSetupOption.AutomaticUpdates(T("Neue Versionen ohne Rückfrage, ThixCleaner startet danach neu", "New versions without asking, ThixCleaner restarts afterwards")) with { IsOn = updates.Default };
         }
 
         // ThixCleaner opens no files: installer.json offers no file types, so there is no switch for them.
@@ -165,5 +170,5 @@ internal static class ThixCleanerSetup
     }
 
     private static string UninstalledText(bool deleteData) =>
-        deleteData ? "Programm und Daten wurden entfernt." : "Das Programm wurde entfernt. Deine Daten bleiben erhalten.";
+        deleteData ? T("Programm und Daten wurden entfernt.", "The program and its data were removed.") : T("Das Programm wurde entfernt. Deine Daten bleiben erhalten.", "The program was removed. Your data is kept.");
 }

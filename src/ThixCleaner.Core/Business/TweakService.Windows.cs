@@ -20,14 +20,14 @@ public static partial class TweakService
     {
         RegistryChange value when Machine.IsWindows => EvaluateValue(value),
         RegistryBitChange bits when Machine.IsWindows => EvaluateBits(bits),
-        _ => new TweakChangeState(change, ChangeSide.Unreadable, "unbekannt", null, null),
+        _ => new TweakChangeState(change, ChangeSide.Unreadable, T("unbekannt", "unknown"), null, null),
     };
 
     private static TweakChangeState EvaluateValue(RegistryChange change)
     {
         if (!TryRead(change.Place, change.Name, out var now))
         {
-            return new TweakChangeState(change, ChangeSide.Unreadable, "lässt sich nicht lesen", null, null);
+            return new TweakChangeState(change, ChangeSide.Unreadable, T("lässt sich nicht lesen", "cannot be read"), null, null);
         }
 
         if (now is not null && IsOfAnotherKind(change, now))
@@ -36,7 +36,8 @@ public static partial class TweakService
             var kind = KindName(now);
             return new TweakChangeState(change, ChangeSide.Unreadable, $"{ValueText(now)} ({kind})", now, null)
             {
-                Problem = $"„{NameOf(change)}“ hat einen anderen Typ ({kind}) – ThixCleaner ändert diesen Wert nicht.",
+                Problem = F("„{0}“ hat einen anderen Typ ({1}) – ThixCleaner ändert diesen Wert nicht.",
+                    "“{0}” has another type ({1}) – ThixCleaner does not change this value.", NameOf(change), kind),
             };
         }
 
@@ -59,9 +60,10 @@ public static partial class TweakService
         return new TweakChangeState(change, SideFrom(applied, standard), NowText(now, keyMissing), now, null)
         {
             // what "Anwenden" writes first, then what counts as applied too: "nicht gesetzt oder 0"
-            AppliedText = string.Join(" oder ", new[] { change.Applied is { } value ? ValueText(value) : "nicht gesetzt" }
+            AppliedText = string.Join(T(" oder ", " or "), new[] { change.Applied is { } value ? ValueText(value) : T("nicht gesetzt", "not set") }
                 .Concat(change.AlsoApplied.Select(ValueText)).Distinct()),
-            DefaultText = change.KeyToRemove is not null ? "Schlüssel fehlt" : change.AnyIsDefault ? "beliebig" : change.Default is { } standardValue ? ValueText(standardValue) : "nicht gesetzt",
+            DefaultText = change.KeyToRemove is not null ? T("Schlüssel fehlt", "key missing") : change.AnyIsDefault ? T("beliebig", "any")
+                : change.Default is { } standardValue ? ValueText(standardValue) : T("nicht gesetzt", "not set"),
         };
     }
 
@@ -69,16 +71,17 @@ public static partial class TweakService
     {
         if (!TryRead(change.Place, change.Name, out var now))
         {
-            return new TweakChangeState(change, ChangeSide.Unreadable, "lässt sich nicht lesen", null, null);
+            return new TweakChangeState(change, ChangeSide.Unreadable, T("lässt sich nicht lesen", "cannot be read"), null, null);
         }
 
-        var nowText = now is null ? $"nicht gesetzt ({change.DefaultNumber.ToString(CultureInfo.InvariantCulture)})" : ValueText(now);
+        var nowText = now is null ? F("nicht gesetzt ({0})", "not set ({0})", change.DefaultNumber.ToString(CultureInfo.InvariantCulture)) : ValueText(now);
         if ((now is null ? change.DefaultNumber : NumberOf(now)) is not { } number)
         {
             // hex text, binary …: no number whose bit could be changed – never written over
             return new TweakChangeState(change, ChangeSide.Unreadable, nowText, now, null)
             {
-                Problem = $"„{NameOf(change)}“ ist keine Zahl ({nowText}) – ThixCleaner ändert diesen Wert nicht.",
+                Problem = F("„{0}“ ist keine Zahl ({1}) – ThixCleaner ändert diesen Wert nicht.",
+                    "“{0}” is not a number ({1}) – ThixCleaner does not change this value.", NameOf(change), nowText),
             };
         }
 
@@ -120,7 +123,7 @@ public static partial class TweakService
         };
 
     private static Target RemoveTarget(TweakDefinition tweak, TweakChangeState state) =>
-        new(tweak, state, TargetAction.RemoveValue, state.Now, "nicht gesetzt", NeedsAdmin(state.Change.Place), state.Registry?.ByteSize ?? 0);
+        new(tweak, state, TargetAction.RemoveValue, state.Now, T("nicht gesetzt", "not set"), NeedsAdmin(state.Change.Place), state.Registry?.ByteSize ?? 0);
 
     /// <summary>
     /// "Standard" of a key the tweak makes: the key goes (with its snapshot) when it holds nothing but the tweak's value; a key someone else put
@@ -146,7 +149,7 @@ public static partial class TweakService
         var own = state.Registry is null ? 0 : 1;
         if (snapshot is not null && snapshot.ValueCount - own == 0)
         {
-            return new Target(tweak, state, TargetAction.RemoveKey, state.Now, "Schlüssel entfernt", NeedsAdmin(top), snapshot.ByteSize) { Key = top };
+            return new Target(tweak, state, TargetAction.RemoveKey, state.Now, T("Schlüssel entfernt", "key removed"), NeedsAdmin(top), snapshot.ByteSize) { Key = top };
         }
 
         return own == 1 ? RemoveTarget(tweak, state) : null;
@@ -226,9 +229,9 @@ public static partial class TweakService
 
     private static string MessageOf(RunSession session, TweakDefinition tweak, RunItem item, TweakSide side)
     {
-        if (item.Outcome == RunItemOutcome.Skipped && item.Message == "Administratorrechte nötig." && item.Location.StartsWith(@"HKCU\", StringComparison.OrdinalIgnoreCase))
+        if (item.Outcome == RunItemOutcome.Skipped && item.Message is "Administratorrechte nötig." or "Administrator rights needed." && item.Location.StartsWith(@"HKCU\", StringComparison.OrdinalIgnoreCase))
         {
-            return ProtectedByWindows;
+            return RevertService.ProtectedByWindowsText;
         }
 
         if (item.Outcome != RunItemOutcome.Removed)
@@ -236,7 +239,7 @@ public static partial class TweakService
             return item.Message;
         }
 
-        var verb = side == TweakSide.Applied ? "Angewendet" : "Auf Standard gesetzt";
+        var verb = side == TweakSide.Applied ? T("Angewendet", "Applied") : T("Auf Standard gesetzt", "Set to default");
         var effect = EffectSentence(tweak.Effect);
         var backup = BackupNote(session, item.BackedUp, side);
         return effect.Length > 0 ? $"{verb}{backup} {effect}" : verb + backup;
@@ -251,14 +254,16 @@ public static partial class TweakService
     {
         if (backedUp)
         {
-            return Machine.IsWindows ? " – der Wert davor steht im Verlauf und in registry.reg." : " – der Wert davor steht im Verlauf.";
+            return Machine.IsWindows
+                ? T(" – der Wert davor steht im Verlauf und in registry.reg.", " – the value before is in History and in registry.reg.")
+                : T(" – der Wert davor steht im Verlauf.", " – the value before is in History.");
         }
 
-        return $" – ohne Sicherung ({session.WithoutBackupReason}); {OtherWayOf(side)} bleibt möglich.";
+        return F(" – ohne Sicherung ({0}); {1} bleibt möglich.", " – without backup ({0}); {1} remains possible.", session.WithoutBackupReason, OtherWayOf(side));
     }
 
     /// <summary>The way that stays possible when a run of tweaks cannot go back through Verlauf: "„Auf Standard zurücksetzen“" or "„Anwenden“".</summary>
-    public static string OtherWayOf(TweakSide side) => side == TweakSide.Applied ? "„Auf Standard zurücksetzen“" : "„Anwenden“";
+    public static string OtherWayOf(TweakSide side) => side == TweakSide.Applied ? T("„Auf Standard zurücksetzen“", "“Reset to default”") : T("„Anwenden“", "“Apply”");
 
     /// <summary>Von der Organisation verwaltet: a value of one of the tweak's policies is there (a policy that cannot be read counts too).</summary>
     private static string? ManagedByPolicy(TweakDefinition tweak)
@@ -269,12 +274,13 @@ public static partial class TweakService
             {
                 if (Machine.Registry.ValueNames(policy.Place).Any(name => name.Equals(policy.Name, StringComparison.OrdinalIgnoreCase)))
                 {
-                    return $"Von der Organisation verwaltet – die Richtlinie „{policy.Name}“ legt das fest.";
+                    return F("Von der Organisation verwaltet – die Richtlinie „{0}“ legt das fest.", "Managed by your organization – the policy “{0}” sets it.", policy.Name);
                 }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                return "Von der Organisation verwaltet – die Richtlinien dieses Computers ließen sich nicht lesen.";
+                return T("Von der Organisation verwaltet – die Richtlinien dieses Computers ließen sich nicht lesen.",
+                    "Managed by your organization – the policies of this computer could not be read.");
             }
         }
 
@@ -327,7 +333,7 @@ public static partial class TweakService
         RegistryKind.QWord => "REG_QWORD",
         RegistryKind.Binary => "REG_BINARY",
         RegistryKind.None => "REG_NONE",
-        _ => $"Typ {(value.RawType ?? 0).ToString(CultureInfo.InvariantCulture)}",
+        _ => F("Typ {0}", "Type {0}", (value.RawType ?? 0).ToString(CultureInfo.InvariantCulture)),
     };
 
     private static bool TryRead(string key, string name, out RegistryValue? value)
@@ -371,7 +377,7 @@ public static partial class TweakService
     }
 
     /// <summary>"0", "510" (as text: "\"510\""), "nicht gesetzt", "Schlüssel fehlt".</summary>
-    private static string NowText(RegistryValue? now, bool keyMissing) => now is not null ? ValueText(now) : keyMissing ? "Schlüssel fehlt" : "nicht gesetzt";
+    private static string NowText(RegistryValue? now, bool keyMissing) => now is not null ? ValueText(now) : keyMissing ? T("Schlüssel fehlt", "key missing") : T("nicht gesetzt", "not set");
 
     /// <summary>The data of a value for the confirmation: numbers decimal, texts in quotes.</summary>
     public static string ValueText(RegistryValue value) => value.Kind switch

@@ -40,7 +40,7 @@ public static class DuplicateService
         var folders = search.Folders.Select(folder => folder.Trim()).Where(folder => folder.Length > 0).ToList();
         if (folders.Count == 0)
         {
-            throw new BusinessException("Bitte mindestens einen Ordner angeben.", "folders");
+            throw new BusinessException(T("Bitte mindestens einen Ordner angeben.", "Please enter at least one folder."), "folders");
         }
 
         var normalized = new List<string>();
@@ -50,18 +50,18 @@ public static class DuplicateService
         {
             if (SafetyGuard.CheckChosenRoot(folder) is { } refusal)
             {
-                throw new BusinessException($"„{folder}“: {refusal}", "folders");
+                throw new BusinessException(F("„{0}“: {1}", "“{0}”: {1}", folder, refusal), "folders");
             }
 
             var path = MachinePath.Normalize(folder);
             switch (Machine.Files.Info(path))
             {
                 case null:
-                    throw new BusinessException($"Den Ordner „{folder}“ gibt es nicht.", "folders");
+                    throw new BusinessException(F("Den Ordner „{0}“ gibt es nicht.", "The folder “{0}” does not exist.", folder), "folders");
                 case { Kind: FileEntryKind.Link }:
-                    throw new BusinessException($"„{folder}“ ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.", "folders");
+                    throw new BusinessException(F("„{0}“ ist eine Verknüpfung – Verknüpfungen werden nie verfolgt.", "“{0}” is a link – links are never followed.", folder), "folders");
                 case { Kind: FileEntryKind.File }:
-                    throw new BusinessException($"„{folder}“ ist eine Datei, kein Ordner.", "folders");
+                    throw new BusinessException(F("„{0}“ ist eine Datei, kein Ordner.", "“{0}” is a file, not a folder.", folder), "folders");
             }
 
             // two spellings of one place (a link, a subst drive, a share of this computer) are one folder: compared where they really are
@@ -70,8 +70,9 @@ public static class DuplicateService
                     .FirstOrDefault(other => Overlap(path, other.other) || Overlap(real, other.Real)) is { other: { } overlap } found)
             {
                 throw new BusinessException(MachinePath.AreEqual(overlap, path) || MachinePath.AreEqual(found.Real, real)
-                    ? $"„{folder}“ steht zweimal in der Liste (auch über eine Verknüpfung ist es derselbe Ordner)."
-                    : $"„{folder}“ und „{overlap}“ liegen ineinander – ein Ordner genügt.", "folders");
+                    ? F("„{0}“ steht zweimal in der Liste (auch über eine Verknüpfung ist es derselbe Ordner).",
+                        "“{0}” is in the list twice (through a link it is still the same folder).", folder)
+                    : F("„{0}“ und „{1}“ liegen ineinander – ein Ordner genügt.", "“{0}” and “{1}” lie inside each other – one folder is enough.", folder, overlap), "folders");
             }
 
             normalized.Add(path);
@@ -81,12 +82,13 @@ public static class DuplicateService
         var criteria = search.Criteria;
         if ((criteria & (DuplicateCriteria.Name | DuplicateCriteria.Size | DuplicateCriteria.Content)) == 0)
         {
-            throw new BusinessException("Bitte Name, Größe oder Inhalt wählen – das Datum allein macht keine Duplikate.", "criteria");
+            throw new BusinessException(T("Bitte Name, Größe oder Inhalt wählen – das Datum allein macht keine Duplikate.",
+                "Please choose name, size or content – the date alone makes no duplicates."), "criteria");
         }
 
         if (search.MinimumBytes < 0)
         {
-            throw new BusinessException("Die Mindestgröße kann nicht kleiner als 0 sein.", "minimumSize");
+            throw new BusinessException(T("Die Mindestgröße kann nicht kleiner als 0 sein.", "The minimum size cannot be less than 0."), "minimumSize");
         }
 
         return normalized;
@@ -177,7 +179,7 @@ public static class DuplicateService
             return next;
         }
 
-        var group = result.GroupOf(path) ?? throw new BusinessException($"„{MachinePath.GetFileName(path)}“ gehört zu keiner Gruppe dieser Suche.");
+        var group = result.GroupOf(path) ?? throw new BusinessException(F("„{0}“ gehört zu keiner Gruppe dieser Suche.", "“{0}” belongs to no group of this search.", MachinePath.GetFileName(path)));
         next.Add(path);
         EnsureOneStays(group, next);
         return next;
@@ -218,7 +220,7 @@ public static class DuplicateService
         var chosen = Chosen(request.Result, request.Paths);
         if (chosen.Count == 0)
         {
-            throw new BusinessException("Bitte zuerst die Kopien auswählen, die weg sollen.");
+            throw new BusinessException(T("Bitte zuerst die Kopien auswählen, die weg sollen.", "Please select the copies to remove first."));
         }
 
         CheckSelection(request.Result, request.Paths);
@@ -256,7 +258,7 @@ public static class DuplicateService
 
                 if (!AnotherCopyStays(group, selection, file))
                 {
-                    session.Skip(file.Path, "Keine andere Kopie ist mehr vorhanden – diese Datei bleibt.", options);
+                    session.Skip(file.Path, T("Keine andere Kopie ist mehr vorhanden – diese Datei bleibt.", "No other copy is left – this file stays."), options);
                     continue;
                 }
 
@@ -490,7 +492,8 @@ public static class DuplicateService
     {
         if (group.Files.All(file => selection.Contains(file.Path)))
         {
-            throw new BusinessException($"Von „{group.Name}“ wären alle {group.Files.Count} Dateien ausgewählt – mindestens eine bleibt immer.");
+            throw new BusinessException(F("Von „{0}“ wären alle {1} Dateien ausgewählt – mindestens eine bleibt immer.",
+                "All {1} files of “{0}” would be selected – at least one always stays.", group.Name, group.Files.Count));
         }
     }
 
@@ -500,7 +503,7 @@ public static class DuplicateService
         var chosen = new List<(DuplicateFile, DuplicateGroup)>();
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var group = result.GroupOf(path) ?? throw new BusinessException($"„{MachinePath.GetFileName(path)}“ gehört zu keiner Gruppe dieser Suche.");
+            var group = result.GroupOf(path) ?? throw new BusinessException(F("„{0}“ gehört zu keiner Gruppe dieser Suche.", "“{0}” belongs to no group of this search.", MachinePath.GetFileName(path)));
             chosen.Add((group.Files.First(file => MachinePath.AreEqual(file.Path, path)), group));
         }
 
@@ -510,9 +513,9 @@ public static class DuplicateService
     /// <summary>Null when the file is as the search found it; otherwise why it stays.</summary>
     private static string? ChangedSinceSearch(DuplicateFile file) => Machine.Files.Info(file.Path) switch
     {
-        null => "Nicht mehr vorhanden.",
-        { Kind: not FileEntryKind.File } => "Ist keine Datei mehr.",
-        var entry when entry.Length != file.Bytes || entry.LastWriteTime != file.LastWriteTime => "Seit der Suche verändert – bleibt.",
+        null => T("Nicht mehr vorhanden.", "No longer there."),
+        { Kind: not FileEntryKind.File } => T("Ist keine Datei mehr.", "Is no longer a file."),
+        var entry when entry.Length != file.Bytes || entry.LastWriteTime != file.LastWriteTime => T("Seit der Suche verändert – bleibt.", "Changed since the search – stays."),
         _ => null,
     };
 

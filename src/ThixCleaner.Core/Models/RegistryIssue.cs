@@ -78,7 +78,7 @@ public sealed record RegistryIssue
     {
         RegistryFix.RemoveFile => Path,
         RegistryFix.RemoveKey => Key,
-        _ => $"{Key}\\{(ValueName.Length == 0 ? "(Standard)" : ValueName)}",
+        _ => $"{Key}\\{(ValueName.Length == 0 ? T("(Standard)", "(Default)") : ValueName)}",
     };
 
     /// <summary>Stays the same over a new scan.</summary>

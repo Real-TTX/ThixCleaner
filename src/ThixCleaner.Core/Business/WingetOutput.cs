@@ -150,7 +150,9 @@ public static partial class WingetOutput
             Source = source,
             IsTruncated = truncated,
             CanUpdate = !idTruncated,
-            Note = idTruncated ? "winget hat die Id gekürzt – bitte in einem Terminal mit „winget upgrade“ aktualisieren." : "",
+            Note = idTruncated
+                ? T("winget hat die Id gekürzt – bitte in einem Terminal mit „winget upgrade“ aktualisieren.", "winget shortened the ID – please update in a terminal with “winget upgrade”.")
+                : "",
         };
     }
 

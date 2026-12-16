@@ -12,6 +12,7 @@ namespace ThixCleaner.Core.Business;
 /// </summary>
 public static class HistoryActions
 {
+    // the protocol (log.txt of a backup) is data and stays German in both languages: these are its words, not the UI's
     private static readonly string[] ErrorWords = ["Fehlgeschlagen:", "Nicht wiederhergestellt:"];
 
     /// <summary>Whether the run has a protocol on this device (a run of another device or one whose folder is gone has none).</summary>
@@ -35,38 +36,39 @@ public static class HistoryActions
 
     /// <summary>"ThixCleaner-Protokoll-20261130-0900.txt": the name the save dialog suggests.</summary>
     public static string ExportFileName(CleanRun run) =>
-        $"ThixCleaner-Protokoll-{run.StartedAt.ToLocalTime():yyyyMMdd-HHmm}.txt";
+        F("ThixCleaner-Protokoll-{0:yyyyMMdd-HHmm}.txt", "ThixCleaner-Log-{0:yyyyMMdd-HHmm}.txt", run.StartedAt.ToLocalTime());
 
     /// <summary>The text of an export: the facts of the run, then its protocol.</summary>
     public static string ExportText(Guid runId)
     {
-        var run = HistoryService.Get(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
+        var run = HistoryService.Get(runId) ?? throw new BusinessException(T("Diesen Lauf gibt es nicht mehr.", "This run no longer exists."));
         AccessGuard.EnsureLocalRun(run);
         var protocol = HistoryService.Protocol(runId);
         if (protocol.Length == 0)
         {
-            throw new BusinessException("Von diesem Lauf gibt es kein Protokoll mehr.");
+            throw new BusinessException(T("Von diesem Lauf gibt es kein Protokoll mehr.", "There is no log of this run any more."));
         }
 
         var text = new StringBuilder();
-        text.AppendLine($"ThixCleaner – Protokoll: {BackupService.KindText(run.Kind)} vom {GermanText.Stamp(run.StartedAt)}");
+        text.AppendLine(F("ThixCleaner – Protokoll: {0} vom {1}", "ThixCleaner – log: {0} of {1}", BackupService.KindWord(run.Kind), GermanText.Stamp(run.StartedAt)));
         text.AppendLine();
         if (run.ProfileName.Length > 0)
         {
-            text.AppendLine($"Profil:          {run.ProfileName}");
+            text.AppendLine(F("Profil:          {0}", "Profile:         {0}", run.ProfileName));
         }
 
-        text.AppendLine($"Gerät:           {run.DeviceName}");
-        text.AppendLine($"Gestartet:       {GermanText.Stamp(run.StartedAt)}");
+        text.AppendLine(F("Gerät:           {0}", "Device:          {0}", run.DeviceName));
+        text.AppendLine(F("Gestartet:       {0}", "Started:         {0}", GermanText.Stamp(run.StartedAt)));
         if (run.FinishedAt is { } finished)
         {
-            text.AppendLine($"Beendet:         {GermanText.Stamp(finished)}");
+            text.AppendLine(F("Beendet:         {0}", "Finished:        {0}", GermanText.Stamp(finished)));
         }
 
-        text.AppendLine($"Ergebnis:        {run.Summary}");
-        text.AppendLine($"Elemente:        {GermanText.Count(run.ItemCount)} ({GermanText.Count(run.SkippedCount)} übersprungen, {GermanText.Count(run.FailedCount)} fehlgeschlagen)");
-        text.AppendLine($"Bereinigt:       {GermanText.Size(run.RemovedBytes)}");
-        text.AppendLine($"Sicherung:       {BackupText(run)}");
+        text.AppendLine(F("Ergebnis:        {0}", "Result:          {0}", run.Summary));
+        text.AppendLine(F("Elemente:        {0} ({1} übersprungen, {2} fehlgeschlagen)", "Items:           {0} ({1} skipped, {2} failed)",
+            GermanText.Count(run.ItemCount), GermanText.Count(run.SkippedCount), GermanText.Count(run.FailedCount)));
+        text.AppendLine(F("Bereinigt:       {0}", "Cleaned:         {0}", GermanText.Size(run.RemovedBytes)));
+        text.AppendLine(F("Sicherung:       {0}", "Backup:          {0}", BackupText(run)));
         text.AppendLine();
         text.AppendLine(new string('-', 100));
         text.AppendLine();
@@ -83,12 +85,12 @@ public static class HistoryActions
         var target = path.Trim();
         if (!MachinePath.IsRooted(target) || MachinePath.HasRelativeSegments(target) || MachinePath.GetParent(target) is not { } folder)
         {
-            throw new BusinessException("Bitte einen vollständigen Dateipfad angeben.");
+            throw new BusinessException(T("Bitte einen vollständigen Dateipfad angeben.", "Please enter a complete file path."));
         }
 
         if (SafetyGuard.CheckChosenFolder(folder) is { } refusal)
         {
-            throw new BusinessException($"Dorthin wird nichts geschrieben: {refusal}");
+            throw new BusinessException(F("Dorthin wird nichts geschrieben: {0}", "Nothing is written there: {0}", refusal));
         }
 
         var text = ExportText(runId);
@@ -98,7 +100,7 @@ public static class HistoryActions
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            throw new BusinessException($"Das Protokoll konnte nicht gespeichert werden: {exception.Message.Trim()}");
+            throw new BusinessException(F("Das Protokoll konnte nicht gespeichert werden: {0}", "The log could not be saved: {0}", exception.Message.Trim()));
         }
 
         return target;
@@ -139,13 +141,13 @@ public static class HistoryActions
 
     private static string BackupText(CleanRun run) => run.BackupState switch
     {
-        BackupState.Backed => $"gesichert, {GermanText.Size(run.BackedUpBytes)} bis {Expiry(run)}",
-        BackupState.Partial => $"teilweise gesichert, {GermanText.Size(run.BackedUpBytes)} bis {Expiry(run)}",
-        BackupState.PartlyRestored => $"teilweise wiederhergestellt, {GermanText.Size(run.BackedUpBytes)} bis {Expiry(run)}",
-        BackupState.Restored => "wiederhergestellt",
-        BackupState.Expired => "abgelaufen",
-        BackupState.Deleted => "gelöscht",
-        _ => "ohne Sicherung",
+        BackupState.Backed => F("gesichert, {0} bis {1}", "backed up, {0} until {1}", GermanText.Size(run.BackedUpBytes), Expiry(run)),
+        BackupState.Partial => F("teilweise gesichert, {0} bis {1}", "partly backed up, {0} until {1}", GermanText.Size(run.BackedUpBytes), Expiry(run)),
+        BackupState.PartlyRestored => F("teilweise wiederhergestellt, {0} bis {1}", "partly restored, {0} until {1}", GermanText.Size(run.BackedUpBytes), Expiry(run)),
+        BackupState.Restored => T("wiederhergestellt", "restored"),
+        BackupState.Expired => T("abgelaufen", "expired"),
+        BackupState.Deleted => T("gelöscht", "deleted"),
+        _ => T("ohne Sicherung", "without backup"),
     };
 
     private static string Expiry(CleanRun run) => run.BackupExpiresAt is { } expiry ? GermanText.Stamp(expiry) : "–";

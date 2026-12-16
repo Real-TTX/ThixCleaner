@@ -68,7 +68,7 @@ public partial class MainWindow : MatWindow
             e.Handled = true;
             CloseToTrayOrExit();
         };
-        ToolTip.SetTip(ComputerPanel, "Dieser Computer");
+        ToolTip.SetTip(ComputerPanel, T("Dieser Computer", "This computer"));
         ShowComputer();
 
         foreach (var section in Enum.GetValues<Section>())
@@ -80,7 +80,7 @@ public partial class MainWindow : MatWindow
         var command = Ui.CommandKey.Name;
         BuildMenu();
 
-        _items[Section.Settings] = new MatNavItem("settings", "Einstellungen", $"{command}+,");
+        _items[Section.Settings] = new MatNavItem("settings", T("Einstellungen", "Settings"), $"{command}+,");
         Sidebar.Settings = _items[Section.Settings];
         Sidebar.Version = AppInfo.Version;
         Sidebar.Channel = AppInfo.Channel;
@@ -300,19 +300,19 @@ public partial class MainWindow : MatWindow
 
     private static (string Icon, string Label) NavOf(Section section) => section switch
     {
-        Section.Overview => ("dashboard", "Übersicht"),
-        Section.Clean => ("broom", "Reinigung"),
+        Section.Overview => ("dashboard", T("Übersicht", "Overview")),
+        Section.Clean => ("broom", T("Reinigung", "Cleaning")),
         Section.Registry => ("registry", "Registry"),
-        Section.Leftovers => ("archive", "App-Reste"),
-        Section.Startup => ("power", "Autostart"),
+        Section.Leftovers => ("archive", T("App-Reste", "App leftovers")),
+        Section.Startup => ("power", T("Autostart", "Startup")),
         Section.Tweaks => ("sliders", "Tweaks"),
-        Section.Programs => ("box", "Programme"),
-        Section.SoftwareUpdates => ("refresh", "Software-Updates"),
-        Section.Disk => ("hard-drive", "Speicher"),
-        Section.Duplicates => ("copy", "Duplikate"),
-        Section.History => ("restore", "Verlauf"),
-        Section.Profiles => ("list-checks", "Profile"),
-        _ => ("settings", "Einstellungen"),
+        Section.Programs => ("box", T("Programme", "Programs")),
+        Section.SoftwareUpdates => ("refresh", T("Software-Updates", "Software updates")),
+        Section.Disk => ("hard-drive", T("Speicher", "Disk")),
+        Section.Duplicates => ("copy", T("Duplikate", "Duplicates")),
+        Section.History => ("restore", T("Verlauf", "History")),
+        Section.Profiles => ("list-checks", T("Profile", "Profiles")),
+        _ => ("settings", T("Einstellungen", "Settings")),
     };
 
     private static Control CreatePage(Section section) => section switch
@@ -463,12 +463,12 @@ public partial class MainWindow : MatWindow
         var status = SyncService.Status;
         (CloudText.Text, var dot) = status.State switch
         {
-            CloudState.Online => ($"Synchronisiert · {cloud.UserName}", "Mat.Success"),
-            CloudState.Syncing => ("Synchronisiere …", "Mat.Accent"),
-            CloudState.Connecting => ("Verbinde …", "Mat.Accent"),
-            CloudState.Offline => ("Cloud nicht erreichbar", "Mat.Warning"),
-            CloudState.SignedOut => ("Abgemeldet – neu anmelden", "Mat.Danger"),
-            _ => cloud.IsConnected ? ("Cloud verbunden", "Mat.Success") : ("Mit Cloud verbinden", (string?)null),
+            CloudState.Online => (F("Synchronisiert · {0}", "Synced · {0}", cloud.UserName), "Mat.Success"),
+            CloudState.Syncing => (T("Synchronisiere …", "Syncing …"), "Mat.Accent"),
+            CloudState.Connecting => (T("Verbinde …", "Connecting …"), "Mat.Accent"),
+            CloudState.Offline => (T("Cloud nicht erreichbar", "Cloud not reachable"), "Mat.Warning"),
+            CloudState.SignedOut => (T("Abgemeldet – neu anmelden", "Signed out – sign in again"), "Mat.Danger"),
+            _ => cloud.IsConnected ? (T("Cloud verbunden", "Cloud connected"), "Mat.Success") : (T("Mit Cloud verbinden", "Connect to cloud"), (string?)null),
         };
         CloudDot.IsVisible = dot is not null;
         if (dot is not null)
@@ -476,7 +476,7 @@ public partial class MainWindow : MatWindow
             CloudDot.Use(Shape.FillProperty, dot);
         }
 
-        var tip = status.LastSync is { } last ? $"{status.Message} (zuletzt {last:HH:mm:ss})" : status.Message;
+        var tip = status.LastSync is { } last ? F("{0} (zuletzt {1})", "{0} (last {1})", status.Message, last.ToString("T", Culture)) : status.Message;
         ToolTip.SetTip(CloudStatus, IsSidebarCollapsed ? $"{CloudText.Text}\n{tip}" : tip);
         AutomationProperties.SetName(CloudStatus, CloudText.Text);
     }

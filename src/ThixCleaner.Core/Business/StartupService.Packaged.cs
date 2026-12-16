@@ -37,21 +37,24 @@ public static partial class StartupService
     /// The note of the Autostart page when Get-AppxPackage gave no list (no JSON: PowerShell in the Constrained Language Mode) – the startup tasks of the
     /// packaged apps are unknown then, not none.
     /// </summary>
-    public const string PackagesUnreadableNote = "App-Pakete konnten nicht gelesen werden: PowerShell gab keine Liste zurück (etwa im eingeschränkten " +
-                                                 "Sprachmodus, den ein Administrator vorgeben kann) – der Autostart der Apps aus dem Microsoft Store fehlt hier.";
+    public static string PackagesUnreadableNote => T("App-Pakete konnten nicht gelesen werden: PowerShell gab keine Liste zurück (etwa im eingeschränkten " +
+                                                     "Sprachmodus, den ein Administrator vorgeben kann) – der Autostart der Apps aus dem Microsoft Store fehlt hier.",
+                                                     "App packages could not be read: PowerShell returned no list (for example in the constrained language mode " +
+                                                     "an administrator can enforce) – the startup of the apps from the Microsoft Store is missing here.");
 
     private static async Task<List<StartupEntry>> PackagedTasksAsync(List<string> notes, CancellationToken cancellationToken)
     {
         if (Machine.Commands.Find("powershell") is null)
         {
-            notes.Add("Apps aus Paketen (Microsoft Store): PowerShell fehlt auf diesem Computer – ihr Autostart lässt sich nicht lesen.");
+            notes.Add(T("Apps aus Paketen (Microsoft Store): PowerShell fehlt auf diesem Computer – ihr Autostart lässt sich nicht lesen.",
+                "Apps from packages (Microsoft Store): PowerShell is missing on this computer – their startup cannot be read."));
             return [];
         }
 
         var result = await Machine.Commands.RunAsync("powershell", AppPackages.ListArguments, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded && result.Output.Trim().Length == 0)
         {
-            notes.Add($"Die Apps aus Paketen (Microsoft Store) ließen sich nicht lesen: {result.Message}");
+            notes.Add(F("Die Apps aus Paketen (Microsoft Store) ließen sich nicht lesen: {0}", "The apps from packages (Microsoft Store) could not be read: {0}", result.Message));
             return [];
         }
 
@@ -87,7 +90,7 @@ public static partial class StartupService
         catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
             var app = manifest.DisplayName.Length > 0 && !AppPackages.IsResourceReference(manifest.DisplayName) ? manifest.DisplayName : package.Name;
-            notes.Add($"Der Autostart der App „{app}“ (App-Paket) ließ sich nicht lesen: {exception.Message}");
+            notes.Add(F("Der Autostart der App „{0}“ (App-Paket) ließ sich nicht lesen: {1}", "The startup of the app “{0}” (app package) could not be read: {1}", app, exception.Message));
             return null;
         }
     }
@@ -136,7 +139,10 @@ public static partial class StartupService
             State = state is PackagedTaskState.Enabled or PackagedTaskState.EnabledByPolicy ? StartupState.Enabled : StartupState.Disabled,
             Impact = Estimate(name, program, exists),
             IsReadOnly = byPolicy,
-            ReadOnlyReason = byPolicy ? $"Eine Richtlinie der Organisation legt fest, ob „{name}“ beim Anmelden startet – ThixCleaner ändert das nicht." : "",
+            ReadOnlyReason = byPolicy
+                ? F("Eine Richtlinie der Organisation legt fest, ob „{0}“ beim Anmelden startet – ThixCleaner ändert das nicht.",
+                    "A policy of your organization sets whether “{0}” starts at sign-in – ThixCleaner does not change that.", name)
+                : "",
             CanToggle = !byPolicy,
             CanDelete = false,
         };
@@ -150,9 +156,11 @@ public static partial class StartupService
     {
         var key = PackagedStateKey(entry.PackageFamilyName, entry.TaskId);
         var value = RegistryValue.DWord(PackagedStateValue, (int)(enabled ? PackagedTaskState.Enabled : PackagedTaskState.DisabledByUser));
-        var message = enabled ? "Aktiviert – startet wieder bei der Anmeldung." : "Deaktiviert – startet nicht mehr bei der Anmeldung (wie im Task-Manager).";
+        var message = enabled
+            ? T("Aktiviert – startet wieder bei der Anmeldung.", "Enabled – starts again at sign-in.")
+            : T("Deaktiviert – startet nicht mehr bei der Anmeldung (wie im Task-Manager).", "Disabled – no longer starts at sign-in (as in Task Manager).");
         var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.StartupEntry, Message = message };
-        return RunAsync(entry, enabled ? "aktiviert" : "deaktiviert", null, session =>
+        return RunAsync(entry, enabled ? T("aktiviert", "enabled") : T("deaktiviert", "disabled"), null, session =>
         {
             var item = session.SetRegistryValue(key, value, options);
             if (RunSession.DataOf(item) is { } data)
@@ -171,8 +179,10 @@ public static partial class StartupService
 
     /// <summary>Why a packaged app's task is not deleted.</summary>
     private static string PackagedNoDeleteReason(StartupEntry entry) =>
-        $"„{entry.Name}“ ist der Autostart einer App aus einem Paket (Microsoft Store) – er lässt sich nur aktivieren und deaktivieren und geht mit der App, " +
-        "wenn sie deinstalliert wird.";
+        F("„{0}“ ist der Autostart einer App aus einem Paket (Microsoft Store) – er lässt sich nur aktivieren und deaktivieren und geht mit der App, " +
+          "wenn sie deinstalliert wird.",
+          "“{0}” is the startup of an app from a package (Microsoft Store) – it can only be enabled and disabled and goes with the app " +
+          "when it is uninstalled.", entry.Name);
 
     /// <summary>A text of the manifest as it is meant: a "ms-resource:" name looked up in the package (only on this computer), null when there is none.</summary>
     private static string? PackagedText(AppPackages.Package package, string text)

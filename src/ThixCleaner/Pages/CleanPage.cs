@@ -20,14 +20,17 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class CleanPage : UserControl, IPage
 {
-    public const string Heading = "Reinigung";
+    public static string Heading => T("Reinigung", "Cleaning");
 
-    public const string Intro = "Temporäre Dateien, Caches und Browser-Spuren auswählen, analysieren und bereinigen – was davon zuerst in die Sicherung kommt, " +
-                                "legt „Reinigung & Sicherung“ in den Einstellungen fest.";
+    public static string Intro => T("Temporäre Dateien, Caches und Browser-Spuren auswählen, analysieren und bereinigen – was davon zuerst in die Sicherung kommt, " +
+                                    "legt „Reinigung & Sicherung“ in den Einstellungen fest.",
+                                    "Select, analyze and clean temporary files, caches and browser traces – what of it goes into the backup first " +
+                                    "is set by “Cleaning & backup” in the settings.");
 
-    public const string EmptyText = "Links auswählen, was bereinigt werden soll, dann „Analysieren“ – dabei wird noch nichts verändert.";
+    public static string EmptyText => T("Links auswählen, was bereinigt werden soll, dann „Analysieren“ – dabei wird noch nichts verändert.",
+        "Select on the left what to clean, then “Analyze” – nothing is changed yet.");
 
-    private static readonly string[] Sorts = ["Größte zuerst", "Nach Name", "Wie in der Liste"];
+    private static string[] Sorts => [T("Größte zuerst", "Largest first"), T("Nach Name", "By name"), T("Wie in der Liste", "As in the list")];
 
     private readonly Panel _root = new();
     private readonly ComboBox _profiles = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -40,13 +43,13 @@ public sealed class CleanPage : UserControl, IPage
     private readonly ContentControl _content = new();
     private readonly Control _empty = PageLayout.EmptyState("broom", EmptyText);
     private readonly CleanProgressView _progress = new();
-    private readonly Button _analyse = PageLayout.Primary("search", "Analysieren");
-    private readonly Button _clean = PageLayout.Primary("broom", "Reinigen");
-    private readonly Button _reanalyse = PageLayout.Button("refresh", "Erneut analysieren");
-    private readonly Button _again = PageLayout.Primary("search", "Neue Analyse");
+    private readonly Button _analyse = PageLayout.Primary("search", T("Analysieren", "Analyze"));
+    private readonly Button _clean = PageLayout.Primary("broom", T("Reinigen", "Clean"));
+    private readonly Button _reanalyse = PageLayout.Button("refresh", T("Erneut analysieren", "Analyze again"));
+    private readonly Button _again = PageLayout.Primary("search", T("Neue Analyse", "New analysis"));
     private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _undo = ReviewSteps.UndoButton();
-    private readonly Button _cancel = PageLayout.Button("x", "Abbrechen");
+    private readonly Button _cancel = PageLayout.Button("x", T("Abbrechen", "Cancel"));
     private List<CleanProfile> _profileList = [];
     private CleanProfile? _profile;
     private ScanResult? _scan;
@@ -61,28 +64,28 @@ public sealed class CleanPage : UserControl, IPage
         _tree = new CleanerTree(Machine.Platform);
         _tree.SelectionChanged += (_, _) => OnSelectionChanged();
         _categories = [.. CleanerCatalog.Tree(Machine.Platform).Select(category => category.Category)];
-        _toolbar = new ListToolbar("Ergebnisse durchsuchen", ["Alle Bereiche", .. _categories.Select(Texts.Of)], Sorts);
+        _toolbar = new ListToolbar(T("Ergebnisse durchsuchen", "Search results"), [T("Alle Bereiche", "All areas"), .. _categories.Select(Texts.Of)], Sorts);
         _toolbar.Changed += (_, _) => Fill();
         _table = new DataTable(
         [
-            new TableColumn("Ort", GridLength.Star, row => Place((ResultRow)row)),
-            new TableColumn("Dateien", new GridLength(110), row => DataTable.Text(Texts.FilesOf(((ResultRow)row).Finding, ((ResultRow)row).Location), muted: true),
+            new TableColumn(T("Ort", "Location"), GridLength.Star, row => Place((ResultRow)row)),
+            new TableColumn(T("Dateien", "Files"), new GridLength(110), row => DataTable.Text(Texts.FilesOf(((ResultRow)row).Finding, ((ResultRow)row).Location), muted: true),
                 HorizontalAlignment.Right),
-            new TableColumn("Größe", new GridLength(96), row => DataTable.Text(Texts.Amount(((ResultRow)row).Finding, ((ResultRow)row).Location), strong: true),
+            new TableColumn(T("Größe", "Size"), new GridLength(96), row => DataTable.Text(Texts.Amount(((ResultRow)row).Finding, ((ResultRow)row).Location), strong: true),
                 HorizontalAlignment.Right),
             new TableColumn("Status", new GridLength(170), row => new StatePill().Show(Texts.StateOf(((ResultRow)row).Finding), Texts.ColorOf(((ResultRow)row).Finding))),
-        ], "Ergebnis der Analyse")
+        ], T("Ergebnis der Analyse", "Analysis result"))
         {
-            EmptyText = "Nichts gefunden, was zu dieser Suche passt.",
+            EmptyText = T("Nichts gefunden, was zu dieser Suche passt.", "Nothing found that matches this search."),
             KeyOf = row => row is ResultRow result ? $"{result.Finding.Cleaner.Id}|{result.Location.Path}" : row,
         };
         _table.List.SelectionMode = SelectionMode.Single;
 
         _profiles.SelectionChanged += (_, _) => OnProfileChosen();
-        AutomationProperties.SetName(_profiles, "Profil");
-        ToolTip.SetTip(_profiles, "Das Profil gibt die Auswahl, die eigenen Ordner und die Ausnahmen vor.");
+        AutomationProperties.SetName(_profiles, T("Profil", "Profile"));
+        ToolTip.SetTip(_profiles, T("Das Profil gibt die Auswahl, die eigenen Ordner und die Ausnahmen vor.", "The profile sets the selection, the custom folders and the exclusions."));
         var profileRow = new DockPanel { Margin = new Thickness(0, 0, 14, 14) };
-        var profileLabel = new TextBlock { Text = "Profil", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) }.Themed("MatText.Muted");
+        var profileLabel = new TextBlock { Text = T("Profil", "Profile"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) }.Themed("MatText.Muted");
         DockPanel.SetDock(profileLabel, Dock.Left);
         profileRow.Children.Add(profileLabel);
         profileRow.Children.Add(_profiles);
@@ -245,13 +248,13 @@ public sealed class CleanPage : UserControl, IPage
     {
         if (_tree.SelectedIds.Count == 0)
         {
-            _message.Show("Bitte links mindestens einen Bereich auswählen.", InfoSeverity.Info);
+            _message.Show(T("Bitte links mindestens einen Bereich auswählen.", "Please select at least one area on the left."), InfoSeverity.Info);
             return;
         }
 
         _message.Hide();
         _work = new CancellationTokenSource();
-        _progress.Start("Analysiere …");
+        _progress.Start(T("Analysiere …", "Analyzing …"));
         SetMode(Mode.Scanning);
         var progress = new Progress<ScanProgress>(_progress.Show);
         try
@@ -277,7 +280,7 @@ public sealed class CleanPage : UserControl, IPage
         Fill();
         if (scan.Cancelled)
         {
-            _message.Show("Die Analyse wurde abgebrochen – das Ergebnis ist unvollständig.", InfoSeverity.Warning);
+            _message.Show(T("Die Analyse wurde abgebrochen – das Ergebnis ist unvollständig.", "The analysis was cancelled – the result is incomplete."), InfoSeverity.Warning);
         }
     }
 
@@ -309,7 +312,7 @@ public sealed class CleanPage : UserControl, IPage
         var chosen = Chosen();
         var preview = CleanService.Preview(chosen);
         _work = new CancellationTokenSource();
-        _progress.Start("Reinige …");
+        _progress.Start(T("Reinige …", "Cleaning …"));
         SetMode(Mode.Cleaning);
         try
         {
@@ -363,8 +366,9 @@ public sealed class CleanPage : UserControl, IPage
             // as the user, what needs administrator rights through the helper (the system asks) – the result counts both
             var result = await RunRevert.AllAsync(_done.Id);
             _message.Show(result.Failed == 0
-                ? $"Wiederhergestellt: {Texts.Count(result.Restored, "Element", "Elemente")}."
-                : $"{Texts.Count(result.Restored, "Element", "Elemente")} wiederhergestellt, {Texts.Count(result.Failed, "Element", "Elemente")} nicht – Einzelheiten im Verlauf.",
+                ? F("Wiederhergestellt: {0}.", "Restored: {0}.", Texts.Count(result.Restored, T("Element", "item"), T("Elemente", "items")))
+                : F("{0} wiederhergestellt, {1} nicht – Einzelheiten im Verlauf.", "{0} restored, {1} not – details in History.",
+                    Texts.Count(result.Restored, T("Element", "item"), T("Elemente", "items")), Texts.Count(result.Failed, T("Element", "item"), T("Elemente", "items"))),
                 result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
             ShowDone(HistoryService.Get(_done.Id) ?? result.Run);
         }
@@ -420,7 +424,8 @@ public sealed class CleanPage : UserControl, IPage
         var missing = _tree.SelectedIds.Count(id => _scan.Find(id) is null);
         if (missing > 0)
         {
-            _message.Show($"{Texts.Count(missing, "neu gewählter Bereich ist", "neu gewählte Bereiche sind")} noch nicht analysiert – „Erneut analysieren“.", InfoSeverity.Info);
+            _message.Show(F("{0} noch nicht analysiert – „Erneut analysieren“.", "{0} not analyzed yet – “Analyze again”.",
+                Texts.Count(missing, T("neu gewählter Bereich ist", "newly chosen area is"), T("neu gewählte Bereiche sind", "newly chosen areas are"))), InfoSeverity.Info);
         }
         else
         {
@@ -470,7 +475,7 @@ public sealed class CleanPage : UserControl, IPage
         {
             Ui.FormatSize(cleanable.Sum(finding => finding.Bytes)),
             what,
-            empty > 0 ? $"{Texts.Count(empty, "Bereich", "Bereiche")} leer" : "",
+            empty > 0 ? F("{0} leer", "{0} empty", Texts.Count(empty, T("Bereich", "area"), T("Bereiche", "areas"))) : "",
         }.Where(part => part.Length > 0));
         _clean.IsEnabled = cleanable.Count > 0;
     }

@@ -23,6 +23,13 @@ public sealed class TweakDetailView : UserControl
 
     public const string HistoryTab = "Verlauf";
 
+    // the tabs' keys above stay constants (SelectTab's switch, the pictures, the tests); their headers are the words of the language
+    private static string OverviewHeader => T("Übersicht", "Overview");
+
+    private static string ChangesHeader => T("Änderungen", "Changes");
+
+    private static string HistoryHeader => T("Verlauf", "History");
+
     private readonly MatIcon _icon = new() { Size = 22, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _title = new();
     private readonly TextBlock _subtitle = new();
@@ -39,7 +46,7 @@ public sealed class TweakDetailView : UserControl
     private readonly DataTable _changes;
     private readonly TextBlock _changesIntro = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 12), MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly DataTable _history;
-    private readonly Button _apply = PageLayout.Primary("check", "Anwenden");
+    private readonly Button _apply = PageLayout.Primary("check", T("Anwenden", "Apply"));
     private readonly Button _openRun = ReviewSteps.HistoryButton();
     private readonly Button _back = PageLayout.Back();
     private readonly Button _reset = TweaksPage.ResetButton();
@@ -79,7 +86,7 @@ public sealed class TweakDetailView : UserControl
         about.Padding = new Thickness(24, 20); // after the theme
         var facts = new Border { Child = _facts, Padding = new Thickness(20, 6) }.Themed("MatCard");
         facts.Padding = new Thickness(20, 6);
-        _overviewTab = PageLayout.Tab(OverviewTab, new StackPanel
+        _overviewTab = PageLayout.Tab(OverviewHeader, new StackPanel
         {
             Spacing = 16,
             Margin = new Thickness(0, 14, 0, 8),
@@ -91,38 +98,38 @@ public sealed class TweakDetailView : UserControl
         // Änderungen: every value of the tweak on this machine
         _changes = new DataTable(
         [
-            new TableColumn("Wert", new GridLength(2.4, GridUnitType.Star), row => ValueCell((TweakChangeState)row)),
-            new TableColumn("Jetzt", new GridLength(1, GridUnitType.Star), row => Mono(((TweakChangeState)row).Now)),
-            new TableColumn("Angewendet", new GridLength(1, GridUnitType.Star), row => Mono(((TweakChangeState)row).AppliedText)),
-            new TableColumn("Standard", new GridLength(1.2, GridUnitType.Star), row => Mono(Texts.StandardOf((TweakChangeState)row))),
-            new TableColumn("Zustand", new GridLength(150), row => SideCell((TweakChangeState)row)),
-        ], "Änderungen des Tweaks")
+            new TableColumn(T("Wert", "Value"), new GridLength(2.4, GridUnitType.Star), row => ValueCell((TweakChangeState)row)),
+            new TableColumn(T("Jetzt", "Now"), new GridLength(1, GridUnitType.Star), row => Mono(((TweakChangeState)row).Now)),
+            new TableColumn(T("Angewendet", "Applied"), new GridLength(1, GridUnitType.Star), row => Mono(((TweakChangeState)row).AppliedText)),
+            new TableColumn(T("Standard", "Default"), new GridLength(1.2, GridUnitType.Star), row => Mono(Texts.StandardOf((TweakChangeState)row))),
+            new TableColumn(T("Zustand", "State"), new GridLength(150), row => SideCell((TweakChangeState)row)),
+        ], T("Änderungen des Tweaks", "Changes of the tweak"))
         {
             KeyOf = row => row is TweakChangeState state ? $"{state.Change.Place}|{state.Change.Name}" : row,
-            EmptyText = "Auf diesem System ändert der Tweak keinen Wert.",
+            EmptyText = T("Auf diesem System ändert der Tweak keinen Wert.", "On this system the tweak changes no value."),
         };
         _changesIntro.Themed("MatText.Muted");
         var changesPanel = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
         changesPanel.Children.Add(_changesIntro);
         Grid.SetRow(_changes, 1);
         changesPanel.Children.Add(_changes);
-        _changesTab = PageLayout.Tab(ChangesTab, changesPanel, scroll: false);
+        _changesTab = PageLayout.Tab(ChangesHeader, changesPanel, scroll: false);
 
         // Verlauf: the runs of this device that changed it
         _history = new DataTable(
         [
-            new TableColumn("Lauf", new GridLength(2, GridUnitType.Star), row => RunCell((TweakHistoryEntry)row)),
-            new TableColumn("Ergebnis", new GridLength(2, GridUnitType.Star), row => OutcomeCell((TweakHistoryEntry)row)),
-            new TableColumn("Sicherung", new GridLength(1.2, GridUnitType.Star), row => DataTable.Text(BackupOf(((TweakHistoryEntry)row).Run), muted: true)),
-        ], "Läufe des Tweaks")
+            new TableColumn(T("Lauf", "Run"), new GridLength(2, GridUnitType.Star), row => RunCell((TweakHistoryEntry)row)),
+            new TableColumn(T("Ergebnis", "Result"), new GridLength(2, GridUnitType.Star), row => OutcomeCell((TweakHistoryEntry)row)),
+            new TableColumn(T("Sicherung", "Backup"), new GridLength(1.2, GridUnitType.Star), row => DataTable.Text(BackupOf(((TweakHistoryEntry)row).Run), muted: true)),
+        ], T("Läufe des Tweaks", "Runs of the tweak"))
         {
             KeyOf = row => row is TweakHistoryEntry entry ? entry.Run.Id : row,
-            EmptyText = "Noch kein Lauf von ThixCleaner hat diesen Tweak geändert.",
+            EmptyText = T("Noch kein Lauf von ThixCleaner hat diesen Tweak geändert.", "No run of ThixCleaner has changed this tweak yet."),
         };
         _history.Margin = new Thickness(0, 14, 0, 0);
         _history.SelectionChanged += (_, _) => UpdateActions();
         _history.RowActivated += (_, row) => RunRequested?.Invoke(this, ((TweakHistoryEntry)row).Run.Id);
-        _historyTab = PageLayout.Tab(HistoryTab, _history, scroll: false);
+        _historyTab = PageLayout.Tab(HistoryHeader, _history, scroll: false);
 
         _tabs.Items.Add(_overviewTab);
         _tabs.Items.Add(_changesTab);
@@ -225,15 +232,19 @@ public sealed class TweakDetailView : UserControl
         _notesBlock.IsVisible = _notes.Children.Count > 0;
         _facts.Facts = FactsOf(entry);
         _changesIntro.Text = Core.Machines.Machine.IsMacOS
-            ? "Die Schlüssel der Einstellungen von macOS, wie sie jetzt sind: „Anwenden“ schreibt genau die Spalte „Angewendet“, „Auf Standard zurücksetzen“ " +
-              "die Spalte „Standard“ („nicht gesetzt“: der Schlüssel wird gelöscht)."
-            : "Die Werte der Registry, wie sie jetzt sind: „Anwenden“ schreibt genau die Spalte „Angewendet“, „Auf Standard zurücksetzen“ die Spalte " +
-              "„Standard“ („nicht gesetzt“: der Wert wird entfernt).";
+            ? T("Die Schlüssel der Einstellungen von macOS, wie sie jetzt sind: „Anwenden“ schreibt genau die Spalte „Angewendet“, „Auf Standard zurücksetzen“ " +
+                "die Spalte „Standard“ („nicht gesetzt“: der Schlüssel wird gelöscht).",
+                "The keys of the macOS settings as they are now: “Apply” writes exactly the column “Applied”, “Reset to default” " +
+                "the column “Default” (“not set”: the key is deleted).")
+            : T("Die Werte der Registry, wie sie jetzt sind: „Anwenden“ schreibt genau die Spalte „Angewendet“, „Auf Standard zurücksetzen“ die Spalte " +
+                "„Standard“ („nicht gesetzt“: der Wert wird entfernt).",
+                "The registry values as they are now: “Apply” writes exactly the column “Applied”, “Reset to default” the column " +
+                "“Default” (“not set”: the value is removed).");
         _changes.Items = [.. entry.Changes];
-        _changesTab.Header = entry.Changes.Count > 1 ? $"{ChangesTab} ({entry.Changes.Count})" : ChangesTab;
+        _changesTab.Header = entry.Changes.Count > 1 ? $"{ChangesHeader} ({entry.Changes.Count})" : ChangesHeader;
         var history = TweakService.HistoryOf(tweak.Id);
         _history.Items = [.. history];
-        _historyTab.Header = history.Count > 0 ? $"{HistoryTab} ({history.Count})" : HistoryTab;
+        _historyTab.Header = history.Count > 0 ? $"{HistoryHeader} ({history.Count})" : HistoryHeader;
         if (changed)
         {
             _tabs.SelectedIndex = 0;
@@ -250,7 +261,8 @@ public sealed class TweakDetailView : UserControl
         if (!AccessGuard.CanApplyTweaks)
         {
             // the same fact as the notice of the list, in its colour
-            Message.Show("Ein Administrator hat Tweaks abgeschaltet (Richtlinie DisableTweaks) – hier steht nur, was eingestellt ist.", InfoSeverity.Warning);
+            Message.Show(T("Ein Administrator hat Tweaks abgeschaltet (Richtlinie DisableTweaks) – hier steht nur, was eingestellt ist.",
+                "An administrator has turned tweaks off (policy DisableTweaks) – this only shows what is set."), InfoSeverity.Warning);
             return;
         }
 
@@ -261,7 +273,7 @@ public sealed class TweakDetailView : UserControl
 
         if (entry.State == TweakState.Managed)
         {
-            Message.Show($"{entry.Reason} ThixCleaner ändert diesen Tweak nicht.", InfoSeverity.Info);
+            Message.Show(F("{0} ThixCleaner ändert diesen Tweak nicht.", "{0} ThixCleaner does not change this tweak.", entry.Reason), InfoSeverity.Info);
         }
         else if (entry.State == TweakState.Unknown && !entry.CanApply && !entry.CanReset)
         {
@@ -288,20 +300,22 @@ public sealed class TweakDetailView : UserControl
         if (tweak.Note.Length > 0)
         {
             notes.Add(tweak.Risk == Risk.Caution
-                ? ReviewSteps.Note("alert", "Mat.WarningText", "Vorsicht", tweak.Note)
-                : ReviewSteps.Note("info", "Mat.InfoText", "Gut zu wissen", tweak.Note));
+                ? ReviewSteps.Note("alert", "Mat.WarningText", T("Vorsicht", "Caution"), tweak.Note)
+                : ReviewSteps.Note("info", "Mat.InfoText", T("Gut zu wissen", "Good to know"), tweak.Note));
         }
 
         if (tweak.EffectUncertain)
         {
-            notes.Add(ReviewSteps.Note("help-circle", "Mat.TextMuted", "Wirkung nicht garantiert",
-                "Der Wert wird gespeichert, aber ob das System ihn in jeder Version beachtet, ist nicht belegt."));
+            notes.Add(ReviewSteps.Note("help-circle", "Mat.TextMuted", T("Wirkung nicht garantiert", "Effect not guaranteed"),
+                T("Der Wert wird gespeichert, aber ob das System ihn in jeder Version beachtet, ist nicht belegt.",
+                    "The value is saved, but whether the system honors it in every version is not documented.")));
         }
 
         if (entry.Untested)
         {
-            notes.Add(ReviewSteps.Note("help-circle", "Mat.TextMuted", "Nicht geprüft",
-                "Dieser Tweak wurde für diese Version des Systems noch nicht geprüft – deshalb ist er nicht empfohlen."));
+            notes.Add(ReviewSteps.Note("help-circle", "Mat.TextMuted", T("Nicht geprüft", "Not checked"),
+                T("Dieser Tweak wurde für diese Version des Systems noch nicht geprüft – deshalb ist er nicht empfohlen.",
+                    "This tweak has not been checked for this version of the system yet – so it is not recommended.")));
         }
 
         return notes;
@@ -315,38 +329,40 @@ public sealed class TweakDetailView : UserControl
         var says = entry.State == TweakState.Managed || entry.Reason.StartsWith(word, StringComparison.OrdinalIgnoreCase);
         var facts = new List<MatFact>
         {
-            new("Zustand", entry.Reason.Length == 0 ? word : says ? entry.Reason : $"{word} – {entry.Reason}"),
-            new("Bereich", TweakCatalog.CategoryName(tweak.Category)),
-            new("Wirkt", Texts.WhenOf(tweak.Effect)),
-            new("Empfohlen", entry.IsRecommended ? "Ja" : tweak.Recommended ? "Nein – für diese Version nicht geprüft" : "Nein"),
+            new(T("Zustand", "State"), entry.Reason.Length == 0 ? word : says ? entry.Reason : $"{word} – {entry.Reason}"),
+            new(T("Bereich", "Area"), TweakCatalog.CategoryName(tweak.Category)),
+            new(T("Wirkt", "Takes effect"), Texts.WhenOf(tweak.Effect)),
+            new(T("Empfohlen", "Recommended"), entry.IsRecommended ? T("Ja", "Yes")
+                : tweak.Recommended ? T("Nein – für diese Version nicht geprüft", "No – not checked for this version") : T("Nein", "No")),
         };
         if (tweak.Risk == Risk.Caution)
         {
-            facts.Add(new MatFact("Risiko", "Vorsicht – vor dem Anwenden den Hinweis lesen"));
+            facts.Add(new MatFact(T("Risiko", "Risk"), T("Vorsicht – vor dem Anwenden den Hinweis lesen", "Caution – read the note before applying")));
         }
 
         if (tweak.RequiresAdmin)
         {
-            facts.Add(new MatFact("Rechte", "Ändern braucht Administratorrechte – Windows fragt danach."));
+            facts.Add(new MatFact(T("Rechte", "Rights"), T("Ändern braucht Administratorrechte – Windows fragt danach.", "Changing it needs administrator rights – Windows asks for them.")));
         }
 
         if (tweak.MinVersion is { } minimum)
         {
-            facts.Add(new MatFact("Gibt es ab", TweakService.VersionName(minimum, tweak.Platform)));
+            facts.Add(new MatFact(T("Gibt es ab", "Available from"), TweakService.VersionName(minimum, tweak.Platform)));
         }
 
         if (tweak.Policies.Count > 0)
         {
-            facts.Add(new MatFact("Richtlinie", string.Join("\n", tweak.Policies.Select(policy => $"{policy.Place} › {policy.Name}")), IsMono: true));
+            facts.Add(new MatFact(T("Richtlinie", "Policy"), string.Join("\n", tweak.Policies.Select(policy => $"{policy.Place} › {policy.Name}")), IsMono: true));
         }
 
         // only where ThixCleaner may change it (never a managed tweak, never under DisableTweaks)
         if (AccessGuard.CanApplyTweaks && (entry.CanApply || entry.CanReset))
         {
-            facts.Add(new MatFact("Rückgängig", "Im Verlauf, solange die Sicherung des Laufs da ist; „Auf Standard zurücksetzen“ geht immer."));
+            facts.Add(new MatFact(T("Rückgängig", "Undo"), T("Im Verlauf, solange die Sicherung des Laufs da ist; „Auf Standard zurücksetzen“ geht immer.",
+                "In History, as long as the run’s backup is there; “Reset to default” always works.")));
         }
 
-        facts.Add(new MatFact("Kennung", tweak.Id, IsMono: true));
+        facts.Add(new MatFact(T("Kennung", "ID"), tweak.Id, IsMono: true));
         return facts;
     }
 
@@ -391,5 +407,5 @@ public sealed class TweakDetailView : UserControl
     }
 
     private static string BackupOf(CleanRun run) =>
-        run.HasBackup && run.BackupExpiresAt is { } until ? $"{Texts.Of(run.BackupState)} bis {Texts.Until(until)}" : Texts.Of(run.BackupState);
+        run.HasBackup && run.BackupExpiresAt is { } until ? F("{0} bis {1}", "{0} until {1}", Texts.Of(run.BackupState), Texts.Until(until)) : Texts.Of(run.BackupState);
 }

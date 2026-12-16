@@ -39,7 +39,7 @@ public sealed class BackupSettingsView : UserControl
 
     private readonly TextBlock _backupsValue = new() { FontSize = MatTokens.Type.FsXl, FontWeight = FontWeight.SemiBold };
     private readonly TextBlock _backupsDetail = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button _deleteAllButton = PageLayout.Delete("Alle Sicherungen löschen");
+    private readonly Button _deleteAllButton = PageLayout.Delete(T("Alle Sicherungen löschen", "Delete all backups"));
     private readonly ToggleSwitch _confirm = new() { OnContent = "", OffContent = "" };
     private readonly ComboBox _closeBrowsers = new() { MinWidth = 170 };
     private readonly InfoBar _message = new();
@@ -52,7 +52,7 @@ public sealed class BackupSettingsView : UserControl
         _modes.Theme = Ui.Theme("MatList");
         _modes.ItemContainerTheme = Ui.Theme("MatChoiceRow");
         _modes.ItemsSource = Modes.Select(ModeChoice).ToList();
-        AutomationProperties.SetName(_modes, "Was in die Sicherung kommt");
+        AutomationProperties.SetName(_modes, T("Was in die Sicherung kommt", "What goes into the backup"));
         _modes.SelectionChanged += (_, _) => Apply(() =>
         {
             if (_modes.SelectedIndex >= 0)
@@ -60,17 +60,17 @@ public sealed class BackupSettingsView : UserControl
                 SettingsService.Update(settings => settings with { BackupMode = Modes[_modes.SelectedIndex] });
             }
         });
-        AutomationProperties.SetName(_retention, "Tage, die eine Sicherung bleibt");
+        AutomationProperties.SetName(_retention, T("Tage, die eine Sicherung bleibt", "Days a backup stays"));
         _retention.ValueChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with { BackupRetentionDays = (int)(_retention.Value ?? 7) }));
-        AutomationProperties.SetName(_maxSize, "Höchstgröße aller Sicherungen in GB");
+        AutomationProperties.SetName(_maxSize, T("Höchstgröße aller Sicherungen in GB", "Maximum size of all backups in GB"));
         _maxSize.ValueChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with
         {
             BackupMaxBytes = (long)Math.Round((double)(_maxSize.Value ?? 10) * GigaByte),
         }));
-        AutomationProperties.SetName(_confirm, "Vor jeder Reinigung fragen");
+        AutomationProperties.SetName(_confirm, T("Vor jeder Reinigung fragen", "Ask before every cleaning"));
         _confirm.IsCheckedChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with { ConfirmBeforeCleaning = _confirm.IsChecked == true }));
         _closeBrowsers.ItemsSource = new[] { Texts.Of(BrowserCloseMode.Ask), Texts.Of(BrowserCloseMode.Skip) };
-        AutomationProperties.SetName(_closeBrowsers, "Wenn ein Browser läuft");
+        AutomationProperties.SetName(_closeBrowsers, T("Wenn ein Browser läuft", "When a browser is running"));
         _closeBrowsers.SelectionChanged += (_, _) => Apply(() => SettingsService.Update(settings => settings with
         {
             CloseBrowsers = _closeBrowsers.SelectedIndex == 1 ? BrowserCloseMode.Skip : BrowserCloseMode.Ask,
@@ -78,12 +78,12 @@ public sealed class BackupSettingsView : UserControl
         _deleteAllButton.Click += async (_, _) => await DeleteAllBackupsAsync();
         ActionBar.SetSeparated(_deleteAllButton, false);
 
-        var modeField = FormFields.Field("Was in die Sicherung kommt", new StackPanel { Spacing = 8, Children = { _modeLock, _modes } }, nameof(AppSettings.BackupMode));
+        var modeField = FormFields.Field(T("Was in die Sicherung kommt", "What goes into the backup"), new StackPanel { Spacing = 8, Children = { _modeLock, _modes } }, nameof(AppSettings.BackupMode));
         var limits = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,24,Auto") };
-        var retentionField = FormFields.Field("Aufbewahren", Unit(_retention, "Tage"), nameof(AppSettings.BackupRetentionDays),
-            $"{SettingsService.MinRetentionDays} bis {SettingsService.MaxRetentionDays} Tage; danach ist der Platz wieder frei.");
-        var sizeField = FormFields.Field("Höchstens", Unit(_maxSize, "GB"), nameof(AppSettings.BackupMaxBytes),
-            "Alle Sicherungen zusammen; die ältesten gehen zuerst.");
+        var retentionField = FormFields.Field(T("Aufbewahren", "Keep"), Unit(_retention, T("Tage", "days")), nameof(AppSettings.BackupRetentionDays),
+            F("{0} bis {1} Tage; danach ist der Platz wieder frei.", "{0} to {1} days; then the space is free again.", SettingsService.MinRetentionDays, SettingsService.MaxRetentionDays));
+        var sizeField = FormFields.Field(T("Höchstens", "At most"), Unit(_maxSize, "GB"), nameof(AppSettings.BackupMaxBytes),
+            T("Alle Sicherungen zusammen; die ältesten gehen zuerst.", "All backups together; the oldest go first."));
         limits.Children.Add(retentionField);
         Grid.SetColumn(sizeField, 2);
         limits.Children.Add(sizeField);
@@ -93,8 +93,10 @@ public sealed class BackupSettingsView : UserControl
         {
             Children =
             {
-                SettingsParts.Intro("Was ThixCleaner entfernt, kommt zuerst in eine Sicherung – so lässt sich jede Reinigung im Verlauf rückgängig machen. " +
-                                    "Den Platz gibt die Sicherung frei, sobald sie abläuft oder du sie löschst."),
+                SettingsParts.Intro(T("Was ThixCleaner entfernt, kommt zuerst in eine Sicherung – so lässt sich jede Reinigung im Verlauf rückgängig machen. " +
+                                      "Den Platz gibt die Sicherung frei, sobald sie abläuft oder du sie löschst.",
+                                      "What ThixCleaner removes goes into a backup first – so every cleaning can be undone in History. " +
+                                      "The backup frees its space as soon as it expires or you delete it.")),
                 modeField,
                 limits,
             },
@@ -107,7 +109,7 @@ public sealed class BackupSettingsView : UserControl
                 Spacing = 6,
                 Children =
                 {
-                    new TextBlock { Text = "Sicherungen jetzt" }.Themed("MatText.Muted"),
+                    new TextBlock { Text = T("Sicherungen jetzt", "Backups now") }.Themed("MatText.Muted"),
                     _backupsValue,
                     _backupsDetail.Themed("MatText.Muted"),
                     new ActionBar { Margin = new Thickness(0, 8, 0, 0), Children = { _deleteAllButton } },
@@ -120,18 +122,21 @@ public sealed class BackupSettingsView : UserControl
         {
             Children =
             {
-                SettingsParts.Section("Reinigung"),
+                SettingsParts.Section(T("Reinigung", "Cleaning")),
                 new MatSettingRow
                 {
-                    Title = "Vor jeder Reinigung fragen",
-                    Description = "Zeigt vorher, was entfernt wird, wie viel in die Sicherung kommt und was endgültig ist. Zeitpläne fragen nie.",
+                    Title = T("Vor jeder Reinigung fragen", "Ask before every cleaning"),
+                    Description = T("Zeigt vorher, was entfernt wird, wie viel in die Sicherung kommt und was endgültig ist. Zeitpläne fragen nie.",
+                        "Shows beforehand what is removed, how much goes into the backup and what is permanent. Schedules never ask."),
                     Content = _confirm,
                 },
                 new MatSettingRow
                 {
-                    Title = "Wenn ein Browser läuft",
-                    Description = "Cookies und Verlauf lassen sich nur bei geschlossenem Browser bereinigen – Caches immer. „Nachfragen“ bittet darum, ihn zu " +
-                                  "schließen; „Überspringen“ lässt Cookies und Verlauf dann aus.",
+                    Title = T("Wenn ein Browser läuft", "When a browser is running"),
+                    Description = T("Cookies und Verlauf lassen sich nur bei geschlossenem Browser bereinigen – Caches immer. „Nachfragen“ bittet darum, ihn zu " +
+                                    "schließen; „Überspringen“ lässt Cookies und Verlauf dann aus.",
+                                    "Cookies and history can only be cleaned while the browser is closed – caches always. “Ask” asks you to close it; " +
+                                    "“Skip” then leaves cookies and history out."),
                     Content = _closeBrowsers,
                     BorderThickness = new Thickness(0),
                 },
@@ -183,7 +188,8 @@ public sealed class BackupSettingsView : UserControl
             _modes.IsEnabled = editable && !AccessGuard.IsBackupModeFixed;
             if (AccessGuard.IsBackupModeFixed)
             {
-                _modeLock.Show("Von deiner Organisation festgelegt: es wird immer alles gesichert, nichts wird ohne Sicherung entfernt (Richtlinie RequireBackup).",
+                _modeLock.Show(T("Von deiner Organisation festgelegt: es wird immer alles gesichert, nichts wird ohne Sicherung entfernt (Richtlinie RequireBackup).",
+                        "Set by your organization: everything is always backed up, nothing is removed without a backup (policy RequireBackup)."),
                     InfoSeverity.Info);
             }
             else
@@ -218,10 +224,12 @@ public sealed class BackupSettingsView : UserControl
             return;
         }
 
-        var question = new Confirmation("Alle Sicherungen löschen?",
-            $"{Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")} ({Ui.FormatSize(totals.BackupBytes)}) werden gelöscht – der Platz ist sofort frei. " +
-            "Danach lässt sich keiner dieser Läufe mehr rückgängig machen. Die Protokolle bleiben." + Texts.DisabledStartupLoss(StartupService.DisabledInBackupCount()),
-            "Alle löschen", IsDestructive: true);
+        var question = new Confirmation(T("Alle Sicherungen löschen?", "Delete all backups?"),
+            F("{0} ({1}) werden gelöscht – der Platz ist sofort frei. Danach lässt sich keiner dieser Läufe mehr rückgängig machen. Die Protokolle bleiben.",
+                "{0} ({1}) will be deleted – the space is free at once. After that none of these runs can be undone. The logs stay.",
+                Texts.Count(totals.RevertibleRuns, T("Sicherung", "backup"), T("Sicherungen", "backups")), Ui.FormatSize(totals.BackupBytes))
+            + Texts.DisabledStartupLoss(StartupService.DisabledInBackupCount()),
+            T("Alle löschen", "Delete all"), IsDestructive: true);
         if (!await Confirm(question))
         {
             return;
@@ -231,7 +239,8 @@ public sealed class BackupSettingsView : UserControl
         {
             var (runs, bytes) = HistoryActions.DeleteAllBackups();
             ShowBackups();
-            _message.Show($"{Texts.Count(runs, "Sicherung", "Sicherungen")} gelöscht – {Ui.FormatSize(bytes)} sind wieder frei.", InfoSeverity.Success);
+            _message.Show(F("{0} gelöscht – {1} sind wieder frei.", "{0} deleted – {1} free again.",
+                Texts.Count(runs, T("Sicherung", "backup"), T("Sicherungen", "backups")), Ui.FormatSize(bytes)), InfoSeverity.Success);
         }
         catch (BusinessException exception)
         {
@@ -244,9 +253,10 @@ public sealed class BackupSettingsView : UserControl
         var totals = HistoryService.Totals();
         _backupsValue.Text = Ui.FormatSize(totals.BackupBytes);
         _backupsDetail.Text = totals.RevertibleRuns == 0
-            ? "Gerade liegt nichts in der Sicherung."
-            : $"in {Texts.Count(totals.RevertibleRuns, "Sicherung", "Sicherungen")}{Texts.NextExpiry(totals)}." +
-              " Löschen gibt den Platz sofort frei; die Läufe lassen sich dann nicht mehr rückgängig machen.";
+            ? T("Gerade liegt nichts in der Sicherung.", "Nothing is in the backup right now.")
+            : F("in {0}{1}. Löschen gibt den Platz sofort frei; die Läufe lassen sich dann nicht mehr rückgängig machen.",
+                "in {0}{1}. Deleting frees the space at once; the runs can then no longer be undone.",
+                Texts.Count(totals.RevertibleRuns, T("Sicherung", "backup"), T("Sicherungen", "backups")), Texts.NextExpiry(totals));
         _deleteAllButton.IsVisible = totals.RevertibleRuns > 0;
     }
 

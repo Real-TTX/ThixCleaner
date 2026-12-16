@@ -80,7 +80,7 @@ public sealed class CategoryBars : StackPanel
         var size = new TextBlock { Text = Ui.FormatSize(bar.Bytes), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
         var detail = new TextBlock
         {
-            Text = $"{Texts.Count(bar.Files, "Datei", "Dateien")} · {Texts.Share(bar.Bytes, bar.Total)}",
+            Text = $"{Texts.Count(bar.Files, T("Datei", "file"), T("Dateien", "files"))} · {Texts.Share(bar.Bytes, bar.Total)}",
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         }.Themed("MatText.Muted");
@@ -95,7 +95,7 @@ public sealed class CategoryBars : StackPanel
         Grid.SetColumn(detail, 3);
         grid.Children.Add(detail);
 
-        var tip = $"{Texts.Of(bar.Category)}: {Ui.FormatSize(bar.Bytes)} in {Texts.Count(bar.Files, "Datei", "Dateien")} ({Texts.Share(bar.Bytes, bar.Total)})";
+        var tip = $"{Texts.Of(bar.Category)}: {Ui.FormatSize(bar.Bytes)} in {Texts.Count(bar.Files, T("Datei", "file"), T("Dateien", "files"))} ({Texts.Share(bar.Bytes, bar.Total)})";
         var row = new Button
         {
             Content = grid,
@@ -105,7 +105,7 @@ public sealed class CategoryBars : StackPanel
             IsEnabled = bar.Files > 0,
         }.Themed("MatButton.Ghost");
         AutomationProperties.SetName(row, tip);
-        ToolTip.SetTip(row, bar.Files > 0 ? $"{tip} – die größten Dateien zeigen" : tip);
+        ToolTip.SetTip(row, bar.Files > 0 ? F("{0} – die größten Dateien zeigen", "{0} – show the largest files", tip) : tip);
         row.Click += (_, _) => CategoryChosen?.Invoke(this, bar.Category);
         return row;
     }
@@ -129,19 +129,22 @@ internal static class DiskCards
     {
         var label = DiskAnalyzerService.LabelOf(drive);
         var header = new DockPanel { Children = { CardIcon("hard-drive"), new TextBlock { Text = label, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis } } };
-        var used = new TextBlock { Text = $"{Ui.FormatSize(drive.UsedBytes)} belegt", FontSize = 22, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 0) }.Use(TextBlock.ForegroundProperty, "Mat.Text");
-        var of = new TextBlock { Text = $"von {Ui.FormatSize(drive.TotalBytes)} · {Ui.FormatSize(drive.FreeBytes)} frei{(drive.IsRemovable ? " · Wechseldatenträger" : "")}", Margin = new Thickness(0, 2, 0, 14) }.Themed("MatText.Muted");
+        var used = new TextBlock { Text = F("{0} belegt", "{0} used", Ui.FormatSize(drive.UsedBytes)), FontSize = 22, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 0) }.Use(TextBlock.ForegroundProperty, "Mat.Text");
+        var of = new TextBlock { Text = F("von {0} · {1} frei{2}", "of {0} · {1} free{2}", Ui.FormatSize(drive.TotalBytes), Ui.FormatSize(drive.FreeBytes),
+            drive.IsRemovable ? T(" · Wechseldatenträger", " · removable drive") : ""), Margin = new Thickness(0, 2, 0, 14) }.Themed("MatText.Muted");
         var bar = new SegmentedBar
         {
             ColorIndex = 0,
             Segments =
             [
-                new BarSegment("Belegt", drive.UsedBytes, Ui.FormatSize(drive.UsedBytes), $"Belegt: {Ui.FormatSize(drive.UsedBytes)} ({Ui.FormatShare(drive.UsedBytes, drive.TotalBytes)})"),
-                new BarSegment("Frei", drive.FreeBytes, Ui.FormatSize(drive.FreeBytes), $"Frei: {Ui.FormatSize(drive.FreeBytes)} ({Ui.FormatShare(drive.FreeBytes, drive.TotalBytes)})"),
+                new BarSegment(T("Belegt", "Used"), drive.UsedBytes, Ui.FormatSize(drive.UsedBytes),
+                    F("Belegt: {0} ({1})", "Used: {0} ({1})", Ui.FormatSize(drive.UsedBytes), Ui.FormatShare(drive.UsedBytes, drive.TotalBytes))),
+                new BarSegment(T("Frei", "Free"), drive.FreeBytes, Ui.FormatSize(drive.FreeBytes),
+                    F("Frei: {0} ({1})", "Free: {0} ({1})", Ui.FormatSize(drive.FreeBytes), Ui.FormatShare(drive.FreeBytes, drive.TotalBytes))),
             ],
         };
-        var button = PageLayout.Button("bar-chart", "Analysieren");
-        AutomationProperties.SetName(button, $"{label} analysieren");
+        var button = PageLayout.Button("bar-chart", T("Analysieren", "Analyze"));
+        AutomationProperties.SetName(button, F("{0} analysieren", "Analyze {0}", label));
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.Margin = new Thickness(0, 6, 0, 0);
         button.Click += (_, _) => analyze();
@@ -149,16 +152,16 @@ internal static class DiskCards
         DockPanel.SetDock(button, Dock.Bottom);
         var card = new Border { Child = new DockPanel { Children = { button, new StackPanel { Children = { header, used, of, bar } } } } }.Themed("MatCard");
         card.Padding = new Thickness(20, 18);
-        AutomationProperties.SetName(card, $"{label}: {Ui.FormatSize(drive.UsedBytes)} von {Ui.FormatSize(drive.TotalBytes)} belegt");
+        AutomationProperties.SetName(card, F("{0}: {1} von {2} belegt", "{0}: {1} of {2} used", label, Ui.FormatSize(drive.UsedBytes), Ui.FormatSize(drive.TotalBytes)));
         return card;
     }
 
     /// <summary>A folder: a path (typed, or chosen with the button beside it) and "Analysieren".</summary>
     public static Border Folder(Control path, Button analyze)
     {
-        var header = new DockPanel { Children = { CardIcon("folder"), new TextBlock { Text = "Ordner", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } };
-        var title = new TextBlock { Text = "Einen Ordner analysieren", FontSize = 22, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap }.Use(TextBlock.ForegroundProperty, "Mat.Text");
-        var line = new TextBlock { Text = "Videos, Downloads, ein Projekt – was darin am meisten Platz braucht.", Margin = new Thickness(0, 2, 0, 14), TextWrapping = TextWrapping.Wrap }.Themed("MatText.Muted");
+        var header = new DockPanel { Children = { CardIcon("folder"), new TextBlock { Text = T("Ordner", "Folder"), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } };
+        var title = new TextBlock { Text = T("Einen Ordner analysieren", "Analyze a folder"), FontSize = 22, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap }.Use(TextBlock.ForegroundProperty, "Mat.Text");
+        var line = new TextBlock { Text = T("Videos, Downloads, ein Projekt – was darin am meisten Platz braucht.", "Videos, downloads, a project – what takes up the most space in it."), Margin = new Thickness(0, 2, 0, 14), TextWrapping = TextWrapping.Wrap }.Themed("MatText.Muted");
         var buttons = new ActionBar { Margin = new Thickness(0, 6, 0, 0), Children = { analyze } };
         DockPanel.SetDock(buttons, Dock.Bottom);
         var card = new Border { Child = new DockPanel { Children = { buttons, new StackPanel { Children = { header, title, line, path } } } } }.Themed("MatCard");

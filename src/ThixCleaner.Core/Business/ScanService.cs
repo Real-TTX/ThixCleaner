@@ -41,9 +41,10 @@ public static class ScanService
     {
         Id = OwnFoldersId,
         Category = Category.System,
-        Group = "Eigene Ordner",
-        Name = "Eigene Ordner des Profils",
-        Description = "Die Ordner, die das Profil zusätzlich bereinigt – mit seinem Muster und Mindestalter.",
+        Group = T("Eigene Ordner", "Custom folders"),
+        Name = T("Eigene Ordner des Profils", "Custom folders of the profile"),
+        Description = T("Die Ordner, die das Profil zusätzlich bereinigt – mit seinem Muster und Mindestalter.",
+            "The folders the profile also cleans – with its pattern and minimum age."),
         Rules = [.. folders.Where(folder => MachinePath.IsRooted(folder.Path) && Machine.Files.IsFolderOrDenied(folder.Path)).Select(FileRules.FromIncludeFolder)],
     };
 

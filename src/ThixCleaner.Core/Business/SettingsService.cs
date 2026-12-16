@@ -80,45 +80,49 @@ public static class SettingsService
     {
         if (!Enum.IsDefined(settings.Theme))
         {
-            throw new BusinessException("Diese Auswahl gibt es nicht.", nameof(AppSettings.Theme));
+            throw new BusinessException(T("Diese Auswahl gibt es nicht.", "This choice does not exist."), nameof(AppSettings.Theme));
         }
 
         if (!Enum.IsDefined(settings.BackupMode))
         {
-            throw new BusinessException("Diese Auswahl gibt es nicht.", nameof(AppSettings.BackupMode));
+            throw new BusinessException(T("Diese Auswahl gibt es nicht.", "This choice does not exist."), nameof(AppSettings.BackupMode));
         }
 
         if (AccessPolicy.IsBackupRequired && settings.BackupMode != current.BackupMode && settings.BackupMode != BackupMode.All)
         {
-            throw new BusinessException("Ein Administrator hat die Sicherung vorgeschrieben (Richtlinie RequireBackup): es wird immer alles gesichert.",
+            throw new BusinessException(T("Ein Administrator hat die Sicherung vorgeschrieben (Richtlinie RequireBackup): es wird immer alles gesichert.",
+                    "An administrator has made the backup mandatory (policy RequireBackup): everything is always backed up."),
                 nameof(AppSettings.BackupMode));
         }
 
         if (settings.BackupRetentionDays is < MinRetentionDays or > MaxRetentionDays)
         {
-            throw new BusinessException($"Die Sicherung bleibt {MinRetentionDays} bis {MaxRetentionDays} Tage.", nameof(AppSettings.BackupRetentionDays));
+            throw new BusinessException(F("Die Sicherung bleibt {0} bis {1} Tage.", "The backup is kept {0} to {1} days.", MinRetentionDays, MaxRetentionDays),
+                nameof(AppSettings.BackupRetentionDays));
         }
 
         if (settings.BackupMaxBytes is < MinBackupBytes or > MaxBackupBytes)
         {
-            throw new BusinessException($"Die Sicherung darf zwischen {GermanText.Size(MinBackupBytes)} und {GermanText.Size(MaxBackupBytes)} groß werden.",
+            throw new BusinessException(F("Die Sicherung darf zwischen {0} und {1} groß werden.", "The backup may grow to between {0} and {1}.",
+                    GermanText.Size(MinBackupBytes), GermanText.Size(MaxBackupBytes)),
                 nameof(AppSettings.BackupMaxBytes));
         }
 
         if (!Enum.IsDefined(settings.CloseBrowsers))
         {
-            throw new BusinessException("Diese Auswahl gibt es nicht.", nameof(AppSettings.CloseBrowsers));
+            throw new BusinessException(T("Diese Auswahl gibt es nicht.", "This choice does not exist."), nameof(AppSettings.CloseBrowsers));
         }
 
         if (settings.SmartCleaningThresholdMegabytes is < MinSmartCleaningMegabytes or > MaxSmartCleaningMegabytes)
         {
-            throw new BusinessException($"Die Schwelle liegt zwischen {MinSmartCleaningMegabytes} MB und {GermanText.Count(MaxSmartCleaningMegabytes)} MB.",
+            throw new BusinessException(F("Die Schwelle liegt zwischen {0} MB und {1} MB.", "The threshold is between {0} MB and {1} MB.",
+                    MinSmartCleaningMegabytes, GermanText.Count(MaxSmartCleaningMegabytes)),
                 nameof(AppSettings.SmartCleaningThresholdMegabytes));
         }
 
         if (settings.DefaultProfileId is { } profileId && settings.DefaultProfileId != current.DefaultProfileId && ProfileService.Get(profileId) is null)
         {
-            throw new BusinessException("Dieses Profil gibt es nicht mehr.", nameof(AppSettings.DefaultProfileId));
+            throw new BusinessException(T("Dieses Profil gibt es nicht mehr.", "This profile no longer exists."), nameof(AppSettings.DefaultProfileId));
         }
     }
 }

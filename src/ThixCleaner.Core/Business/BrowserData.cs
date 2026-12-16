@@ -45,7 +45,8 @@ internal static class BrowserData
         var options = new ItemOptions { CleanerId = cleaner.Id, Kind = RunItemKind.DatabaseRows };
         if (OpenJournalOf(path) is { } journal)
         {
-            return session.Skip(path, $"Die Datenbank ist noch geöffnet ({MachinePath.GetFileName(journal)}) – bitte {cleaner.Group} einmal starten und wieder beenden.", options);
+            return session.Skip(path, F("Die Datenbank ist noch geöffnet ({0}) – bitte {1} einmal starten und wieder beenden.",
+                "The database is still open ({0}) – please start {1} once and quit it again.", MachinePath.GetFileName(journal), cleaner.Group), options);
         }
 
         var item = session.BackUpBeforeChange(path, root, options);
@@ -65,21 +66,21 @@ internal static class BrowserData
             }
 
             var what = cleaner.Action == CleanerAction.BrowserCookies
-                ? $"{GermanText.Count(removed, "Cookie", "Cookies")} entfernt" + (kept > 0 ? $" ({GermanText.Count(kept)} behalten)" : "")
-                : $"{GermanText.Count(removed, "Eintrag", "Einträge")} des Verlaufs entfernt";
-            var backup = item.BackedUp ? "Die Datenbank ist in der Sicherung." : "Ohne Sicherung.";
+                ? F("{0} entfernt", "{0} removed", GermanText.Count(removed, "Cookie", "Cookies")) + (kept > 0 ? F(" ({0} behalten)", " ({0} kept)", GermanText.Count(kept)) : "")
+                : F("{0} des Verlaufs entfernt", "{0} of the history removed", GermanText.Count(removed, T("Eintrag", "entry"), T("Einträge", "entries")));
+            var backup = item.BackedUp ? T("Die Datenbank ist in der Sicherung.", "The database is in the backup.") : T("Ohne Sicherung.", "Without a backup.");
             return session.Update(item with { FileCount = removed, Message = $"{what}. {backup}" });
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidDataException)
         {
-            var reason = $"Die Datenbank konnte nicht bereinigt werden ({exception.Message.Trim()}).";
+            var reason = F("Die Datenbank konnte nicht bereinigt werden ({0}).", "The database could not be cleaned ({0}).", exception.Message.Trim());
             if (writing && item.BackedUp)
             {
                 // a write that failed half way may have left a truncated database: the copy of the backup goes back at once
                 try
                 {
                     Machine.Files.CopyFile(MachinePath.Combine(session.BackupFolder, item.BackupPath), path, overwrite: true);
-                    reason += " Die Datenbank ist unverändert (aus der Sicherung zurückgelegt).";
+                    reason += T(" Die Datenbank ist unverändert (aus der Sicherung zurückgelegt).", " The database is unchanged (put back from the backup).");
                 }
                 catch (Exception restore) when (restore is IOException or UnauthorizedAccessException)
                 {
@@ -88,7 +89,7 @@ internal static class BrowserData
                     {
                         Outcome = RunItemOutcome.RestoreFailed,
                         Revertible = true,
-                        Message = $"{reason} Die Kopie liegt in der Sicherung – „Rückgängig machen“ legt sie zurück.",
+                        Message = F("{0} Die Kopie liegt in der Sicherung – „Rückgängig machen“ legt sie zurück.", "{0} The copy is in the backup – “Undo” puts it back.", reason),
                     });
                 }
             }
@@ -129,12 +130,14 @@ internal static class BrowserData
         {
             // the database is broken (not a database any more): the copy takes its place, the broken file stays in the backup
             Machine.Files.CopyFile(copy, location, overwrite: true);
-            note = "Wiederhergestellt – die Datenbank war beschädigt; sie liegt in der Sicherung, die Kopie von vor der Reinigung ist wieder an ihrem Platz.";
+            note = T("Wiederhergestellt – die Datenbank war beschädigt; sie liegt in der Sicherung, die Kopie von vor der Reinigung ist wieder an ihrem Platz.",
+                "Restored – the database was damaged; it is in the backup, and the copy from before the cleaning is back in its place.");
             return null;
         }
         catch (SqliteException exception)
         {
-            return $"Die Einträge ließen sich nicht zurücklegen ({exception.Message.Trim()}); die Datenbank ist unverändert.";
+            return F("Die Einträge ließen sich nicht zurücklegen ({0}); die Datenbank ist unverändert.", "The entries could not be put back ({0}); the database is unchanged.",
+                exception.Message.Trim());
         }
 
         Machine.Files.WriteAllBytes(location, merged);
@@ -146,12 +149,12 @@ internal static class BrowserData
     {
         if (!IsSqlite(current))
         {
-            throw new InvalidDataException("keine SQLite-Datenbank");
+            throw new InvalidDataException(T("keine SQLite-Datenbank", "not an SQLite database"));
         }
 
         if (!IsSqlite(copy))
         {
-            throw new SqliteException("Die Kopie in der Sicherung ist keine Datenbank.", 26);
+            throw new SqliteException(T("Die Kopie in der Sicherung ist keine Datenbank.", "The copy in the backup is not a database."), 26);
         }
 
         var folder = Path.Combine(Path.GetTempPath(), "thixcleaner-sqlite", Guid.NewGuid().ToString("N"));
@@ -257,7 +260,7 @@ internal static class BrowserData
             return;
         }
 
-        throw new SqliteException("unbekanntes Format des Verlaufs", 1);
+        throw new SqliteException(T("unbekanntes Format des Verlaufs", "unknown format of the history"), 1);
     }
 
     private static bool IsSqlite(byte[] bytes) =>
@@ -467,7 +470,7 @@ internal static class BrowserData
         var bytes = Machine.Files.ReadAllBytes(path);
         if (bytes.Length < 16 || !System.Text.Encoding.ASCII.GetString(bytes, 0, 15).Equals("SQLite format 3", StringComparison.Ordinal))
         {
-            throw new InvalidDataException("keine SQLite-Datenbank");
+            throw new InvalidDataException(T("keine SQLite-Datenbank", "not an SQLite database"));
         }
 
         var folder = Path.Combine(Path.GetTempPath(), "thixcleaner-sqlite", Guid.NewGuid().ToString("N"));
@@ -484,7 +487,7 @@ internal static class BrowserData
                 {
                     CleanerAction.BrowserCookies => Cookies(connection, keeps, change),
                     CleanerAction.BrowserHistory => History(connection, change),
-                    _ => throw new InvalidDataException("keine Datenbank-Aktion"),
+                    _ => throw new InvalidDataException(T("keine Datenbank-Aktion", "not a database action")),
                 };
                 if (change && remove > 0)
                 {
@@ -513,7 +516,7 @@ internal static class BrowserData
     {
         var (table, column) = HasTable(connection, "cookies") ? ("cookies", "host_key")
             : HasTable(connection, "moz_cookies") ? ("moz_cookies", "host")
-            : throw new InvalidDataException("unbekanntes Format der Cookies");
+            : throw new InvalidDataException(T("unbekanntes Format der Cookies", "unknown format of the cookies"));
         var hosts = new List<(string Host, int Count)>();
         using (var command = connection.CreateCommand())
         {
@@ -579,7 +582,7 @@ internal static class BrowserData
             return (count, 0);
         }
 
-        throw new InvalidDataException("unbekanntes Format des Verlaufs");
+        throw new InvalidDataException(T("unbekanntes Format des Verlaufs", "unknown format of the history"));
     }
 
     /// <summary>Firefox: visits go; a place stays when a bookmark (or a keyword) points to it – only its visit counts are reset.</summary>

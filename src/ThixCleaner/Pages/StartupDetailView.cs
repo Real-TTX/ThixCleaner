@@ -20,8 +20,8 @@ public sealed class StartupDetailView : UserControl
     private readonly TextBlock _subtitle = new();
     private readonly StatePill _state = new();
     private readonly MatFacts _facts = new() { LabelWidth = 190 };
-    private readonly Button _toggle = PageLayout.Primary("pause", "Deaktivieren");
-    private readonly Button _reveal = PageLayout.Button("folder-open", "Im Ordner zeigen");
+    private readonly Button _toggle = PageLayout.Primary("pause", T("Deaktivieren", "Disable"));
+    private readonly Button _reveal = PageLayout.Button("folder-open", T("Im Ordner zeigen", "Show in folder"));
     private readonly Button _back = PageLayout.Back();
     private readonly Button _delete = PageLayout.Delete();
 
@@ -83,7 +83,7 @@ public sealed class StartupDetailView : UserControl
         _facts.Facts = FactsOf(entry);
 
         var label = (IconLabel)_toggle.Content!;
-        label.Text = entry.IsEnabled ? "Deaktivieren" : "Aktivieren";
+        label.Text = entry.IsEnabled ? T("Deaktivieren", "Disable") : T("Aktivieren", "Enable");
         label.Icon = entry.IsEnabled ? "pause" : "play";
         _toggle.IsVisible = entry.CanToggle;
         _delete.IsVisible = entry.CanDelete;
@@ -100,7 +100,8 @@ public sealed class StartupDetailView : UserControl
         }
         else if (entry.BackupExpiresAt is { } expiry && changed)
         {
-            Message.Show($"„{entry.Name}“ liegt in der Sicherung bis {Texts.Until(expiry)} – „Aktivieren“ holt es zurück, danach ist es endgültig weg.",
+            Message.Show(F("„{0}“ liegt in der Sicherung bis {1} – „Aktivieren“ holt es zurück, danach ist es endgültig weg.",
+                    "“{0}” is in the backup until {1} – “Enable” brings it back; after that, it is gone for good.", entry.Name, Texts.Until(expiry)),
                 InfoSeverity.Info);
         }
     }
@@ -109,59 +110,61 @@ public sealed class StartupDetailView : UserControl
     {
         var facts = new List<MatFact>
         {
-            new("Befehl", entry.Command.Length > 0 ? entry.Command : "–", IsMono: true),
-            new("Programm", entry.ProgramPath ?? "–", IsMono: true),
-            new("Programm vorhanden", entry.ProgramExists switch
+            new(T("Befehl", "Command"), entry.Command.Length > 0 ? entry.Command : "–", IsMono: true),
+            new(T("Programm", "Program"), entry.ProgramPath ?? "–", IsMono: true),
+            new(T("Programm vorhanden", "Program present"), entry.ProgramExists switch
             {
-                true => "Ja",
-                false => "Nein – das Programm fehlt; vermutlich ein Rest eines entfernten Programms",
-                _ => entry.ProgramPath is null ? "Unbekannt (ohne vollständigen Pfad)" : "Unbekannt (der Ordner lässt sich nicht lesen)",
+                true => T("Ja", "Yes"),
+                false => T("Nein – das Programm fehlt; vermutlich ein Rest eines entfernten Programms", "No – the program is missing; probably a leftover of a removed program"),
+                _ => entry.ProgramPath is null
+                    ? T("Unbekannt (ohne vollständigen Pfad)", "Unknown (no full path)")
+                    : T("Unbekannt (der Ordner lässt sich nicht lesen)", "Unknown (the folder cannot be read)"),
             }),
-            new("Herausgeber", entry.Publisher.Length > 0 ? entry.Publisher : "Unbekannt"),
-            new("Quelle", Texts.SourceOf(entry)),
-            new("Ort", entry.Location, IsMono: true),
+            new(T("Herausgeber", "Publisher"), entry.Publisher.Length > 0 ? entry.Publisher : T("Unbekannt", "Unknown")),
+            new(T("Quelle", "Source"), Texts.SourceOf(entry)),
+            new(T("Ort", "Location"), entry.Location, IsMono: true),
         };
 
         switch (entry.Source)
         {
             case StartupSource.Run or StartupSource.RunOnce:
-                facts.Add(new MatFact("Wert", entry.ValueName.Length > 0 ? entry.ValueName : "(Standard)", IsMono: true));
+                facts.Add(new MatFact(T("Wert", "Value"), entry.ValueName.Length > 0 ? entry.ValueName : T("(Standard)", "(Default)"), IsMono: true));
                 break;
             case StartupSource.StartupFolder:
-                facts.Add(new MatFact("Datei", entry.ValueName, IsMono: true));
+                facts.Add(new MatFact(T("Datei", "File"), entry.ValueName, IsMono: true));
                 break;
             case StartupSource.ScheduledTask:
-                facts.Add(new MatFact("Auslöser", entry.Trigger));
+                facts.Add(new MatFact(T("Auslöser", "Trigger"), entry.Trigger));
                 break;
             case StartupSource.LaunchAgent or StartupSource.LaunchDaemon:
-                facts.Add(new MatFact("Datei", entry.ValueName, IsMono: true));
-                facts.Add(new MatFact("Label", entry.Label, IsMono: true));
+                facts.Add(new MatFact(T("Datei", "File"), entry.ValueName, IsMono: true));
+                facts.Add(new MatFact(T("Label", "Label"), entry.Label, IsMono: true));
                 break;
             case StartupSource.LoginItem:
-                facts.Add(new MatFact("Versteckt öffnen", entry.Hidden ? "Ja" : "Nein"));
+                facts.Add(new MatFact(T("Versteckt öffnen", "Open hidden"), entry.Hidden ? T("Ja", "Yes") : T("Nein", "No")));
                 break;
             case StartupSource.PackagedApp:
-                facts.Add(new MatFact("Paket", entry.PackageFamilyName, IsMono: true));
-                facts.Add(new MatFact("Startaufgabe", entry.TaskId, IsMono: true));
+                facts.Add(new MatFact(T("Paket", "Package"), entry.PackageFamilyName, IsMono: true));
+                facts.Add(new MatFact(T("Startaufgabe", "Startup task"), entry.TaskId, IsMono: true));
                 break;
         }
 
-        facts.Add(new MatFact("Status", StatusOf(entry)));
-        facts.Add(new MatFact("Startauswirkung", $"{Texts.Of(entry.Impact)} (geschätzt)"));
-        facts.Add(new MatFact("Gilt für", Texts.Of(entry.Scope)));
+        facts.Add(new MatFact(T("Status", "Status"), StatusOf(entry)));
+        facts.Add(new MatFact(T("Startauswirkung", "Startup impact"), F("{0} (geschätzt)", "{0} (estimated)", Texts.Of(entry.Impact))));
+        facts.Add(new MatFact(T("Gilt für", "Applies to"), Texts.Of(entry.Scope)));
         if (entry.ApprovedKey is { } approved)
         {
-            facts.Add(new MatFact("Zustand gespeichert in", approved, IsMono: true));
+            facts.Add(new MatFact(T("Zustand gespeichert in", "State stored in"), approved, IsMono: true));
         }
 
         if (entry.BackupExpiresAt is { } expiry)
         {
-            facts.Add(new MatFact("In der Sicherung bis", Texts.Until(expiry)));
+            facts.Add(new MatFact(T("In der Sicherung bis", "In the backup until"), Texts.Until(expiry)));
         }
 
         if (entry.RequiresAdmin && !entry.IsReadOnly)
         {
-            facts.Add(new MatFact("Rechte", "Ändern braucht Administratorrechte – das System fragt danach."));
+            facts.Add(new MatFact(T("Rechte", "Rights"), T("Ändern braucht Administratorrechte – das System fragt danach.", "Changing it needs administrator rights – the system asks for them.")));
         }
 
         return facts;
@@ -172,7 +175,7 @@ public sealed class StartupDetailView : UserControl
     {
         if (entry.DisabledAt is { } disabled && !entry.IsEnabled)
         {
-            return $"Deaktiviert seit {Ui.FormatDateTime(disabled)}";
+            return F("Deaktiviert seit {0}", "Disabled since {0}", Ui.FormatDateTime(disabled));
         }
 
         return entry.TaskState is { } taskState ? Texts.Of(taskState) : Texts.Of(entry.State);

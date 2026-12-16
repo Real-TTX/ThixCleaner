@@ -17,30 +17,33 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class ProgramsPage : UserControl, IPage
 {
-    public const string Heading = "Programme";
+    public static string Heading => T("Programme", "Programs");
 
-    public const string Intro = "Die installierten Programme mit Version, Herausgeber und Größe – deinstallieren und verwaiste Einträge entfernen.";
+    public static string Intro => T("Die installierten Programme mit Version, Herausgeber und Größe – deinstallieren und verwaiste Einträge entfernen.",
+        "The installed programs with version, publisher and size – uninstall them and remove orphaned entries.");
 
-    public const string EmptyText = "Keine Programme gefunden.";
+    public static string EmptyText => T("Keine Programme gefunden.", "No programs found.");
 
-    private static readonly string[] WindowsFilters = ["Alle Programme", "Verwaiste Einträge", "Für alle Benutzer", "Nur für mich"];
-    private static readonly string[] MacFilters = ["Alle Programme", "Für alle Benutzer", "Nur für mich", "Gehört zu macOS"];
-    private static readonly string[] Sorts = ["Nach Name", "Nach Größe", "Nach Datum", "Nach Herausgeber"];
+    private static string[] WindowsFilters =>
+        [T("Alle Programme", "All programs"), T("Verwaiste Einträge", "Orphaned entries"), T("Für alle Benutzer", "For all users"), T("Nur für mich", "Only for me")];
+    private static string[] MacFilters =>
+        [T("Alle Programme", "All programs"), T("Für alle Benutzer", "For all users"), T("Nur für mich", "Only for me"), T("Gehört zu macOS", "Part of macOS")];
+    private static string[] Sorts => [T("Nach Name", "By name"), T("Nach Größe", "By size"), T("Nach Datum", "By date"), T("Nach Herausgeber", "By publisher")];
 
-    private readonly ListToolbar _toolbar = new("Programme durchsuchen", WindowsFilters, Sorts);
+    private readonly ListToolbar _toolbar = new(T("Programme durchsuchen", "Search programs"), WindowsFilters, Sorts);
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
     private readonly TextBlock _count = new();
-    private readonly StatTile _countTile = new("box", "Programme", compact: true);
-    private readonly StatTile _sizeTile = new("hard-drive", "Belegt", compact: true);
-    private readonly StatTile _orphanTile = new("alert", "Verwaiste Einträge", compact: true);
-    private readonly Button _details = PageLayout.Primary("eye", "Details");
-    private readonly Button _reveal = PageLayout.Button("folder-open", "Im Ordner zeigen");
-    private readonly Button _reload = PageLayout.Button("refresh", "Neu einlesen");
+    private readonly StatTile _countTile = new("box", T("Programme", "Programs"), compact: true);
+    private readonly StatTile _sizeTile = new("hard-drive", T("Belegt", "Used"), compact: true);
+    private readonly StatTile _orphanTile = new("alert", T("Verwaiste Einträge", "Orphaned entries"), compact: true);
+    private readonly Button _details = PageLayout.Primary("eye", T("Details", "Details"));
+    private readonly Button _reveal = PageLayout.Button("folder-open", T("Im Ordner zeigen", "Show in folder"));
+    private readonly Button _reload = PageLayout.Button("refresh", T("Neu einlesen", "Reload"));
     private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _undo = ReviewSteps.UndoButton();
-    private readonly Button _uninstall = PageLayout.Delete("Deinstallieren");
-    private readonly Button _removeEntry = PageLayout.Delete("Eintrag entfernen");
+    private readonly Button _uninstall = PageLayout.Delete(T("Deinstallieren", "Uninstall"));
+    private readonly Button _removeEntry = PageLayout.Delete(T("Eintrag entfernen", "Remove entry"));
     private readonly Grid _list;
     private readonly ProgramDetailView _detail = new();
     private IReadOnlyList<InstalledProgram> _programs = [];
@@ -59,13 +62,13 @@ public sealed class ProgramsPage : UserControl, IPage
         _toolbar.Changed += (_, _) => ShowRows();
         _table = new DataTable(
         [
-            new TableColumn("Name", new GridLength(2.4, GridUnitType.Star), row => NameCell((InstalledProgram)row)),
-            new TableColumn("Version", new GridLength(1, GridUnitType.Star), row => DataTable.Text(((InstalledProgram)row).Version, muted: true)),
-            new TableColumn("Größe", new GridLength(100), row => DataTable.Text(((InstalledProgram)row).SizeBytes is { } size ? Ui.FormatSize(size) : "–"),
+            new TableColumn(T("Name", "Name"), new GridLength(2.4, GridUnitType.Star), row => NameCell((InstalledProgram)row)),
+            new TableColumn(T("Version", "Version"), new GridLength(1, GridUnitType.Star), row => DataTable.Text(((InstalledProgram)row).Version, muted: true)),
+            new TableColumn(T("Größe", "Size"), new GridLength(100), row => DataTable.Text(((InstalledProgram)row).SizeBytes is { } size ? Ui.FormatSize(size) : "–"),
                 HorizontalAlignment.Right),
-            new TableColumn("Datum", new GridLength(110), row => DataTable.Text(((InstalledProgram)row).InstallDate is { } date ? Ui.FormatDate(date) : "–",
+            new TableColumn(T("Datum", "Date"), new GridLength(110), row => DataTable.Text(((InstalledProgram)row).InstallDate is { } date ? Ui.FormatDate(date) : "–",
                 muted: true), HorizontalAlignment.Right),
-        ], "Programme", pageSize: 50)
+        ], T("Programme", "Programs"), pageSize: 50)
         {
             KeyOf = row => ((InstalledProgram)row).Id,
             EmptyText = EmptyText,
@@ -178,7 +181,7 @@ public sealed class ProgramsPage : UserControl, IPage
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException)
         {
-            _message.Show($"Die Programme ließen sich nicht lesen: {exception.Message}", InfoSeverity.Error);
+            _message.Show(F("Die Programme ließen sich nicht lesen: {0}", "The programs could not be read: {0}", exception.Message), InfoSeverity.Error);
             return;
         }
 
@@ -190,16 +193,17 @@ public sealed class ProgramsPage : UserControl, IPage
         _programs = programs;
         var orphans = programs.Count(program => program.IsOrphaned);
         _countTile.Value = Ui.FormatCount(programs.Count);
-        _countTile.SetDetail(Machine.IsMacOS ? "Apps in „Programme“" : "mit Eintrag zum Deinstallieren");
+        _countTile.SetDetail(Machine.IsMacOS ? T("Apps in „Programme“", "Apps in “Applications”") : T("mit Eintrag zum Deinstallieren", "with an uninstall entry"));
         _sizeTile.Value = Ui.FormatSize(programs.Sum(program => program.SizeBytes ?? 0));
-        _sizeTile.SetDetail(Machine.IsMacOS ? "die Größe der Apps" : "so viel geben die Programme an");
+        _sizeTile.SetDetail(Machine.IsMacOS ? T("die Größe der Apps", "the size of the apps") : T("so viel geben die Programme an", "as the programs state it"));
         _orphanTile.IsVisible = Machine.IsWindows;
         _orphanTile.Value = Ui.FormatCount(orphans);
-        _orphanTile.SetDetail(orphans == 0 ? "jeder Eintrag hat sein Programm" : "Programm fehlt – „Eintrag entfernen“",
+        _orphanTile.SetDetail(orphans == 0 ? T("jeder Eintrag hat sein Programm", "every entry has its program") : T("Programm fehlt – „Eintrag entfernen“", "program missing – “Remove entry”"),
             orphans == 0 ? "check-circle" : "alert", orphans == 0 ? "Mat.SuccessText" : "Mat.WarningText");
         if (!AccessGuard.CanUninstall && !_message.IsVisible)
         {
-            _message.Show("Das Deinstallieren hat ein Administrator abgeschaltet (Richtlinie DisableUninstall).", InfoSeverity.Info);
+            _message.Show(T("Das Deinstallieren hat ein Administrator abgeschaltet (Richtlinie DisableUninstall).",
+                "An administrator has turned off uninstalling (policy DisableUninstall)."), InfoSeverity.Info);
         }
 
         ShowRows();
@@ -263,8 +267,8 @@ public sealed class ProgramsPage : UserControl, IPage
         var shown = rows.ToList();
         _table.Items = shown;
         _count.Text = shown.Count == _programs.Count
-            ? Texts.Count(_programs.Count, "Programm", "Programme")
-            : $"{Ui.FormatCount(shown.Count)} von {Texts.Count(_programs.Count, "Programm", "Programmen")}";
+            ? Texts.Count(_programs.Count, T("Programm", "program"), T("Programme", "programs"))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(shown.Count), Texts.Count(_programs.Count, T("Programm", "program"), T("Programmen", "programs")));
         UpdateButtons();
     }
 
@@ -292,23 +296,28 @@ public sealed class ProgramsPage : UserControl, IPage
         string text;
         if (Machine.IsWindows)
         {
-            text = "Das Deinstallationsprogramm des Herstellers startet – es fragt vielleicht nach Administratorrechten und führt durch das Entfernen. " +
-                   "Endgültig: das lässt sich nicht rückgängig machen.";
+            text = T("Das Deinstallationsprogramm des Herstellers startet – es fragt vielleicht nach Administratorrechten und führt durch das Entfernen. " +
+                   "Endgültig: das lässt sich nicht rückgängig machen.",
+                "The vendor’s uninstaller starts – it may ask for administrator rights and guides you through the removal. Permanent: this cannot be undone.");
         }
         else
         {
             var leftovers = ProgramService.LeftoversOf(program);
-            var what = leftovers.Count > 0 ? $"Die App und {Texts.Count(leftovers.Count, "Rest", "Reste")}" : "Die App";
+            var what = leftovers.Count > 0
+                ? F("Die App und {0}", "The app and {0}", Texts.Count(leftovers.Count, T("Rest", "leftover"), T("Reste", "leftovers")))
+                : T("Die App", "The app");
             text = plan.IsFinal
-                ? $"Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung ({Ui.FormatSize(plan.TotalBytes)})."
-                : $"{what} ({Ui.FormatSize(plan.TotalBytes)}) kommen in die Sicherung; „Rückgängig machen“ im Verlauf holt sie zurück.";
+                ? F("Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung ({0}).",
+                    "Permanent – with the setting “Back up nothing”, nothing goes into the backup ({0}).", Ui.FormatSize(plan.TotalBytes))
+                : F("{0} ({1}) kommen in die Sicherung; „Rückgängig machen“ im Verlauf holt sie zurück.",
+                    "{0} ({1}) go into the backup; “Undo” in History brings them back.", what, Ui.FormatSize(plan.TotalBytes));
             if (program.Scope == InstallScope.AllUsers)
             {
-                text += " macOS fragt nach dem Passwort eines Administrators.";
+                text += T(" macOS fragt nach dem Passwort eines Administrators.", " macOS asks for the password of an administrator.");
             }
         }
 
-        if (!await Confirm(new Confirmation($"„{program.Name}“ deinstallieren?", text, "Deinstallieren", IsDestructive: true)))
+        if (!await Confirm(new Confirmation(F("„{0}“ deinstallieren?", "Uninstall “{0}”?", program.Name), text, T("Deinstallieren", "Uninstall"), IsDestructive: true)))
         {
             return;
         }
@@ -316,8 +325,10 @@ public sealed class ProgramsPage : UserControl, IPage
         var withoutBackup = false;
         if (plan.NeedsDecision)
         {
-            withoutBackup = await Confirm(new Confirmation("Die Sicherung reicht nicht",
-                $"{Texts.DoesNotFit(plan)} Ohne Sicherung fortfahren? Was nicht passt, ist dann endgültig entfernt.", "Ohne Sicherung fortfahren", IsDestructive: true));
+            withoutBackup = await Confirm(new Confirmation(T("Die Sicherung reicht nicht", "The backup is not big enough"),
+                F("{0} Ohne Sicherung fortfahren? Was nicht passt, ist dann endgültig entfernt.",
+                    "{0} Continue without backup? Whatever does not fit is then removed permanently.", Texts.DoesNotFit(plan)),
+                T("Ohne Sicherung fortfahren", "Continue without backup"), IsDestructive: true));
             if (!withoutBackup)
             {
                 return;
@@ -335,7 +346,7 @@ public sealed class ProgramsPage : UserControl, IPage
                 _lastRun = RevertService.CanRevert(result.Run) ? result.Run : null;
             }
 
-            Report(program, result, "deinstalliert");
+            Report(program, result, T("deinstalliert", "uninstalled"));
         });
     }
 
@@ -364,10 +375,12 @@ public sealed class ProgramsPage : UserControl, IPage
 
         var plan = ProgramService.PlanRemoveEntry(program);
         var text = (plan.IsFinal
-                       ? "Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung."
-                       : "Das Programm ist nicht mehr da, nur sein Eintrag. Er kommt in die Sicherung (und in registry.reg); „Rückgängig machen“ im Verlauf holt ihn zurück.")
-                   + (program.Scope == InstallScope.AllUsers ? " Windows fragt nach Administratorrechten." : "");
-        if (!await Confirm(new Confirmation($"Eintrag „{program.Name}“ entfernen?", text, "Eintrag entfernen", IsDestructive: true)))
+                       ? T("Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung.",
+                           "Permanent – with the setting “Back up nothing”, nothing goes into the backup.")
+                       : T("Das Programm ist nicht mehr da, nur sein Eintrag. Er kommt in die Sicherung (und in registry.reg); „Rückgängig machen“ im Verlauf holt ihn zurück.",
+                           "The program is gone, only its entry is left. It goes into the backup (and into registry.reg); “Undo” in History brings it back."))
+                   + (program.Scope == InstallScope.AllUsers ? T(" Windows fragt nach Administratorrechten.", " Windows asks for administrator rights.") : "");
+        if (!await Confirm(new Confirmation(F("Eintrag „{0}“ entfernen?", "Remove entry “{0}”?", program.Name), text, T("Eintrag entfernen", "Remove entry"), IsDestructive: true)))
         {
             return;
         }
@@ -382,7 +395,7 @@ public sealed class ProgramsPage : UserControl, IPage
                 _lastRun = RevertService.CanRevert(result.Run) ? result.Run : null;
             }
 
-            Report(program, result, "entfernt");
+            Report(program, result, T("entfernt", "removed"));
         });
     }
 
@@ -398,7 +411,7 @@ public sealed class ProgramsPage : UserControl, IPage
             var path = ProgramService.Reveal(program);
             if (!Machine.IsThisComputer)
             {
-                CurrentMessage.Show($"Im Ordner zeigen: {path} (auf dem Vorführrechner öffnet sich kein Ordner).", InfoSeverity.Info);
+                CurrentMessage.Show(F("Im Ordner zeigen: {0} (auf dem Vorführrechner öffnet sich kein Ordner).", "Show in folder: {0} (no folder opens on the demo computer).", path), InfoSeverity.Info);
             }
         }
         catch (BusinessException exception)
@@ -432,7 +445,7 @@ public sealed class ProgramsPage : UserControl, IPage
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Log.Error("A program change failed", exception);
-            CurrentMessage.Show($"Das ging nicht: {exception.Message}", InfoSeverity.Error);
+            CurrentMessage.Show(F("Das ging nicht: {0}", "That did not work: {0}", exception.Message), InfoSeverity.Error);
         }
         finally
         {
@@ -446,17 +459,17 @@ public sealed class ProgramsPage : UserControl, IPage
         if (result.Succeeded)
         {
             var message = result.Items.FirstOrDefault(item => item.Kind == RunItemKind.Program)?.Message is { Length: > 0 } text ? text : $"{verb}.";
-            CurrentMessage.Show($"„{program.Name}“: {message}", InfoSeverity.Success);
+            CurrentMessage.Show(F("„{0}“: {1}", "“{0}”: {1}", program.Name, message), InfoSeverity.Success);
             return;
         }
 
-        CurrentMessage.Show($"„{program.Name}“ wurde nicht {verb}: {result.Problem}", InfoSeverity.Warning);
+        CurrentMessage.Show(F("„{0}“ wurde nicht {1}: {2}", "“{0}” was not {1}: {2}", program.Name, verb, result.Problem), InfoSeverity.Warning);
     }
 
     private static Control NameCell(InstalledProgram program)
     {
-        var second = program.IsOrphaned ? "Verwaister Eintrag – das Programm fehlt"
-            : program.IsProtected && Machine.IsMacOS ? "Gehört zu macOS"
+        var second = program.IsOrphaned ? T("Verwaister Eintrag – das Programm fehlt", "Orphaned entry – the program is missing")
+            : program.IsProtected && Machine.IsMacOS ? T("Gehört zu macOS", "Part of macOS")
             : program.Publisher.Length > 0 ? program.Publisher
             : program.BundleId;
         return StartupPage.NameCell(program.Name, second, program.IsOrphaned ? "alert" : "box");

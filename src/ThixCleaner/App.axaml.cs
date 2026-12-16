@@ -107,7 +107,9 @@ public partial class App : Application
     {
         if (await Task.Run(() => SyncService.ConnectFromLauncherAsync()) is { } account)
         {
-            Ui.Post(() => _trayIcon?.ShowNotification("Mit der MatCloud verbunden", $"ThixCleaner gleicht deine Profile, Ausnahmen und den Verlauf jetzt mit der MatCloud ab (Konto {account}, angemeldet von MatLauncher)."));
+            Ui.Post(() => _trayIcon?.ShowNotification(T("Mit der MatCloud verbunden", "Connected to MatCloud"),
+                F("ThixCleaner gleicht deine Profile, Ausnahmen und den Verlauf jetzt mit der MatCloud ab (Konto {0}, angemeldet von MatLauncher).",
+                    "ThixCleaner now syncs your profiles, exclusions and history with MatCloud (account {0}, signed in by MatLauncher).", account)));
         }
     }
 
@@ -183,7 +185,7 @@ public partial class App : Application
             _trayIcon?.SetUpdateAvailable(result.IsUpdateAvailable);
             if (result is { IsUpdateAvailable: true, Manifest: { } manifest } && !SettingsService.Get().InstallUpdatesAutomatically)
             {
-                _trayIcon?.ShowNotification("Update verfügbar", $"ThixCleaner {manifest.Version} kann installiert werden (Einstellungen › Updates).");
+                _trayIcon?.ShowNotification(T("Update verfügbar", "Update available"), F("ThixCleaner {0} kann installiert werden (Einstellungen › Updates).", "ThixCleaner {0} can be installed (Settings › Updates).", manifest.Version));
             }
         };
         UpdateCoordinator.Start();
@@ -280,7 +282,9 @@ public partial class App : Application
         }
 
         Log.Info("ThixCleaner waits for the run in progress before it ends");
-        _trayIcon?.ShowNotification("ThixCleaner wird beendet", "ThixCleaner beendet sich, sobald die Reinigung oder Änderung fertig ist, die gerade läuft – damit alles im Verlauf steht.");
+        _trayIcon?.ShowNotification(T("ThixCleaner wird beendet", "ThixCleaner is quitting"),
+            T("ThixCleaner beendet sich, sobald die Reinigung oder Änderung fertig ist, die gerade läuft – damit alles im Verlauf steht.",
+                "ThixCleaner quits as soon as the cleaning or change that is running now is done – so that everything is in History."));
         _ = EndAfterRunsAsync(forUpdate ? UpdateWait : QuitWait);
     }
 
@@ -497,6 +501,6 @@ public partial class App : Application
             return;
         }
 
-        _trayIcon?.ShowNotification("Unerwarteter Fehler", $"{e.Exception.Message} – Details im Protokoll ({AppPaths.LogDirectory}).", isWarning: true);
+        _trayIcon?.ShowNotification(T("Unerwarteter Fehler", "Unexpected error"), F("{0} – Details im Protokoll ({1}).", "{0} – details in the log ({1}).", e.Exception.Message, AppPaths.LogDirectory), isWarning: true);
     }
 }

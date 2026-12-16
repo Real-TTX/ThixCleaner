@@ -87,12 +87,12 @@ public static class SafetyGuard
     {
         if (!MachinePath.IsRooted(path))
         {
-            return "Der Pfad ist nicht vollständig.";
+            return T("Der Pfad ist nicht vollständig.", "The path is not complete.");
         }
 
         if (MachinePath.IsRoot(path))
         {
-            return "Ein Laufwerk wird nie entfernt.";
+            return T("Ein Laufwerk wird nie entfernt.", "A drive is never removed.");
         }
 
         if (ProtectedTreeOf(path) is { } tree)
@@ -105,19 +105,19 @@ public static class SafetyGuard
         {
             if (folder != KnownFolder.ThixCleanerData && MachinePath.AreEqual(path, location))
             {
-                return $"„{MachinePath.GetFileName(location)}“ ist ein Ordner des Systems und wird nie entfernt.";
+                return F("„{0}“ ist ein Ordner des Systems und wird nie entfernt.", "“{0}” is a folder of the system and is never removed.", MachinePath.GetFileName(location));
             }
         }
 
         // a profile of any user ("C:\Users\Bob", "/Users/bob") and the folders above the known ones (AppData, Library)
         if (paths[KnownFolder.Users] is { } users && MachinePath.GetParent(path) is { } parent && MachinePath.AreEqual(parent, users))
         {
-            return "Der Ordner eines Benutzers wird nie entfernt.";
+            return T("Der Ordner eines Benutzers wird nie entfernt.", "A user’s folder is never removed.");
         }
 
         if (paths[KnownFolder.UserProfile] is { } profile && MachinePath.AreEqual(path, MachinePath.Combine(profile, "AppData")))
         {
-            return "„AppData“ ist ein Ordner des Systems und wird nie entfernt.";
+            return T("„AppData“ ist ein Ordner des Systems und wird nie entfernt.", "“AppData” is a folder of the system and is never removed.");
         }
 
         return null;
@@ -131,7 +131,7 @@ public static class SafetyGuard
     {
         if (!MachinePath.IsRooted(folder))
         {
-            return "Bitte einen vollständigen Ordnerpfad angeben.";
+            return T("Bitte einen vollständigen Ordnerpfad angeben.", "Please enter a complete folder path.");
         }
 
         if (OtherSpellingOf(folder) is { } spelling)
@@ -139,7 +139,7 @@ public static class SafetyGuard
             return spelling;
         }
 
-        return MachinePath.HasRelativeSegments(folder) ? "Der Pfad darf kein „.“ oder „..“ enthalten." : ProtectedTreeOf(folder, asRoot: true);
+        return MachinePath.HasRelativeSegments(folder) ? T("Der Pfad darf kein „.“ oder „..“ enthalten.", "The path must not contain “.” or “..”.") : ProtectedTreeOf(folder, asRoot: true);
     }
 
     /// <summary>
@@ -165,7 +165,7 @@ public static class SafetyGuard
         }
 
         var reason = ProtectedTreeOf(real, asRoot: true);
-        return reason is null ? null : $"{reason} (der Ordner führt über eine Verknüpfung nach „{real}“)";
+        return reason is null ? null : F("{0} (der Ordner führt über eine Verknüpfung nach „{1}“)", "{0} (the folder leads through a link to “{1}”)", reason, real);
     }
 
     /// <summary>
@@ -177,7 +177,8 @@ public static class SafetyGuard
         var text = path.Trim().Replace('/', '\\');
         if (text.StartsWith(@"\\?\", StringComparison.Ordinal) || text.StartsWith(@"\\.\", StringComparison.Ordinal))
         {
-            return "Gerätepfade (\\\\?\\ …) werden nicht verwendet – bitte den Ordner mit Laufwerksbuchstaben angeben.";
+            return T("Gerätepfade (\\\\?\\ …) werden nicht verwendet – bitte den Ordner mit Laufwerksbuchstaben angeben.",
+                "Device paths (\\\\?\\ …) are not used – please enter the folder with its drive letter.");
         }
 
         if (!text.StartsWith(@"\\", StringComparison.Ordinal))
@@ -192,7 +193,8 @@ public static class SafetyGuard
                            || server.Equals(Machine.ComputerName, StringComparison.OrdinalIgnoreCase)
                            || server.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) && Machine.IsThisComputer;
         return thisComputer
-            ? "Freigaben dieses Computers (\\\\localhost\\C$ …) werden nicht verwendet – bitte den Ordner mit Laufwerksbuchstaben angeben."
+            ? T("Freigaben dieses Computers (\\\\localhost\\C$ …) werden nicht verwendet – bitte den Ordner mit Laufwerksbuchstaben angeben.",
+                "Shares of this computer (\\\\localhost\\C$ …) are not used – please enter the folder with its drive letter.")
             : null;
     }
 
@@ -206,7 +208,7 @@ public static class SafetyGuard
         }
         catch (ArgumentException)
         {
-            return "Das ist kein Registry-Schlüssel.";
+            return T("Das ist kein Registry-Schlüssel.", "That is not a registry key.");
         }
 
         if (RegistryTreeOf(normalized) is { } tree)
@@ -216,7 +218,7 @@ public static class SafetyGuard
 
         if (RegistryPath.Depth(normalized) < 4 || ProtectedRegistryKeys.Any(protectedKey => RegistryPath.AreEqual(normalized, protectedKey)))
         {
-            return "Dieser Schlüssel gehört zum System und wird nie gelöscht.";
+            return T("Dieser Schlüssel gehört zum System und wird nie gelöscht.", "This key belongs to the system and is never deleted.");
         }
 
         return null;
@@ -232,7 +234,7 @@ public static class SafetyGuard
         }
         catch (ArgumentException)
         {
-            return "Das ist kein Registry-Schlüssel.";
+            return T("Das ist kein Registry-Schlüssel.", "That is not a registry key.");
         }
 
         if (RegistryTreeOf(normalized) is { } tree)
@@ -240,7 +242,7 @@ public static class SafetyGuard
             return tree;
         }
 
-        return RegistryPath.Depth(normalized) < 3 ? "Werte direkt unter einem Hauptschlüssel werden nie geändert." : null;
+        return RegistryPath.Depth(normalized) < 3 ? T("Werte direkt unter einem Hauptschlüssel werden nie geändert.", "Values directly below a root key are never changed.") : null;
     }
 
     /// <summary>The check of <see cref="RunSession"/>: <paramref name="checkedFolders"/> remembers the folders already found to be no link.</summary>
@@ -248,12 +250,12 @@ public static class SafetyGuard
     {
         if (!MachinePath.IsRooted(path) || !MachinePath.IsRooted(root))
         {
-            return "Der Pfad ist nicht vollständig.";
+            return T("Der Pfad ist nicht vollständig.", "The path is not complete.");
         }
 
         if (MachinePath.HasRelativeSegments(path) || MachinePath.HasRelativeSegments(root))
         {
-            return "Der Pfad enthält „.“ oder „..“ und wird nicht entfernt.";
+            return T("Der Pfad enthält „.“ oder „..“ und wird nicht entfernt.", "The path contains “.” or “..” and is not removed.");
         }
 
         if ((OtherSpellingOf(path) ?? OtherSpellingOf(root)) is { } spelling)
@@ -263,7 +265,7 @@ public static class SafetyGuard
 
         if (!MachinePath.IsInside(path, root))
         {
-            return $"Liegt nicht in „{root}“ und wird nicht entfernt.";
+            return F("Liegt nicht in „{0}“ und wird nicht entfernt.", "Not inside “{0}” and is not removed.", root);
         }
 
         if (ProtectionOf(path) is { } protection)
@@ -279,15 +281,16 @@ public static class SafetyGuard
         catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException)
         {
             // what cannot be looked at cannot be checked for a link: never removed
-            return "Kein Zugriff – der Weg dorthin lässt sich nicht prüfen (Administratorrechte oder „Festplattenvollzugriff“ nötig).";
+            return T("Kein Zugriff – der Weg dorthin lässt sich nicht prüfen (Administratorrechte oder „Festplattenvollzugriff“ nötig).",
+                "No access – the way there cannot be checked (administrator rights or “Full Disk Access” needed).");
         }
 
         if (link is not null)
         {
-            return $"Liegt hinter der Verknüpfung „{link}“ – Verknüpfungen werden nie verfolgt.";
+            return F("Liegt hinter der Verknüpfung „{0}“ – Verknüpfungen werden nie verfolgt.", "Lies behind the link “{0}” – links are never followed.", link);
         }
 
-        return ExclusionOf(path, rules) is { } exclusion ? $"Ausgenommen ({exclusion})." : null;
+        return ExclusionOf(path, rules) is { } exclusion ? F("Ausgenommen ({0}).", "Excluded ({0}).", exclusion) : null;
     }
 
     /// <summary>The exclusion that keeps the path (its text), or null.</summary>
@@ -337,28 +340,29 @@ public static class SafetyGuard
         var paths = Machine.Paths;
         if (MachinePath.IsAtOrInside(path, paths.DataFolder) || MachinePath.IsAtOrInside(path, AppPaths.DataDirectory))
         {
-            return "Die Daten und Sicherungen von ThixCleaner werden nie entfernt.";
+            return T("Die Daten und Sicherungen von ThixCleaner werden nie entfernt.", "ThixCleaner’s data and backups are never removed.");
         }
 
         foreach (var folder in new[] { KnownFolder.ProgramFiles, KnownFolder.ProgramFilesX86 })
         {
             if (paths[folder] is { } programs && MachinePath.IsAtOrInside(path, programs))
             {
-                return "Programmordner werden nie verändert (Programme entfernt ihr eigenes Deinstallationsprogramm).";
+                return T("Programmordner werden nie verändert (Programme entfernt ihr eigenes Deinstallationsprogramm).",
+                "Program folders are never changed (programs are removed by their own uninstaller).");
             }
         }
 
         if (paths[KnownFolder.Windows] is { } windows && MachinePath.IsInside(path, windows)
             && !WindowsCleanable.Any(place => MachinePath.IsAtOrInside(path, MachinePath.Combine(windows, place))))
         {
-            return "Systemordner von Windows werden nie verändert.";
+            return T("Systemordner von Windows werden nie verändert.", "System folders of Windows are never changed.");
         }
 
         if (!MachinePath.IsWindowsStyle(path))
         {
             if (UnixSystem.Any(system => MachinePath.IsAtOrInside(path, system)) && !UnixTemporary.Any(temp => MachinePath.IsInside(path, temp)))
             {
-                return "Systemordner von macOS werden nie verändert.";
+                return T("Systemordner von macOS werden nie verändert.", "System folders of macOS are never changed.");
             }
         }
 
@@ -389,7 +393,7 @@ public static class SafetyGuard
                 return null;
             }
 
-            return $"Die Daten von {segments[0]} werden nie entfernt (nur alte Protokolle und Update-Reste).";
+            return F("Die Daten von {0} werden nie entfernt (nur alte Protokolle und Update-Reste).", "The data of {0} is never removed (only old logs and update leftovers).", segments[0]);
         }
 
         return null;
@@ -400,10 +404,12 @@ public static class SafetyGuard
         // only the two hives the features change: HKU, HKCC and HKCR are other names of other (or the same) keys and would pass every rule
         if (RegistryPath.Hive(key) is not ("HKCU" or "HKLM"))
         {
-            return "Nur HKEY_CURRENT_USER und HKEY_LOCAL_MACHINE werden verändert.";
+            return T("Nur HKEY_CURRENT_USER und HKEY_LOCAL_MACHINE werden verändert.", "Only HKEY_CURRENT_USER and HKEY_LOCAL_MACHINE are changed.");
         }
 
-        return ProtectedRegistryTrees.Any(tree => RegistryPath.IsAtOrInside(key, tree)) ? "Dieser Teil der Registry gehört zum System und wird nie verändert." : null;
+        return ProtectedRegistryTrees.Any(tree => RegistryPath.IsAtOrInside(key, tree))
+            ? T("Dieser Teil der Registry gehört zum System und wird nie verändert.", "This part of the registry belongs to the system and is never changed.")
+            : null;
     }
 
     /// <summary>The first link between the path and the root (the root included), or null. Folders found to be no link are remembered.</summary>

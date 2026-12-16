@@ -60,8 +60,8 @@ public sealed class RowsEditor<T> : StackPanel
     {
         var entry = _createRow(value);
         var remove = new Button { Content = new MatIcon { Icon = "x", Size = 14 }, VerticalAlignment = VerticalAlignment.Center }.Themed("MatButton.Icon");
-        AutomationProperties.SetName(remove, "Zeile entfernen");
-        ToolTip.SetTip(remove, "Entfernen");
+        AutomationProperties.SetName(remove, MatLanguage.T("Zeile entfernen", "Remove row"));
+        ToolTip.SetTip(remove, MatLanguage.T("Entfernen", "Remove"));
         var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         line.Children.Add(entry.Content);
         Grid.SetColumn(remove, 1);

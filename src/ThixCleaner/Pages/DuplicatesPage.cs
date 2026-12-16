@@ -21,40 +21,42 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class DuplicatesPage : UserControl, IPage
 {
-    public const string Heading = "Duplikate";
+    public static string Heading => T("Duplikate", "Duplicates");
 
-    public const string Intro = "Gleiche Dateien in deinen Ordnern finden – nach Name, Größe, Datum oder Inhalt – und die überflüssigen Kopien entfernen.";
+    public static string Intro => T("Gleiche Dateien in deinen Ordnern finden – nach Name, Größe, Datum oder Inhalt – und die überflüssigen Kopien entfernen.",
+        "Find identical files in your folders – by name, size, date or content – and remove the copies you don’t need.");
 
     /// <summary>What the results say when a search found nothing.</summary>
-    public const string EmptyText = "Keine Duplikate gefunden – jede Datei gibt es nur einmal.";
+    public static string EmptyText => T("Keine Duplikate gefunden – jede Datei gibt es nur einmal.", "No duplicates found – every file exists only once.");
 
-    private static readonly (string Text, long Bytes)[] MinimumSizes =
+    private static (string Text, long Bytes)[] MinimumSizes =>
     [
-        ("Alle Dateien", 0), ("ab 100 KB", 100 * 1024), ("ab 1 MB", 1024 * 1024), ("ab 10 MB", 10 * 1024 * 1024), ("ab 100 MB", 100 * 1024 * 1024),
+        (T("Alle Dateien", "All files"), 0), (T("ab 100 KB", "100 KB or more"), 100 * 1024), (T("ab 1 MB", "1 MB or more"), 1024 * 1024),
+        (T("ab 10 MB", "10 MB or more"), 10 * 1024 * 1024), (T("ab 100 MB", "100 MB or more"), 100 * 1024 * 1024),
     ];
 
-    private static readonly string[] Sorts = ["Meiste Verschwendung", "Größte Dateien", "Meiste Kopien", "Name"];
+    private static string[] Sorts => [T("Meiste Verschwendung", "Most wasted space"), T("Größte Dateien", "Largest files"), T("Meiste Kopien", "Most copies"), T("Name", "Name")];
 
     // the search form
     private readonly Grid _form;
     private readonly InfoBar _formMessage = new();
     private readonly RowsEditor<string> _folders;
-    private readonly CheckBox _byName = FormFields.Check("Name");
-    private readonly CheckBox _bySize = FormFields.Check("Größe");
-    private readonly CheckBox _byDate = FormFields.Check("Änderungsdatum");
-    private readonly CheckBox _byContent = FormFields.Check("Inhalt (SHA-256)");
+    private readonly CheckBox _byName = FormFields.Check(T("Name", "Name"));
+    private readonly CheckBox _bySize = FormFields.Check(T("Größe", "Size"));
+    private readonly CheckBox _byDate = FormFields.Check(T("Änderungsdatum", "Date modified"));
+    private readonly CheckBox _byContent = FormFields.Check(T("Inhalt (SHA-256)", "Content (SHA-256)"));
     private readonly ComboBox _minimumSize = new() { ItemsSource = MinimumSizes.Select(size => size.Text).ToList(), SelectedIndex = 2, MinWidth = 180 };
-    private readonly CheckBox _skipHidden = FormFields.Check("Versteckte Dateien und Ordner überspringen");
-    private readonly CheckBox _skipSystem = FormFields.Check("Systemdateien überspringen");
-    private readonly Button _search = PageLayout.Primary("search", "Suchen");
-    private readonly Button _backToResult = new() { Content = new IconLabel { Icon = "back", Text = "Zum Ergebnis" }, IsCancel = true };
+    private readonly CheckBox _skipHidden = FormFields.Check(T("Versteckte Dateien und Ordner überspringen", "Skip hidden files and folders"));
+    private readonly CheckBox _skipSystem = FormFields.Check(T("Systemdateien überspringen", "Skip system files"));
+    private readonly Button _search = PageLayout.Primary("search", T("Suchen", "Search"));
+    private readonly Button _backToResult = new() { Content = new IconLabel { Icon = "back", Text = T("Zum Ergebnis", "Back to result") }, IsCancel = true };
 
     // the search in progress
     private readonly Grid _progressView;
     private readonly TextBlock _progressTitle = new() { FontSize = 18, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _progressCounts = new() { HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _progressPlace = new() { HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 620 };
-    private readonly Button _cancelSearch = new() { Content = new IconLabel { Icon = "x", Text = "Abbrechen" }, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Button _cancelSearch = new() { Content = new IconLabel { Icon = "x", Text = T("Abbrechen", "Cancel") }, HorizontalAlignment = HorizontalAlignment.Center };
 
     // the result
     private readonly Grid _resultView;
@@ -63,12 +65,12 @@ public sealed class DuplicatesPage : UserControl, IPage
     private readonly ListToolbar _toolbar;
     private readonly TextBlock _count = new();
     private readonly DataTable _table;
-    private readonly Button _select = PageLayout.Button("check-square", "Auswählen");
-    private readonly Button _reveal = PageLayout.Button("external", "Im Ordner zeigen");
+    private readonly Button _select = PageLayout.Button("check-square", T("Auswählen", "Select"));
+    private readonly Button _reveal = PageLayout.Button("external", T("Im Ordner zeigen", "Show in folder"));
     private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly Button _history = ReviewSteps.HistoryButton();
-    private readonly Button _newSearch = PageLayout.Button("search", "Suche ändern");
-    private readonly Button _remove = PageLayout.Delete("Ausgewählte entfernen");
+    private readonly Button _newSearch = PageLayout.Button("search", T("Suche ändern", "Change search"));
+    private readonly Button _remove = PageLayout.Delete(T("Ausgewählte entfernen", "Remove selected"));
 
     private DuplicateResult? _result;
     private DuplicateResult? _beforeRemoval;
@@ -81,12 +83,12 @@ public sealed class DuplicatesPage : UserControl, IPage
     {
         this.Use(BackgroundProperty, "Mat.Surface");
         Confirm = Confirmation.DialogFor(this);
-        _folders = new RowsEditor<string>("Ordner hinzufügen", FolderRow);
+        _folders = new RowsEditor<string>(T("Ordner hinzufügen", "Add folder"), FolderRow);
         _folders.Values = Core.Business.DuplicateService.DefaultFolders();
         _form = BuildForm();
         _progressView = BuildProgress();
-        _toolbar = new ListToolbar("Dateien suchen", ["Alle Arten", .. Enum.GetValues<FileCategory>().Select(Texts.Of)], Sorts);
-        _table = new DataTable(Columns(), "Duplikate") { KeyOf = item => item switch { DuplicateFile file => file.Path, TableGroup group => group.Key, _ => item }, EmptyText = EmptyText };
+        _toolbar = new ListToolbar(T("Dateien suchen", "Search files"), [T("Alle Arten", "All kinds"), .. Enum.GetValues<FileCategory>().Select(Texts.Of)], Sorts);
+        _table = new DataTable(Columns(), T("Duplikate", "Duplicates")) { KeyOf = item => item switch { DuplicateFile file => file.Path, TableGroup group => group.Key, _ => item }, EmptyText = EmptyText };
         _resultView = BuildResult();
 
         _byContent.IsCheckedChanged += (_, _) => ApplyContentRule();
@@ -265,8 +267,9 @@ public sealed class DuplicatesPage : UserControl, IPage
             _beforeRemoval = null;
             ShowResult(DuplicateService.Refresh(before), keepMessage: true);
             _message.Show(revert.Failed == 0
-                ? $"Wiederhergestellt: {Texts.Count(revert.Restored, "Datei", "Dateien")}."
-                : $"{Texts.Count(revert.Restored, "Datei", "Dateien")} wiederhergestellt, {Texts.Count(revert.Failed, "Datei", "Dateien")} nicht – siehe Verlauf.",
+                ? F("Wiederhergestellt: {0}.", "Restored: {0}.", Texts.Count(revert.Restored, T("Datei", "file"), T("Dateien", "files")))
+                : F("{0} wiederhergestellt, {1} nicht – siehe Verlauf.", "{0} restored, {1} not – see History.",
+                    Texts.Count(revert.Restored, T("Datei", "file"), T("Dateien", "files")), Texts.Count(revert.Failed, T("Datei", "file"), T("Dateien", "files"))),
                 revert.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
         }
         catch (BusinessException exception)
@@ -317,12 +320,15 @@ public sealed class DuplicatesPage : UserControl, IPage
 
     private Grid BuildForm()
     {
-        var folders = FormFields.Field("Ordner", _folders, "folders", "Die Ordner werden mit allen Unterordnern durchsucht; Verknüpfungen werden nie verfolgt.");
-        var criteria = FormFields.Field("Gleich, wenn diese Angaben übereinstimmen",
+        var folders = FormFields.Field(T("Ordner", "Folders"), _folders, "folders",
+            T("Die Ordner werden mit allen Unterordnern durchsucht; Verknüpfungen werden nie verfolgt.", "The folders are searched with all their subfolders; links are never followed."));
+        var criteria = FormFields.Field(T("Gleich, wenn diese Angaben übereinstimmen", "Identical when these match"),
             new WrapPanel { Orientation = Orientation.Horizontal, Children = { Spaced(_byName), Spaced(_bySize), Spaced(_byDate), Spaced(_byContent) } },
-            "criteria", "Der Inhalt wird nur bei gleich großen Dateien verglichen (SHA-256) – das sicherste Merkmal.");
-        var minimum = FormFields.Field("Mindestgröße", _minimumSize, "minimumSize", "Kleinere Dateien werden übergangen; leere Dateien immer.");
-        var skip = FormFields.Field("Überspringen", new StackPanel { Children = { _skipHidden, _skipSystem } }, "skip");
+            "criteria", T("Der Inhalt wird nur bei gleich großen Dateien verglichen (SHA-256) – das sicherste Merkmal.",
+                "The content is compared only for files of the same size (SHA-256) – the most reliable criterion."));
+        var minimum = FormFields.Field(T("Mindestgröße", "Minimum size"), _minimumSize, "minimumSize",
+            T("Kleinere Dateien werden übergangen; leere Dateien immer.", "Smaller files are skipped; empty files always."));
+        var skip = FormFields.Field(T("Überspringen", "Skip"), new StackPanel { Children = { _skipHidden, _skipSystem } }, "skip");
         var header = PageLayout.Header(new TextBlock { Text = Heading }, new TextBlock { Text = Intro });
         var body = new ScrollViewer
         {
@@ -340,10 +346,10 @@ public sealed class DuplicatesPage : UserControl, IPage
 
     private EditorRow<string> FolderRow(string? value)
     {
-        var box = FormFields.TextBox(Core.Machines.Machine.IsWindows ? @"C:\Users\…\Bilder" : "/Users/…/Pictures");
+        var box = FormFields.TextBox(Core.Machines.Machine.IsWindows ? T(@"C:\Users\…\Bilder", @"C:\Users\…\Pictures") : "/Users/…/Pictures");
         box.Text = value ?? "";
-        AutomationProperties.SetName(box, "Ordner");
-        var choose = PageLayout.Button("folder-open", "Wählen …");
+        AutomationProperties.SetName(box, T("Ordner", "Folder"));
+        var choose = PageLayout.Button("folder-open", T("Wählen …", "Choose…"));
         choose.Click += async (_, _) =>
         {
             if (await PickFolderAsync() is { } path)
@@ -364,7 +370,7 @@ public sealed class DuplicatesPage : UserControl, IPage
             return null;
         }
 
-        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Ordner für die Suche wählen", AllowMultiple = false });
+        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Ordner für die Suche wählen", "Choose a folder for the search"), AllowMultiple = false });
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
 
@@ -378,7 +384,7 @@ public sealed class DuplicatesPage : UserControl, IPage
         }
 
         _bySize.IsEnabled = !content;
-        ToolTip.SetTip(_bySize, content ? "Der Inhalt wird immer erst nach der Größe verglichen." : null);
+        ToolTip.SetTip(_bySize, content ? T("Der Inhalt wird immer erst nach der Größe verglichen.", "The content is always compared after the size.") : null);
     }
 
     private Grid BuildProgress()
@@ -421,8 +427,8 @@ public sealed class DuplicatesPage : UserControl, IPage
         _searchCancel?.Cancel();
         var cancel = new CancellationTokenSource();
         _searchCancel = cancel;
-        _progressTitle.Text = "Duplikate werden gesucht";
-        _progressCounts.Text = "Ordner werden gelesen …";
+        _progressTitle.Text = T("Duplikate werden gesucht", "Searching for duplicates");
+        _progressCounts.Text = T("Ordner werden gelesen …", "Reading folders…");
         _progressPlace.Text = "";
         Content = _progressView;
         var progress = new Progress<DuplicateProgress>(report =>
@@ -449,7 +455,7 @@ public sealed class DuplicatesPage : UserControl, IPage
             {
                 _searchCancel = null;
                 ShowSearch();
-                _formMessage.Show("Die Suche wurde abgebrochen.", InfoSeverity.Info);
+                _formMessage.Show(T("Die Suche wurde abgebrochen.", "The search was cancelled."), InfoSeverity.Info);
             }
         }
         catch (BusinessException exception)
@@ -470,8 +476,9 @@ public sealed class DuplicatesPage : UserControl, IPage
     private void ShowProgress(DuplicateProgress report)
     {
         _progressCounts.Text = report.ToCompare > 0
-            ? $"Inhalte vergleichen: {Ui.FormatCount(report.Compared)} von {Ui.FormatCount(report.ToCompare)} Dateien · {Ui.FormatSize(report.Bytes)} gelesen"
-            : $"{Texts.Count(report.Files, "Datei", "Dateien")} gefunden";
+            ? F("Inhalte vergleichen: {0} von {1} Dateien · {2} gelesen", "Comparing contents: {0} of {1} files · {2} read",
+                Ui.FormatCount(report.Compared), Ui.FormatCount(report.ToCompare), Ui.FormatSize(report.Bytes))
+            : F("{0} gefunden", "{0} found", Texts.Count(report.Files, T("Datei", "file"), T("Dateien", "files")));
         _progressPlace.Text = report.Location;
     }
 
@@ -518,7 +525,7 @@ public sealed class DuplicatesPage : UserControl, IPage
         }
 
         menu.Items.Add(new Separator());
-        var none = new MenuItem { Header = "Auswahl aufheben" };
+        var none = new MenuItem { Header = T("Auswahl aufheben", "Clear selection") };
         none.Click += (_, _) =>
         {
             _selection = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -538,9 +545,11 @@ public sealed class DuplicatesPage : UserControl, IPage
 
         var folders = string.Join(", ", result.Search.Folders.Select(Core.Machines.MachinePath.GetFileName));
         _subtitle.Text = result.Groups.Count == 0
-            ? $"Nichts doppelt in {folders} ({Texts.Describe(result.Search.Criteria)}) · {Texts.Count(result.ScannedFiles, "Datei", "Dateien")} verglichen"
-            : $"{Texts.Count(result.Groups.Count, "Gruppe", "Gruppen")} · {Texts.Count(result.DuplicateFiles, "Datei", "Dateien")} · " +
-              $"{Ui.FormatSize(result.WastedBytes)} überflüssig – in {folders} ({Texts.Describe(result.Search.Criteria)})";
+            ? F("Nichts doppelt in {0} ({1}) · {2} verglichen", "No duplicates in {0} ({1}) · {2} compared",
+                folders, Texts.Describe(result.Search.Criteria), Texts.Count(result.ScannedFiles, T("Datei", "file"), T("Dateien", "files")))
+            : F("{0} · {1} · {2} überflüssig – in {3} ({4})", "{0} · {1} · {2} wasted – in {3} ({4})",
+                Texts.Count(result.Groups.Count, T("Gruppe", "group"), T("Gruppen", "groups")), Texts.Count(result.DuplicateFiles, T("Datei", "file"), T("Dateien", "files")),
+                Ui.FormatSize(result.WastedBytes), folders, Texts.Describe(result.Search.Criteria));
         Content = _resultView;
         Fill();
     }
@@ -550,12 +559,13 @@ public sealed class DuplicatesPage : UserControl, IPage
         var notes = new List<string>();
         if (result.UnreadableCount > 0)
         {
-            notes.Add($"{Texts.Count(result.UnreadableCount, "Ordner oder Datei war", "Ordner oder Dateien waren")} nicht lesbar und fehlen im Vergleich.");
+            notes.Add(F("{0} nicht lesbar und fehlen im Vergleich.", "{0} unreadable and missing from the comparison.",
+                Texts.Count(result.UnreadableCount, T("Ordner oder Datei war", "folder or file was"), T("Ordner oder Dateien waren", "folders or files were"))));
         }
 
         if (result.LinkCount > 0)
         {
-            notes.Add($"{Texts.Count(result.LinkCount, "Verknüpfung wurde", "Verknüpfungen wurden")} nicht verfolgt.");
+            notes.Add(F("{0} nicht verfolgt.", "{0} not followed.", Texts.Count(result.LinkCount, T("Verknüpfung wurde", "link was"), T("Verknüpfungen wurden", "links were"))));
         }
 
         if (notes.Count == 0)
@@ -595,41 +605,42 @@ public sealed class DuplicatesPage : UserControl, IPage
 
         _table.Items = rows;
         var files = groups.Sum(group => group.Files.Count);
-        _count.Text = $"{Texts.Count(files, "Datei", "Dateien")} in {Texts.Count(groups.Count, "Gruppe", "Gruppen")}";
+        _count.Text = $"{Texts.Count(files, T("Datei", "file"), T("Dateien", "files"))} in {Texts.Count(groups.Count, T("Gruppe", "group"), T("Gruppen", "groups"))}";
         UpdateActions();
     }
 
     private string DetailOf(DuplicateGroup group)
     {
         var sizes = group.Files.Select(file => file.Bytes).Distinct().Count();
-        var size = sizes == 1 ? $"je {Ui.FormatSize(group.Files[0].Bytes)}" : $"{Ui.FormatSize(group.TotalBytes)} zusammen";
+        var size = sizes == 1 ? F("je {0}", "{0} each", Ui.FormatSize(group.Files[0].Bytes)) : F("{0} zusammen", "{0} in total", Ui.FormatSize(group.TotalBytes));
         var chosen = group.Files.Count(file => _selection.Contains(file.Path));
-        var selection = chosen > 0 ? $" · {chosen} ausgewählt" : "";
-        return $"{Texts.Count(group.Files.Count, "Datei", "Dateien")} · {size} · {Ui.FormatSize(group.WastedBytes)} überflüssig{selection}";
+        var selection = chosen > 0 ? F(" · {0} ausgewählt", " · {0} selected", chosen) : "";
+        return F("{0} · {1} · {2} überflüssig{3}", "{0} · {1} · {2} wasted{3}",
+            Texts.Count(group.Files.Count, T("Datei", "file"), T("Dateien", "files")), size, Ui.FormatSize(group.WastedBytes), selection);
     }
 
     private IReadOnlyList<TableColumn> Columns() =>
     [
         new("", new GridLength(28), item => CheckCell((DuplicateFile)item)),
-        new("Datei", new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DuplicateFile)item).Name, ((DuplicateFile)item).Folder,
+        new(T("Datei", "File"), new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DuplicateFile)item).Name, ((DuplicateFile)item).Folder,
             Texts.IconOf(DiskAnalyzerService.CategoryOf(((DuplicateFile)item).Path)))),
-        new("Geändert", new GridLength(140), item => DataTable.Text(Ui.FormatDateTime(((DuplicateFile)item).LastWriteTime), muted: true)),
-        new("Größe", new GridLength(100), item => DataTable.Text(Ui.FormatSize(((DuplicateFile)item).Bytes), strong: true), HorizontalAlignment.Right),
+        new(T("Geändert", "Modified"), new GridLength(140), item => DataTable.Text(Ui.FormatDateTime(((DuplicateFile)item).LastWriteTime), muted: true)),
+        new(T("Größe", "Size"), new GridLength(100), item => DataTable.Text(Ui.FormatSize(((DuplicateFile)item).Bytes), strong: true), HorizontalAlignment.Right),
         new("", new GridLength(130), item => StateCell((DuplicateFile)item)),
     ];
 
     private CheckBox CheckCell(DuplicateFile file)
     {
         var box = new CheckBox { IsChecked = _selection.Contains(file.Path), MinWidth = 0, Padding = new Thickness(0) };
-        AutomationProperties.SetName(box, $"{file.Name} entfernen");
+        AutomationProperties.SetName(box, F("{0} entfernen", "Remove {0}", file.Name));
         box.IsCheckedChanged += (_, _) => Toggle(file.Path, box.IsChecked == true);
         return box;
     }
 
     /// <summary>The word of the state beside its dot: "Wird entfernt" or "Bleibt".</summary>
     private Control StateCell(DuplicateFile file) => _selection.Contains(file.Path)
-        ? new StatePill().Show("Wird entfernt", "Mat.Danger")
-        : new StatePill().Show("Bleibt", "Mat.Success");
+        ? new StatePill().Show(T("Wird entfernt", "Will be removed"), "Mat.Danger")
+        : new StatePill().Show(T("Bleibt", "Stays"), "Mat.Success");
 
     // ---- Actions ----------------------------------------------------------------------------------------------------
 
@@ -643,8 +654,9 @@ public sealed class DuplicatesPage : UserControl, IPage
         if (_remove.Content is IconLabel label)
         {
             label.Text = _selection.Count > 0 && _result is { } result
-                ? $"{Texts.Count(_selection.Count, "Datei", "Dateien")} entfernen ({Ui.FormatSize(DuplicateService.SelectedBytes(result, [.. _selection]))})"
-                : "Ausgewählte entfernen";
+                ? F("{0} entfernen ({1})", "Remove {0} ({1})",
+                    Texts.Count(_selection.Count, T("Datei", "file"), T("Dateien", "files")), Ui.FormatSize(DuplicateService.SelectedBytes(result, [.. _selection])))
+                : T("Ausgewählte entfernen", "Remove selected");
         }
 
         _undo.IsVisible = _lastRemoval is { } removal && removal.Run.HasBackup;
@@ -670,7 +682,7 @@ public sealed class DuplicatesPage : UserControl, IPage
         {
             if (!DuplicateService.ShowInFolder(file.Path))
             {
-                _message.Show($"Auf dem Demo-Computer gibt es keinen echten Ordner: „{file.Path}“.", InfoSeverity.Info);
+                _message.Show(F("Auf dem Demo-Computer gibt es keinen echten Ordner: „{0}“.", "There is no real folder on the demo computer: “{0}”.", file.Path), InfoSeverity.Info);
             }
         }
         catch (BusinessException exception)
@@ -699,10 +711,12 @@ public sealed class DuplicatesPage : UserControl, IPage
         }
 
         var bytes = DuplicateService.SelectedBytes(result, [.. _selection]);
-        var message = $"{Texts.Count(_selection.Count, "Datei wird", "Dateien werden")} entfernt ({Ui.FormatSize(bytes)}). Von jeder Gruppe bleibt mindestens eine Datei. " +
+        var message = F("{0} entfernt ({1}). Von jeder Gruppe bleibt mindestens eine Datei. ", "{0} removed ({1}). At least one file of every group stays. ",
+                          Texts.Count(_selection.Count, T("Datei wird", "file will be"), T("Dateien werden", "files will be")), Ui.FormatSize(bytes)) +
                       Texts.DiskPlanLine(plan);
         var owner = Ui.WindowOf(this);
-        if (!await ConfirmDialog.AskAsync(owner, "Duplikate entfernen?", message, plan.IsFinal ? "Endgültig entfernen" : "Entfernen", isDestructive: true))
+        if (!await ConfirmDialog.AskAsync(owner, T("Duplikate entfernen?", "Remove duplicates?"), message,
+                plan.IsFinal ? T("Endgültig entfernen", "Remove permanently") : T("Entfernen", "Remove"), isDestructive: true))
         {
             return;
         }
@@ -712,12 +726,14 @@ public sealed class DuplicatesPage : UserControl, IPage
         {
             if (!AccessGuard.CanRemoveWithoutBackup)
             {
-                _message.Show($"{Texts.DoesNotFit(plan)} Ohne Sicherung darf nichts entfernt werden (Richtlinie) – bitte weniger auswählen.", InfoSeverity.Warning);
+                _message.Show(F("{0} Ohne Sicherung darf nichts entfernt werden (Richtlinie) – bitte weniger auswählen.",
+                    "{0} Nothing may be removed without a backup (policy) – please select less.", Texts.DoesNotFit(plan)), InfoSeverity.Warning);
                 return;
             }
 
-            allowWithoutBackup = await ConfirmDialog.AskAsync(owner, "Nicht alles passt in die Sicherung",
-                $"{Texts.DoesNotFit(plan)} Dieser Teil wäre endgültig weg.", "Ohne Sicherung fortfahren", isDestructive: true);
+            allowWithoutBackup = await ConfirmDialog.AskAsync(owner, T("Nicht alles passt in die Sicherung", "Not everything fits in the backup"),
+                F("{0} Dieser Teil wäre endgültig weg.", "{0} This part would be gone for good.", Texts.DoesNotFit(plan)),
+                T("Ohne Sicherung fortfahren", "Continue without backup"), isDestructive: true);
             if (!allowWithoutBackup)
             {
                 return;

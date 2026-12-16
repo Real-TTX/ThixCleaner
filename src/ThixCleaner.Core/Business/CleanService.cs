@@ -144,7 +144,8 @@ public static class CleanService
         var options = ItemOptions.For(cleaner.Id, cleaner.Recreatable);
         if (ScanService.BlockingProcessOf(cleaner) is not null)
         {
-            session.Skip($"{cleaner.Group} – {cleaner.Name}", $"{cleaner.Group} läuft – {cleaner.Name} übersprungen. Bitte {cleaner.Group} schließen und noch einmal.",
+            session.Skip($"{cleaner.Group} – {cleaner.Name}", F("{0} läuft – {1} übersprungen. Bitte {0} schließen und noch einmal.",
+                    "{0} is running – {1} skipped. Please close {0} and try again.", cleaner.Group, cleaner.Name),
                 options with { Kind = KindOf(cleaner) });
             return;
         }
@@ -153,8 +154,9 @@ public static class CleanService
         {
             var place = finding.Locations.FirstOrDefault()?.Path ?? cleaner.Name;
             session.Skip(place, Machine.IsMacOS
-                ? "Nicht lesbar – ThixCleaner braucht dafür „Festplattenvollzugriff“ (Systemeinstellungen › Datenschutz & Sicherheit)."
-                : "Nicht lesbar – übersprungen.", options with { Kind = KindOf(cleaner) });
+                ? T("Nicht lesbar – ThixCleaner braucht dafür „Festplattenvollzugriff“ (Systemeinstellungen › Datenschutz & Sicherheit).",
+                    "Unreadable – ThixCleaner needs “Full Disk Access” for it (System Settings › Privacy & Security).")
+                : T("Nicht lesbar – übersprungen.", "Unreadable – skipped."), options with { Kind = KindOf(cleaner) });
             return;
         }
 
@@ -210,14 +212,14 @@ public static class CleanService
         var options = new ItemOptions { CleanerId = cleaner.Id, Kind = RunItemKind.Command };
         (string Description, string Program, string[] Arguments)[] commands = (cleaner.Action, Machine.IsWindows) switch
         {
-            (CleanerAction.FlushDns, true) => [("DNS-Cache geleert", "ipconfig", new[] { "/flushdns" })],
+            (CleanerAction.FlushDns, true) => [(T("DNS-Cache geleert", "DNS cache flushed"), "ipconfig", new[] { "/flushdns" })],
             (CleanerAction.FlushDns, false) =>
             [
-                ("DNS-Cache geleert", "/usr/bin/dscacheutil", new[] { "-flushcache" }),
-                ("mDNSResponder neu gestartet", "/usr/bin/killall", new[] { "-HUP", "mDNSResponder" }),
+                (T("DNS-Cache geleert", "DNS cache flushed"), "/usr/bin/dscacheutil", new[] { "-flushcache" }),
+                (T("mDNSResponder neu gestartet", "mDNSResponder restarted"), "/usr/bin/killall", new[] { "-HUP", "mDNSResponder" }),
             ],
-            (CleanerAction.ClearClipboard, true) => [("Zwischenablage geleert", "cmd", new[] { "/c", "echo off | clip" })],
-            _ => [("Zwischenablage geleert", "osascript", new[] { "-e", "set the clipboard to \"\"" })],
+            (CleanerAction.ClearClipboard, true) => [(T("Zwischenablage geleert", "Clipboard cleared"), "cmd", new[] { "/c", "echo off | clip" })],
+            _ => [(T("Zwischenablage geleert", "Clipboard cleared"), "osascript", new[] { "-e", "set the clipboard to \"\"" })],
         };
         foreach (var (description, program, arguments) in commands)
         {
@@ -240,7 +242,7 @@ public static class CleanService
             foreach (var job in jobs)
             {
                 session.Skip(job.Kind == JobOperationKind.RunCommand ? job.Description : job.Root,
-                    "Braucht Administratorrechte – bei einer Reinigung ohne Fenster übersprungen.",
+                    T("Braucht Administratorrechte – bei einer Reinigung ohne Fenster übersprungen.", "Needs administrator rights – skipped in a cleaning without a window."),
                     new ItemOptions { CleanerId = job.CleanerId, Kind = job.Kind == JobOperationKind.RunCommand ? RunItemKind.Command : RunItemKind.Files });
             }
 

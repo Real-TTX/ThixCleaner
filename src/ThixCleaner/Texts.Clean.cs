@@ -18,12 +18,12 @@ internal static partial class Texts
 
         if (finding.Cleaner.Action == CleanerAction.BrowserCookies)
         {
-            return finding.Entries > 0 || !finding.HasUnreadable ? Count(finding.Entries, "Cookie", "Cookies") : "–";
+            return finding.Entries > 0 || !finding.HasUnreadable ? Count(finding.Entries, T("Cookie", "cookie"), T("Cookies", "cookies")) : "–";
         }
 
         if (finding.Cleaner.Action == CleanerAction.BrowserHistory)
         {
-            return finding.Entries > 0 || !finding.HasUnreadable ? Count(finding.Entries, "Eintrag", "Einträge") : "–";
+            return finding.Entries > 0 || !finding.HasUnreadable ? Count(finding.Entries, T("Eintrag", "entry"), T("Einträge", "entries")) : "–";
         }
 
         return finding.Bytes == 0 && finding.HasUnreadable ? "–" : Ui.FormatSize(finding.Bytes);
@@ -34,8 +34,8 @@ internal static partial class Texts
     {
         ScanLocationKind.Database when location.Unreadable && location.Entries == 0 => "–",
         ScanLocationKind.Database => finding.Cleaner.Action == CleanerAction.BrowserCookies
-            ? Count(location.Entries, "Cookie", "Cookies")
-            : Count(location.Entries, "Eintrag", "Einträge"),
+            ? Count(location.Entries, T("Cookie", "cookie"), T("Cookies", "cookies"))
+            : Count(location.Entries, T("Eintrag", "entry"), T("Einträge", "entries")),
         ScanLocationKind.Command => "",
         _ => location.Bytes == 0 && location.Unreadable ? "–" : Ui.FormatSize(location.Bytes),
     };
@@ -43,19 +43,19 @@ internal static partial class Texts
     /// <summary>The files of a place: "1.234 Dateien", "12 behalten" (cookies), "".</summary>
     public static string FilesOf(ScanFinding finding, ScanLocation location) => location.Kind switch
     {
-        ScanLocationKind.Database => location.Kept > 0 ? $"{Ui.FormatCount(location.Kept)} behalten" : "",
+        ScanLocationKind.Database => location.Kept > 0 ? F("{0} behalten", "{0} kept", Ui.FormatCount(location.Kept)) : "",
         ScanLocationKind.Command => "",
-        _ => location.Files > 0 ? Count(location.Files, "Datei", "Dateien") : "",
+        _ => location.Files > 0 ? Count(location.Files, T("Datei", "file"), T("Dateien", "files")) : "",
     };
 
     /// <summary>The state of a finding in words (never colour alone).</summary>
     public static string StateOf(ScanFinding finding) => finding.State switch
     {
-        FindingState.Blocked => $"{finding.Cleaner.Group} läuft",
-        FindingState.NeedsAdmin => "Administratorrechte",
-        FindingState.NoAccess => Core.Machines.Machine.IsMacOS ? "Festplattenvollzugriff fehlt" : "Nicht lesbar",
-        FindingState.Empty => "Nichts gefunden",
-        _ => finding.IsCommand ? "Wird geleert" : finding.Cleaner.Revertibility == Revertibility.None ? "Endgültig" : "Bereit",
+        FindingState.Blocked => F("{0} läuft", "{0} is running", finding.Cleaner.Group),
+        FindingState.NeedsAdmin => T("Administratorrechte", "Administrator rights"),
+        FindingState.NoAccess => Core.Machines.Machine.IsMacOS ? T("Festplattenvollzugriff fehlt", "No Full Disk Access") : T("Nicht lesbar", "Unreadable"),
+        FindingState.Empty => T("Nichts gefunden", "Nothing found"),
+        _ => finding.IsCommand ? T("Wird geleert", "Will be emptied") : finding.Cleaner.Revertibility == Revertibility.None ? T("Endgültig", "Permanent") : T("Bereit", "Ready"),
     };
 
     /// <summary>The colour of the state's dot (the word says it too).</summary>
@@ -70,13 +70,16 @@ internal static partial class Texts
     /// <summary>Why a finding is not cleaned or how it will be (the line under the group).</summary>
     public static string NoteOf(ScanFinding finding) => finding.State switch
     {
-        FindingState.Blocked => $"{finding.Cleaner.Group} läuft – wird übersprungen, solange es geöffnet ist.",
-        FindingState.NeedsAdmin when finding.Bytes == 0 && finding.HasUnreadable => "Administratorrechte nötig – die Größe zeigt sich erst beim Reinigen.",
-        FindingState.NeedsAdmin => "Wird mit Administratorrechten bereinigt (das System fragt nach).",
-        FindingState.NoAccess when Core.Machines.Machine.IsMacOS =>
+        FindingState.Blocked => F("{0} läuft – wird übersprungen, solange es geöffnet ist.", "{0} is running – skipped while it is open.", finding.Cleaner.Group),
+        FindingState.NeedsAdmin when finding.Bytes == 0 && finding.HasUnreadable =>
+            T("Administratorrechte nötig – die Größe zeigt sich erst beim Reinigen.", "Administrator rights needed – the size shows only when cleaning."),
+        FindingState.NeedsAdmin => T("Wird mit Administratorrechten bereinigt (das System fragt nach).", "Cleaned with administrator rights (the system asks)."),
+        FindingState.NoAccess when Core.Machines.Machine.IsMacOS => T(
             "ThixCleaner braucht „Festplattenvollzugriff“ (Systemeinstellungen › Datenschutz & Sicherheit). Steht der Schalter schon auf an, " +
             "erkennt macOS die Freigabe nach einem Update nicht mehr – ThixCleaner dort einmal aus- und wieder einschalten.",
-        FindingState.NoAccess => "Nicht lesbar.",
+            "ThixCleaner needs “Full Disk Access” (System Settings › Privacy & Security). If the switch is already on, macOS no longer " +
+            "recognizes the permission after an update – turn ThixCleaner off and on again there."),
+        FindingState.NoAccess => T("Nicht lesbar.", "Unreadable."),
         _ => "",
     };
 
@@ -88,7 +91,7 @@ internal static partial class Texts
             case ScanLocationKind.Command:
                 return (finding.Cleaner.Name, finding.Cleaner.Description);
             case ScanLocationKind.Entry when location.OriginalPath.Length > 0:
-                return (Core.Machines.MachinePath.GetFileName(location.OriginalPath), $"Ursprünglich in {Core.Machines.MachinePath.GetParent(location.OriginalPath)}");
+                return (Core.Machines.MachinePath.GetFileName(location.OriginalPath), F("Ursprünglich in {0}", "Originally in {0}", Core.Machines.MachinePath.GetParent(location.OriginalPath)));
             case ScanLocationKind.Entry:
                 return (Core.Machines.MachinePath.GetFileName(location.Path), location.Path);
             case ScanLocationKind.Database:
@@ -118,17 +121,17 @@ internal static partial class Texts
         var parts = new List<string>();
         if (files > 0)
         {
-            parts.Add(Count(files, "Datei", "Dateien"));
+            parts.Add(Count(files, T("Datei", "file"), T("Dateien", "files")));
         }
 
         if (cookies > 0)
         {
-            parts.Add(Count(cookies, "Cookie", "Cookies"));
+            parts.Add(Count(cookies, T("Cookie", "cookie"), T("Cookies", "cookies")));
         }
 
         if (entries > 0)
         {
-            parts.Add(Count(entries, "Eintrag", "Einträge") + " des Verlaufs");
+            parts.Add(Count(entries, T("Eintrag", "history entry"), T("Einträge", "history entries")) + T(" des Verlaufs", ""));
         }
 
         return string.Join(" · ", parts);
@@ -146,7 +149,7 @@ internal static partial class Texts
     public static string NamesOf(IReadOnlyList<ScanFinding> findings, int max = 3)
     {
         var names = findings.Select(finding => Title(finding.Cleaner)).ToList();
-        return names.Count <= max ? string.Join(", ", names) : $"{string.Join(", ", names.Take(max))} und {names.Count - max} weitere";
+        return names.Count <= max ? string.Join(", ", names) : F("{0} und {1} weitere", "{0} and {1} more", string.Join(", ", names.Take(max)), names.Count - max);
     }
 
     /// <summary>Something of the preview goes into the backup (else everything of it is final).</summary>
@@ -161,27 +164,31 @@ internal static partial class Texts
         var plan = preview.Plan;
         if (plan.Mode == BackupMode.None)
         {
-            return "Nichts kommt in die Sicherung (Einstellung „Nichts sichern“) – die Reinigung ist endgültig.";
+            return T("Nichts kommt in die Sicherung (Einstellung „Nichts sichern“) – die Reinigung ist endgültig.",
+                "Nothing goes into the backup (setting “Back up nothing”) – the cleaning is permanent.");
         }
 
         if (!BacksUp(preview))
         {
-            return "Nichts davon lässt sich sichern – das ist endgültig.";
+            return T("Nichts davon lässt sich sichern – das ist endgültig.", "None of this can be backed up – it is permanent.");
         }
 
-        var until = preview.BackupUntil is { } date ? $" bis {Until(date)}" : "";
-        var everything = preview.Final.Count == 0 && plan.RecreatableOverLimitBytes == 0 ? "Alles" : "Alles andere";
+        var until = preview.BackupUntil is { } date ? F(" bis {0}", " until {0}", Until(date)) : "";
+        var everything = preview.Final.Count == 0 && plan.RecreatableOverLimitBytes == 0 ? T("Alles", "Everything") : T("Alles andere", "Everything else");
         var text = plan.DirectBytes > 0 && plan.Mode == BackupMode.Important
-            ? $"{Ui.FormatSize(plan.BackupBytes)} kommen in die Sicherung{until}. {Ui.FormatSize(plan.DirectBytes)} Caches und temporäre Dateien entstehen von selbst neu und werden direkt entfernt."
-            : $"{everything} kommt zuerst in die Sicherung – du kannst es{until} zurückholen.";
+            ? F("{0} kommen in die Sicherung{1}. {2} Caches und temporäre Dateien entstehen von selbst neu und werden direkt entfernt.",
+                "{0} go into the backup{1}. {2} of caches and temporary files are re-created on their own and are removed directly.",
+                Ui.FormatSize(plan.BackupBytes), until, Ui.FormatSize(plan.DirectBytes))
+            : F("{0} kommt zuerst in die Sicherung – du kannst es{1} zurückholen.", "{0} goes into the backup first – you can bring it back{1}.", everything, until);
         if (plan.RecreatableOverLimitBytes > 0)
         {
-            text += $" {Ui.FormatSize(plan.RecreatableOverLimitBytes)} Caches passen nicht mehr hinein und werden ohne Sicherung entfernt.";
+            text += F(" {0} Caches passen nicht mehr hinein und werden ohne Sicherung entfernt.",
+                " {0} of caches no longer fit and are removed without a backup.", Ui.FormatSize(plan.RecreatableOverLimitBytes));
         }
 
         if (plan.ReleasedBytes > 0)
         {
-            text += $" Ältere Sicherungen ({Ui.FormatSize(plan.ReleasedBytes)}) werden dafür freigegeben.";
+            text += F(" Ältere Sicherungen ({0}) werden dafür freigegeben.", " Older backups ({0}) are released to make room.", Ui.FormatSize(plan.ReleasedBytes));
         }
 
         return text;
@@ -197,46 +204,47 @@ internal static partial class Texts
         var plan = preview.Plan;
         if (plan.Mode == BackupMode.None)
         {
-            return "endgültig, nichts kommt in die Sicherung (Einstellung „Nichts sichern“).";
+            return T("endgültig, nichts kommt in die Sicherung (Einstellung „Nichts sichern“).", "permanent, nothing goes into the backup (setting “Back up nothing”).");
         }
 
         if (!BacksUp(preview))
         {
-            return "endgültig, nichts davon lässt sich sichern.";
+            return T("endgültig, nichts davon lässt sich sichern.", "permanent, none of it can be backed up.");
         }
 
-        var until = preview.BackupUntil is { } date ? $" bis {Until(date)}" : "";
+        var until = preview.BackupUntil is { } date ? F(" bis {0}", " until {0}", Until(date)) : "";
         var direct = plan.DirectBytes + plan.RecreatableOverLimitBytes;
         if (direct > 0)
         {
-            return $"{Ui.FormatSize(direct)} Caches und temporäre Dateien entstehen neu und werden direkt entfernt, der Rest kommt{until} in die Sicherung.";
+            return F("{0} Caches und temporäre Dateien entstehen neu und werden direkt entfernt, der Rest kommt{1} in die Sicherung.",
+                "{0} of caches and temporary files are re-created and removed directly, the rest goes into the backup{1}.", Ui.FormatSize(direct), until);
         }
 
         return preview.Final.Count > 0
-            ? $"bis auf {NamesOf(preview.Final)} (endgültig) kommt alles{until} in die Sicherung."
-            : $"alles kommt{until} in die Sicherung.";
+            ? F("bis auf {0} (endgültig) kommt alles{1} in die Sicherung.", "apart from {0} (permanent), everything goes into the backup{1}.", NamesOf(preview.Final), until)
+            : F("alles kommt{0} in die Sicherung.", "everything goes into the backup{0}.", until);
     }
 
     public static string Of(HealthArea area) => area switch
     {
-        HealthArea.Privacy => "Datenschutz",
-        HealthArea.Space => "Speicherplatz",
-        HealthArea.Speed => "Geschwindigkeit",
-        _ => "Sicherheit",
+        HealthArea.Privacy => T("Datenschutz", "Privacy"),
+        HealthArea.Space => T("Speicherplatz", "Disk space"),
+        HealthArea.Speed => T("Geschwindigkeit", "Speed"),
+        _ => T("Sicherheit", "Security"),
     };
 
     public static string Of(HealthState state) => state switch
     {
-        HealthState.Good => "Alles gut",
-        HealthState.Attention => "Bereinigen empfohlen",
-        _ => "Nicht geprüft",
+        HealthState.Good => T("Alles gut", "All good"),
+        HealthState.Attention => T("Bereinigen empfohlen", "Cleaning recommended"),
+        _ => T("Nicht geprüft", "Not checked"),
     };
 
     /// <summary>The state word of a tile: what is recommended depends on the area (clean, look at the startup entries, update).</summary>
     public static string StateOf(HealthSection section) => section.State != HealthState.Attention ? Of(section.State) : section.Area switch
     {
-        HealthArea.Speed => "Ansehen empfohlen",
-        HealthArea.Security => "Aktualisieren empfohlen",
+        HealthArea.Speed => T("Ansehen empfohlen", "Review recommended"),
+        HealthArea.Security => T("Aktualisieren empfohlen", "Update recommended"),
         _ => Of(section.State),
     };
 
@@ -248,12 +256,14 @@ internal static partial class Texts
     };
 
     /// <summary>The notification after a scheduled or tray run: "ThixCleaner hat 1,2 GB bereinigt".</summary>
-    public static string CleanedTitle(CleanRun run) => run.RemovedBytes > 0 ? $"ThixCleaner hat {Ui.FormatSize(run.RemovedBytes)} bereinigt" : "ThixCleaner hat bereinigt";
+    public static string CleanedTitle(CleanRun run) => run.RemovedBytes > 0
+        ? F("ThixCleaner hat {0} bereinigt", "ThixCleaner cleaned {0}", Ui.FormatSize(run.RemovedBytes))
+        : T("ThixCleaner hat bereinigt", "ThixCleaner has cleaned up");
 
     /// <summary>The sentence of that notification: the profile, what lies in the backup (by the run's state – "Alles" only when it is all there).</summary>
     public static string CleanedText(CleanRun run)
     {
-        var profile = run.ProfileName.Length > 0 ? $"Profil „{run.ProfileName}“" : "Reinigung";
+        var profile = run.ProfileName.Length > 0 ? F("Profil „{0}“", "Profile “{0}”", run.ProfileName) : T("Reinigung", "Cleaning");
         return run.HasBackup
             ? $"{profile}: {BackupSentence(run, undo: "")}"
             : $"{profile} – {run.Summary}.";

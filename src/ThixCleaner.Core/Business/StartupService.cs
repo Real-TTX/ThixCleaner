@@ -111,12 +111,14 @@ public static partial class StartupService
         var current = await CurrentAsync(entry, cancellationToken).ConfigureAwait(false);
         if (!current.CanToggle)
         {
-            throw new BusinessException(current.IsReadOnly ? current.ReadOnlyReason : $"„{current.Name}“ lässt sich nicht deaktivieren, nur löschen.");
+            throw new BusinessException(current.IsReadOnly
+                ? current.ReadOnlyReason
+                : F("„{0}“ lässt sich nicht deaktivieren, nur löschen.", "“{0}” cannot be disabled, only deleted.", current.Name));
         }
 
         if (!current.IsEnabled)
         {
-            throw new BusinessException($"„{current.Name}“ ist schon deaktiviert.");
+            throw new BusinessException(F("„{0}“ ist schon deaktiviert.", "“{0}” is already disabled.", current.Name));
         }
 
         return current.Source switch
@@ -134,12 +136,12 @@ public static partial class StartupService
         var current = await CurrentAsync(entry, cancellationToken).ConfigureAwait(false);
         if (!current.CanToggle)
         {
-            throw new BusinessException(current.IsReadOnly ? current.ReadOnlyReason : $"„{current.Name}“ lässt sich nicht aktivieren.");
+            throw new BusinessException(current.IsReadOnly ? current.ReadOnlyReason : F("„{0}“ lässt sich nicht aktivieren.", "“{0}” cannot be enabled.", current.Name));
         }
 
         if (current.IsEnabled)
         {
-            throw new BusinessException($"„{current.Name}“ ist schon aktiviert.");
+            throw new BusinessException(F("„{0}“ ist schon aktiviert.", "“{0}” is already enabled.", current.Name));
         }
 
         return current.Source switch
@@ -181,7 +183,8 @@ public static partial class StartupService
 
         return entry.Source == StartupSource.PackagedApp
             ? PackagedNoDeleteReason(entry)
-            : $"„{entry.Name}“ liegt schon in der Sicherung – „Aktivieren“ holt es zurück, sonst verschwindet es mit der Sicherung.";
+            : F("„{0}“ liegt schon in der Sicherung – „Aktivieren“ holt es zurück, sonst verschwindet es mit der Sicherung.",
+                "“{0}” is already in the backup – “Enable” brings it back, otherwise it disappears with the backup.", entry.Name);
     }
 
     /// <summary>
@@ -203,7 +206,7 @@ public static partial class StartupService
     /// </summary>
     public static string Reveal(StartupEntry entry)
     {
-        var path = RevealPathOf(entry) ?? throw new BusinessException($"Zu „{entry.Name}“ gibt es keine Datei mehr, die sich zeigen ließe.");
+        var path = RevealPathOf(entry) ?? throw new BusinessException(F("Zu „{0}“ gibt es keine Datei mehr, die sich zeigen ließe.", "For “{0}” there is no file left that could be shown.", entry.Name));
         if (Machine.IsThisComputer)
         {
             FileSystemActions.Reveal(path);
@@ -251,7 +254,7 @@ public static partial class StartupService
             }
             catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException)
             {
-                notes.Add($"Der Autostart-Schlüssel {place.Key} ließ sich nicht lesen: {exception.Message}");
+                notes.Add(F("Der Autostart-Schlüssel {0} ließ sich nicht lesen: {1}", "The startup key {0} could not be read: {1}", place.Key, exception.Message));
                 continue;
             }
 
@@ -278,7 +281,9 @@ public static partial class StartupService
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                notes.Add($"Der Autostart-Ordner {(place.Scope == InstallScope.User ? "des Benutzers" : "aller Benutzer")} ließ sich nicht lesen: {exception.Message}");
+                notes.Add(place.Scope == InstallScope.User
+                    ? F("Der Autostart-Ordner des Benutzers ließ sich nicht lesen: {0}", "The startup folder of the user could not be read: {0}", exception.Message)
+                    : F("Der Autostart-Ordner aller Benutzer ließ sich nicht lesen: {0}", "The startup folder of all users could not be read: {0}", exception.Message));
             }
         }
 
@@ -303,7 +308,7 @@ public static partial class StartupService
             return null;
         }
 
-        var name = value.Name.Length == 0 ? "(Standard)" : value.Name;
+        var name = value.Name.Length == 0 ? T("(Standard)", "(Default)") : value.Name;
         var program = WindowsCommand.ProgramPath(command);
         var exists = ProgramExists(program);
         var approved = place.ApprovedKey is { } key ? Machine.Registry.GetValue(key, value.Name) : null;
@@ -335,8 +340,9 @@ public static partial class StartupService
     }
 
     /// <summary>Why ThixCleaner's own autostart is only shown here (the schedule and "Bei der Anmeldung" need it).</summary>
-    internal const string OwnEntryReason =
-        "Der Autostart von ThixCleaner – ein- und ausschalten unter Einstellungen › Allgemein (Zeitpläne und „Bei der Anmeldung“ brauchen ihn).";
+    internal static string OwnEntryReason => T(
+        "Der Autostart von ThixCleaner – ein- und ausschalten unter Einstellungen › Allgemein (Zeitpläne und „Bei der Anmeldung“ brauchen ihn).",
+        "The startup of ThixCleaner – turn it on and off under Settings › General (schedules and “At sign-in” need it).");
 
     private static StartupEntry FolderEntry(FolderPlace place, string file, IReadOnlyList<(string Folder, string Publisher)> publishers)
     {
@@ -377,14 +383,14 @@ public static partial class StartupService
     {
         if (Machine.Commands.Find("schtasks") is null)
         {
-            notes.Add("Geplante Aufgaben: schtasks ist auf diesem Computer nicht vorhanden.");
+            notes.Add(T("Geplante Aufgaben: schtasks ist auf diesem Computer nicht vorhanden.", "Scheduled tasks: schtasks is not available on this computer."));
             return [];
         }
 
         var result = await Machine.Commands.RunAsync("schtasks", ["/query", "/fo", "csv", "/v"], cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded && result.Output.Trim().Length == 0)
         {
-            notes.Add($"Geplante Aufgaben ließen sich nicht lesen: {result.Message}");
+            notes.Add(F("Geplante Aufgaben ließen sich nicht lesen: {0}", "Scheduled tasks could not be read: {0}", result.Message));
             return [];
         }
 
@@ -413,7 +419,8 @@ public static partial class StartupService
                     Impact = Estimate(task.Name, program, exists),
                     Trigger = task.ScheduleType,
                     IsReadOnly = true,
-                    ReadOnlyReason = "Geplante Aufgaben zeigt ThixCleaner nur an – ändern lassen sie sich in der Aufgabenplanung von Windows.",
+                    ReadOnlyReason = T("Geplante Aufgaben zeigt ThixCleaner nur an – ändern lassen sie sich in der Aufgabenplanung von Windows.",
+                        "ThixCleaner only shows scheduled tasks – you can change them in the Task Scheduler of Windows."),
                 };
             })
             .ToList();
@@ -425,18 +432,20 @@ public static partial class StartupService
     {
         var key = entry.ApprovedKey!;
         var value = ApprovedValue(entry.ValueName, enabled, AppClock.UtcNow);
-        var message = enabled ? "Aktiviert – startet wieder bei der Anmeldung." : "Deaktiviert – startet nicht mehr bei der Anmeldung (wie im Task-Manager).";
+        var message = enabled
+            ? T("Aktiviert – startet wieder bei der Anmeldung.", "Enabled – starts again at sign-in.")
+            : T("Deaktiviert – startet nicht mehr bei der Anmeldung (wie im Task-Manager).", "Disabled – no longer starts at sign-in (as in Task Manager).");
         var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.StartupEntry, Message = message };
-        var verb = enabled ? "aktiviert" : "deaktiviert";
+        var verb = enabled ? T("aktiviert", "enabled") : T("deaktiviert", "disabled");
         return RunAsync(entry, verb, null, session => ChangeAsync(session, NeedsAdmin(key), message,
             [(JobOperation.SetRegistryValue(key, value, options), () => session.SetRegistryValue(key, value, options))], cancellationToken), cancellationToken);
     }
 
     private static Task<ChangeResult> DeleteRunValueAsync(StartupEntry entry, BackupPlan? plan, CancellationToken cancellationToken)
     {
-        var message = WithBackup("Gelöscht – der Eintrag liegt in der Sicherung und in registry.reg.");
+        var message = WithBackup(T("Gelöscht – der Eintrag liegt in der Sicherung und in registry.reg.", "Deleted – the entry is in the backup and in registry.reg."));
         var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.StartupEntry, Message = message };
-        return RunAsync(entry, "gelöscht", plan, session =>
+        return RunAsync(entry, T("gelöscht", "deleted"), plan, session =>
         {
             var steps = new List<(JobOperation, Func<RunItem>)>
             {
@@ -449,11 +458,11 @@ public static partial class StartupService
 
     private static Task<ChangeResult> DeleteShortcutAsync(StartupEntry entry, BackupPlan? plan, CancellationToken cancellationToken)
     {
-        var message = WithBackup("Gelöscht – die Verknüpfung liegt in der Sicherung.");
+        var message = WithBackup(T("Gelöscht – die Verknüpfung liegt in der Sicherung.", "Deleted – the shortcut is in the backup."));
         var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.StartupEntry, Message = message };
         var file = entry.FilePath!;
         var root = entry.Location;
-        return RunAsync(entry, "gelöscht", plan, session =>
+        return RunAsync(entry, T("gelöscht", "deleted"), plan, session =>
         {
             var steps = new List<(JobOperation, Func<RunItem>)> { (JobOperation.RemoveFile(file, root, options), () => session.RemoveFile(file, root, options)) };
             AddApprovedRemoval(entry, steps, session);
@@ -469,7 +478,7 @@ public static partial class StartupService
             return;
         }
 
-        var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.RegistryValue, Message = "Der Zustand (StartupApproved) ging mit." };
+        var options = new ItemOptions { CleanerId = CleanerId, Kind = RunItemKind.RegistryValue, Message = T("Der Zustand (StartupApproved) ging mit.", "The state (StartupApproved) went with it.") };
         steps.Add((JobOperation.RemoveRegistryValue(key, entry.ValueName, options), () => session.RemoveRegistryValue(key, entry.ValueName, options)));
     }
 
@@ -489,7 +498,7 @@ public static partial class StartupService
         }
         catch (OperationCanceledException)
         {
-            session.Complete(RunOutcome.Cancelled, $"Autostart: „{entry.Name}“ – abgebrochen");
+            session.Complete(RunOutcome.Cancelled, F("Autostart: „{0}“ – abgebrochen", "Startup: “{0}” – cancelled", entry.Name));
             throw;
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException)
@@ -505,7 +514,9 @@ public static partial class StartupService
         // what happened is recorded: the run is completed even when the token was cancelled meanwhile
         var items = session.Items;
         var done = items.Count > 0 && items.All(item => item.Outcome == RunItemOutcome.Removed);
-        var run = session.Complete(summary: done ? $"Autostart: „{entry.Name}“ {verb}" : $"Autostart: „{entry.Name}“ nicht {verb}");
+        var run = session.Complete(summary: done
+            ? F("Autostart: „{0}“ {1}", "Startup: “{0}” {1}", entry.Name, verb)
+            : F("Autostart: „{0}“ nicht {1}", "Startup: “{0}” not {1}", entry.Name, verb));
         return new ChangeResult(run, items);
     }
 
@@ -547,13 +558,13 @@ public static partial class StartupService
     {
         if (entry.IsReadOnly)
         {
-            throw new BusinessException(entry.ReadOnlyReason.Length > 0 ? entry.ReadOnlyReason : $"„{entry.Name}“ wird nur angezeigt.");
+            throw new BusinessException(entry.ReadOnlyReason.Length > 0 ? entry.ReadOnlyReason : F("„{0}“ wird nur angezeigt.", "“{0}” is only shown.", entry.Name));
         }
 
         var current = !Machine.IsWindows ? await CurrentMacAsync(entry, cancellationToken).ConfigureAwait(false)
             : entry.Source == StartupSource.PackagedApp ? await CurrentPackagedAsync(entry, cancellationToken).ConfigureAwait(false)
             : CurrentWindows(entry);
-        return current ?? throw new BusinessException($"„{entry.Name}“ gibt es nicht mehr – die Liste wird neu eingelesen.");
+        return current ?? throw new BusinessException(F("„{0}“ gibt es nicht mehr – die Liste wird neu eingelesen.", "“{0}” no longer exists – the list is read again.", entry.Name));
     }
 
     private static StartupEntry? CurrentWindows(StartupEntry entry)

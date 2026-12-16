@@ -27,8 +27,10 @@ public sealed class TweaksPage : UserControl, IPage
 {
     public const string Heading = "Tweaks";
 
-    public const string Intro = "Versteckte Einstellungen des Systems – geprüft, einzeln erklärt und umkehrbar: „Auf Standard zurücksetzen“ stellt die " +
-                                "Einstellung des Systems wieder her, und der Wert davor kommt – wie unter „Reinigung & Sicherung“ eingestellt – in die Sicherung.";
+    public static string Intro => T("Versteckte Einstellungen des Systems – geprüft, einzeln erklärt und umkehrbar: „Auf Standard zurücksetzen“ stellt die " +
+                                    "Einstellung des Systems wieder her, und der Wert davor kommt – wie unter „Reinigung & Sicherung“ eingestellt – in die Sicherung.",
+                                    "Hidden settings of the system – vetted, explained one by one and reversible: “Reset to default” restores the system’s " +
+                                    "setting, and the value before goes into the backup – as set under “Cleaning & backup”.");
 
     /// <summary>The least height of the table: in a shorter window the page scrolls, the table never shrinks to a slit.</summary>
     public const double MinTableHeight = 220;
@@ -36,15 +38,18 @@ public sealed class TweaksPage : UserControl, IPage
     /// <summary>Below this width of the table the column "Hinweise" is left out and its marks go under the name (the smallest window: about 650 px).</summary>
     public const double CompactWidth = 820;
 
-    public const string FilteredOutText = "Kein Tweak passt zur Suche oder zum Filter.";
+    public static string FilteredOutText => T("Kein Tweak passt zur Suche oder zum Filter.", "No tweak matches the search or the filter.");
 
     /// <summary>The words of the policy DisableTweaks on the page.</summary>
-    public const string DisabledText = "Ein Administrator hat Tweaks abgeschaltet (Richtlinie DisableTweaks) – die Seite zeigt nur, was eingestellt ist. " +
-                                       "Was ThixCleaner schon geändert hat, lässt sich im Verlauf weiterhin rückgängig machen.";
+    public static string DisabledText => T("Ein Administrator hat Tweaks abgeschaltet (Richtlinie DisableTweaks) – die Seite zeigt nur, was eingestellt ist. " +
+                                           "Was ThixCleaner schon geändert hat, lässt sich im Verlauf weiterhin rückgängig machen.",
+                                           "An administrator has turned tweaks off (policy DisableTweaks) – the page only shows what is set. " +
+                                           "What ThixCleaner has already changed can still be undone in History.");
 
-    private static readonly string[] Filters = ["Alle", "Geändert", "Standard", "Empfohlen"];
+    // compared by index (TweakFilter, TweakSort), never by text
+    private static string[] Filters => [T("Alle", "All"), T("Geändert", "Changed"), T("Standard", "Default"), T("Empfohlen", "Recommended")];
 
-    private static readonly string[] Sorts = ["Nach Bereich", "Nach Name", "Nach Status"];
+    private static string[] Sorts => [T("Nach Bereich", "By area"), T("Nach Name", "By name"), T("Nach Status", "By state")];
 
     /// <summary>What the pictures of the confirmation and the result choose (an Explorer restart, two values of one tweak; on the Mac three restarts).</summary>
     private static readonly string[] SceneChoice = ["win.privacy.advertising-id", "win.tips.windows-tips", "win.explorer.file-extensions"];
@@ -57,30 +62,30 @@ public sealed class TweaksPage : UserControl, IPage
     private readonly FitOrScroll _listPage;
     private readonly StackPanel _effects = new() { Spacing = 12 };
     private readonly StackPanel _top = new() { Spacing = 12 };
-    private readonly ListToolbar _toolbar = new("Tweaks durchsuchen", Filters, Sorts);
+    private readonly ListToolbar _toolbar = new(T("Tweaks durchsuchen", "Search tweaks"), Filters, Sorts);
     private readonly ComboBox _area = new() { MinWidth = 170 };
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
     private readonly InfoBar _notice = new();
     private readonly TextBlock _count = new();
     private readonly StatTile _systemTile = new("monitor", "System", compact: true);
-    private readonly StatTile _changedTile = new("sliders", "Geändert", compact: true);
-    private readonly StatTile _recommendedTile = new("star", "Empfohlen offen", compact: true);
-    private readonly StatTile _managedTile = new("lock", "Verwaltet", compact: true);
+    private readonly StatTile _changedTile = new("sliders", T("Geändert", "Changed"), compact: true);
+    private readonly StatTile _recommendedTile = new("star", T("Empfohlen offen", "Open recommendations"), compact: true);
+    private readonly StatTile _managedTile = new("lock", T("Verwaltet", "Managed"), compact: true);
     private readonly Border _offerCard;
     private readonly TextBlock _offerText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _takeOver = PageLayout.Button("download", "Übernehmen …");
-    private readonly Button _hideOffer = PageLayout.Button("eye-off", "Ausblenden");
+    private readonly Button _takeOver = PageLayout.Button("download", T("Übernehmen …", "Adopt …"));
+    private readonly Button _hideOffer = PageLayout.Button("eye-off", T("Ausblenden", "Hide"));
     private readonly ProgressPanel _progress = new();
     private readonly ScrollViewer _resultHost = new() { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-    private readonly Button _apply = PageLayout.Primary("check", "Anwenden");
-    private readonly Button _chooseRecommended = PageLayout.Button("star", "Empfohlene auswählen");
-    private readonly Button _clearChoice = PageLayout.Button("minus", "Auswahl aufheben");
+    private readonly Button _apply = PageLayout.Primary("check", T("Anwenden", "Apply"));
+    private readonly Button _chooseRecommended = PageLayout.Button("star", T("Empfohlene auswählen", "Select recommended"));
+    private readonly Button _clearChoice = PageLayout.Button("minus", T("Auswahl aufheben", "Clear selection"));
     private readonly Button _details = PageLayout.Button("eye", "Details");
-    private readonly Button _reload = PageLayout.Button("refresh", "Neu einlesen");
+    private readonly Button _reload = PageLayout.Button("refresh", T("Neu einlesen", "Reload"));
     private readonly Button _reset = ResetButton();
     private readonly Dictionary<TweakEffect, Button> _restarts = [];
-    private readonly Button _toList = PageLayout.Button("back", "Zur Liste");
+    private readonly Button _toList = PageLayout.Button("back", T("Zur Liste", "Back to list"));
     private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly TweakDetailView _detail = new();
@@ -105,8 +110,8 @@ public sealed class TweaksPage : UserControl, IPage
         Confirm = plan => TweakConfirmSheet.ShowAsync(_root, plan);
 
         // the toolbar: search, filter, area, order
-        AutomationProperties.SetName(_area, "Bereich");
-        ToolTip.SetTip(_area, "Bereich");
+        AutomationProperties.SetName(_area, T("Bereich", "Area"));
+        ToolTip.SetTip(_area, T("Bereich", "Area"));
         _toolbar.AddExtra(_area);
         _toolbar.Children.Remove(_area);
         _toolbar.Children.Insert(_toolbar.Children.IndexOf(_toolbar.Filter!) + 1, _area);
@@ -117,7 +122,7 @@ public sealed class TweaksPage : UserControl, IPage
         [
             new TableColumn("", new GridLength(34), row => CheckOf((TweakEntry)row)),
             new TableColumn("Tweak", new GridLength(1, GridUnitType.Star), row => NameCell((TweakEntry)row, withHints: _compact)),
-            new TableColumn("Hinweise", new GridLength(210), row => HintsCell((TweakEntry)row)),
+            new TableColumn(T("Hinweise", "Notes"), new GridLength(210), row => HintsCell((TweakEntry)row)),
             new TableColumn("Status", new GridLength(140), row => StateCell((TweakEntry)row)),
         ], "Tweaks")
         {
@@ -303,7 +308,7 @@ public sealed class TweaksPage : UserControl, IPage
     /// <summary>The "Auf Standard zurücksetzen" of the list and of the detail: the negative action, after the gap.</summary>
     internal static Button ResetButton()
     {
-        var button = PageLayout.Button("toggle", "Auf Standard zurücksetzen");
+        var button = PageLayout.Button("toggle", T("Auf Standard zurücksetzen", "Reset to default"));
         ActionBar.SetSeparated(button, true);
         return button;
     }
@@ -321,22 +326,27 @@ public sealed class TweaksPage : UserControl, IPage
 
         if (entry.IsRecommended)
         {
-            Add("Empfohlen", "Mat.SuccessBg", "Mat.SuccessText", "Für die meisten sinnvoll – ohne Nachteil für die Sicherheit.");
+            Add(T("Empfohlen", "Recommended"), "Mat.SuccessBg", "Mat.SuccessText",
+                T("Für die meisten sinnvoll – ohne Nachteil für die Sicherheit.", "Sensible for most people – with no downside for security."));
         }
 
         if (entry.Tweak.Risk == Risk.Caution)
         {
-            Add("Vorsicht", "Mat.WarningBg", "Mat.WarningText", entry.Tweak.Note.Length > 0 ? entry.Tweak.Note : "Vor dem Anwenden den Hinweis lesen.");
+            Add(T("Vorsicht", "Caution"), "Mat.WarningBg", "Mat.WarningText",
+                entry.Tweak.Note.Length > 0 ? entry.Tweak.Note : T("Vor dem Anwenden den Hinweis lesen.", "Read the note before applying."));
         }
 
         if (entry.Tweak.EffectUncertain)
         {
-            Add("Wirkung nicht garantiert", "Mat.InfoBg", "Mat.InfoText", "Der Wert wird gespeichert, ob das System ihn in jeder Version beachtet, ist nicht belegt.");
+            Add(T("Wirkung nicht garantiert", "Effect not guaranteed"), "Mat.InfoBg", "Mat.InfoText",
+                T("Der Wert wird gespeichert, ob das System ihn in jeder Version beachtet, ist nicht belegt.",
+                    "The value is saved; whether the system honors it in every version is not documented."));
         }
 
         if (entry.Untested)
         {
-            Add("Nicht geprüft", "Mat.InfoBg", "Mat.InfoText", "Für diese Version des Systems noch nicht geprüft – deshalb nicht empfohlen.");
+            Add(T("Nicht geprüft", "Not checked"), "Mat.InfoBg", "Mat.InfoText",
+                T("Für diese Version des Systems noch nicht geprüft – deshalb nicht empfohlen.", "Not checked for this version of the system yet – so not recommended."));
         }
 
         return badges;
@@ -386,7 +396,7 @@ public sealed class TweaksPage : UserControl, IPage
                 _loading = null;
             }
 
-            _message.Show($"Die Tweaks ließen sich nicht lesen: {exception.Message}", InfoSeverity.Error);
+            _message.Show(F("Die Tweaks ließen sich nicht lesen: {0}", "The tweaks could not be read: {0}", exception.Message), InfoSeverity.Error);
             return;
         }
 
@@ -494,7 +504,7 @@ public sealed class TweaksPage : UserControl, IPage
         }
 
         _busy = true;
-        _progress.Show("restore", "Stelle wieder her …", "Jeder Wert kommt zurück, wie er vor dem Lauf war.");
+        _progress.Show("restore", T("Stelle wieder her …", "Restoring …"), T("Jeder Wert kommt zurück, wie er vor dem Lauf war.", "Every value comes back as it was before the run."));
         Show(Step.Working);
         try
         {
@@ -530,8 +540,8 @@ public sealed class TweaksPage : UserControl, IPage
         if (ids.Count == 0)
         {
             CurrentMessage.Show(side == TweakSide.Applied
-                ? "Bitte zuerst die Tweaks auswählen, die angewendet werden sollen."
-                : "Bitte zuerst die Tweaks auswählen, die auf Standard zurückgesetzt werden sollen.", InfoSeverity.Info);
+                ? T("Bitte zuerst die Tweaks auswählen, die angewendet werden sollen.", "First select the tweaks to apply.")
+                : T("Bitte zuerst die Tweaks auswählen, die auf Standard zurückgesetzt werden sollen.", "First select the tweaks to reset to default."), InfoSeverity.Info);
             return;
         }
 
@@ -572,8 +582,8 @@ public sealed class TweaksPage : UserControl, IPage
 
         _busy = true;
         var count = Texts.Tweaks(plan.Tweaks.Count);
-        _progress.Show("sliders", plan.Side == TweakSide.Applied ? $"Wende {count} an …" : $"Setze {count} auf Standard zurück …",
-            plan.IsFinal ? "Endgültig – ohne Sicherung." : "Erst kommt jeder Wert in die Sicherung, dann wird er geändert.");
+        _progress.Show("sliders", plan.Side == TweakSide.Applied ? F("Wende {0} an …", "Applying {0} …", count) : F("Setze {0} auf Standard zurück …", "Resetting {0} to default …", count),
+            plan.IsFinal ? T("Endgültig – ohne Sicherung.", "Permanent – without backup.") : T("Erst kommt jeder Wert in die Sicherung, dann wird er geändert.", "Every value goes into the backup first, then it is changed."));
         _message.Hide();
         _view.Content = _listPage;
         Show(Step.Working);
@@ -610,10 +620,12 @@ public sealed class TweaksPage : UserControl, IPage
             .Select(item => TweakCatalog.FromCleanerId(item.CleanerId)).OfType<TweakDefinition>().DistinctBy(tweak => tweak.Id).ToList();
         var problems = result.Items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed).ToList();
         var subtitle = run.BackupState == BackupState.Backed && run.BackupExpiresAt is { } expiry
-            ? $"Jeder Wert davor liegt bis {Texts.Until(expiry)} in der Sicherung – „Rückgängig machen“ stellt ihn wieder her."
+            ? F("Jeder Wert davor liegt bis {0} in der Sicherung – „Rückgängig machen“ stellt ihn wieder her.",
+                "Every value before is in the backup until {0} – “Undo” restores it.", Texts.Until(expiry))
             : run.HasBackup ? Texts.BackupSentence(run)
-            : changed.Count > 0 ? $"Ohne Sicherung – das lässt sich nicht im Verlauf rückgängig machen; {TweakService.OtherWayOf(result.Side)} bleibt möglich."
-            : "Es wurde nichts geändert.";
+            : changed.Count > 0 ? F("Ohne Sicherung – das lässt sich nicht im Verlauf rückgängig machen; {0} bleibt möglich.",
+                "No backup – this cannot be undone in History; {0} remains possible.", TweakService.OtherWayOf(result.Side))
+            : T("Es wurde nichts geändert.", "Nothing was changed.");
         var content = new List<Control>();
         if (changed.Count > 0)
         {
@@ -621,10 +633,10 @@ public sealed class TweaksPage : UserControl, IPage
             var lines = new StackPanel { Spacing = 10 };
             lines.Children.AddRange(changed.Take(6).Select(tweak => TweakService.DoneOf(tweak, result.Items) == true
                 ? ReviewSteps.Note("check", "Mat.SuccessText", tweak.Name, Texts.Of(tweak.Effect))
-                : ReviewSteps.Note("alert", "Mat.WarningText", tweak.Name, "Nur teilweise geändert – was nicht ging, steht darunter.")));
+                : ReviewSteps.Note("alert", "Mat.WarningText", tweak.Name, T("Nur teilweise geändert – was nicht ging, steht darunter.", "Only partly changed – what failed is listed below."))));
             if (changed.Count > 6)
             {
-                lines.Children.Add(new TextBlock { Text = $"… und {changed.Count - 6} weitere (im Verlauf)." }.Themed("MatText.Muted"));
+                lines.Children.Add(new TextBlock { Text = F("… und {0} weitere (im Verlauf).", "… and {0} more (in History).", changed.Count - 6) }.Themed("MatText.Muted"));
             }
 
             content.Add(lines);
@@ -638,7 +650,7 @@ public sealed class TweaksPage : UserControl, IPage
                 .ToList();
             if (problems.Count > 5)
             {
-                lines.Add(new TextBlock { Text = $"… und {problems.Count - 5} weitere (im Verlauf)." }.Themed("MatText.Muted"));
+                lines.Add(new TextBlock { Text = F("… und {0} weitere (im Verlauf).", "… and {0} more (in History).", problems.Count - 5) }.Themed("MatText.Muted"));
             }
 
             content.Add(ReviewSteps.Notes([.. lines]));
@@ -651,7 +663,7 @@ public sealed class TweaksPage : UserControl, IPage
         }
 
         var succeeded = changed.Count > 0 && problems.Count == 0;
-        var title = run.Summary.Length > 0 ? run.Summary : "Nichts geändert";
+        var title = run.Summary.Length > 0 ? run.Summary : T("Nichts geändert", "Nothing changed");
         _resultHost.Content = ReviewSteps.Card(succeeded ? "check-circle" : changed.Count > 0 ? "alert" : "info",
             succeeded ? "Mat.SuccessText" : changed.Count > 0 ? "Mat.WarningText" : "Mat.TextMuted", title, subtitle, [.. content]);
         _view.Content = _listPage;
@@ -725,7 +737,9 @@ public sealed class TweaksPage : UserControl, IPage
             BackupState = BackupState.Backed,
             BackupExpiresAt = now.AddDays(SettingsService.Get().BackupRetentionDays),
             Outcome = RunOutcome.Completed,
-            Summary = tweaks.Count == 1 ? $"{GermanText.Quoted(tweaks[0].Name)} angewendet" : $"{Texts.Tweaks(tweaks.Count)} angewendet",
+            Summary = tweaks.Count == 1
+                ? F("{0} angewendet", "{0} applied", GermanText.Quoted(tweaks[0].Name))
+                : F("{0} angewendet", "{0} applied", Texts.Tweaks(tweaks.Count)),
         };
         var items = plan.Steps.Select(step => new RunItem
         {
@@ -753,7 +767,7 @@ public sealed class TweaksPage : UserControl, IPage
         _platform = Machine.Platform;
         _areas.Clear();
         _areas.AddRange(TweakCatalog.ForThisMachine().Select(tweak => tweak.Category).Distinct().Order());
-        _area.ItemsSource = new[] { "Alle Bereiche" }.Concat(_areas.Select(TweakCatalog.CategoryName)).ToList();
+        _area.ItemsSource = new[] { T("Alle Bereiche", "All areas") }.Concat(_areas.Select(TweakCatalog.CategoryName)).ToList();
         _area.SelectedIndex = 0;
         _chosen.Clear();
         _list = null;
@@ -789,7 +803,7 @@ public sealed class TweaksPage : UserControl, IPage
             foreach (var group in entries.GroupBy(entry => entry.Tweak.Category))
             {
                 var changed = group.Count(entry => entry.IsChanged);
-                var detail = changed > 0 ? $"{Texts.Tweaks(group.Count())} · {Ui.FormatCount(changed)} geändert" : Texts.Tweaks(group.Count());
+                var detail = changed > 0 ? F("{0} · {1} geändert", "{0} · {1} changed", Texts.Tweaks(group.Count()), Ui.FormatCount(changed)) : Texts.Tweaks(group.Count());
                 rows.Add(new TableGroup(group.Key.ToString(), TweakCatalog.CategoryName(group.Key), detail, Texts.IconOf(group.Key)));
                 rows.AddRange(group);
             }
@@ -815,43 +829,43 @@ public sealed class TweaksPage : UserControl, IPage
 
         var available = _list.Available.Count;
         var head = _shown == available
-            ? $"{Texts.Tweaks(available)} · {Ui.FormatCount(_list.Available.Count(entry => entry.IsChanged))} geändert"
-            : $"{Ui.FormatCount(_shown)} von {Texts.Tweaks(available)}";
-        _count.Text = _chosen.Count > 0 ? $"{head} · {Ui.FormatCount(_chosen.Count)} ausgewählt" : head;
+            ? F("{0} · {1} geändert", "{0} · {1} changed", Texts.Tweaks(available), Ui.FormatCount(_list.Available.Count(entry => entry.IsChanged)))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(_shown), Texts.Tweaks(available));
+        _count.Text = _chosen.Count > 0 ? F("{0} · {1} ausgewählt", "{0} · {1} selected", head, Ui.FormatCount(_chosen.Count)) : head;
     }
 
     private void ShowTiles(TweakList list)
     {
         var platform = Machine.Platform;
-        var detail = list.SystemVersion is { } version ? Texts.BuildOf(version, platform) : "die Version ließ sich nicht lesen";
-        _systemTile.Value = list.SystemVersion is { } known ? Texts.SystemOf(known, platform) : "Unbekannt";
+        var detail = list.SystemVersion is { } version ? Texts.BuildOf(version, platform) : T("die Version ließ sich nicht lesen", "the version could not be read");
+        _systemTile.Value = list.SystemVersion is { } known ? Texts.SystemOf(known, platform) : T("Unbekannt", "Unknown");
         if (list.NotAvailable > 0)
         {
-            detail += $" · {Ui.FormatCount(list.NotAvailable)} nicht verfügbar";
+            detail += F(" · {0} nicht verfügbar", " · {0} not available", Ui.FormatCount(list.NotAvailable));
         }
 
         _systemTile.SetDetail(detail);
         var missing = list.Entries.Where(entry => entry.State == TweakState.NotAvailable).Select(entry => $"{entry.Tweak.Name}: {entry.Reason}").ToList();
-        ToolTip.SetTip(_systemTile, missing.Count > 0 ? "Nicht verfügbar:\n" + string.Join("\n", missing) : null);
+        ToolTip.SetTip(_systemTile, missing.Count > 0 ? T("Nicht verfügbar:\n", "Not available:\n") + string.Join("\n", missing) : null);
 
         var available = list.Available;
         var applied = available.Count(entry => entry.State == TweakState.Applied);
         var partial = available.Count(entry => entry.State == TweakState.Partial);
         var own = available.Count(entry => entry.State == TweakState.Unknown);
         _changedTile.Value = Ui.FormatCount(applied + partial + own);
-        var parts = new[] { (applied, "ganz"), (partial, "teilweise"), (own, own == 1 ? "eigener Wert" : "eigene Werte") }
+        var parts = new[] { (applied, T("ganz", "fully")), (partial, T("teilweise", "partly")), (own, own == 1 ? T("eigener Wert", "custom value") : T("eigene Werte", "custom values")) }
             .Where(part => part.Item1 > 0).Select(part => $"{Ui.FormatCount(part.Item1)} {part.Item2}").ToList();
-        _changedTile.SetDetail(parts.Count > 0 ? string.Join(", ", parts) : "alles steht auf dem Standard des Systems");
+        _changedTile.SetDetail(parts.Count > 0 ? string.Join(", ", parts) : T("alles steht auf dem Standard des Systems", "everything is at the system’s default"));
 
         var open = RecommendedOpen().Count();
         _recommendedTile.Value = Ui.FormatCount(open);
-        _recommendedTile.SetDetail(open == 0 ? "alle Empfehlungen sind angewendet" : "empfohlen und noch nicht angewendet",
+        _recommendedTile.SetDetail(open == 0 ? T("alle Empfehlungen sind angewendet", "all recommendations are applied") : T("empfohlen und noch nicht angewendet", "recommended and not applied yet"),
             open == 0 ? "check-circle" : null, open == 0 ? "Mat.SuccessText" : null);
 
         var managed = available.Count(entry => entry.State == TweakState.Managed);
         _managedTile.IsVisible = managed > 0;
         _managedTile.Value = Ui.FormatCount(managed);
-        _managedTile.SetDetail("legt deine Organisation fest");
+        _managedTile.SetDetail(T("legt deine Organisation fest", "set by your organization"));
     }
 
     /// <summary>The policy DisableTweaks, the backup mode "Nichts sichern" and the notes of the reading (a version that cannot be read).</summary>
@@ -866,8 +880,9 @@ public sealed class TweaksPage : UserControl, IPage
         }
         else if (AccessGuard.EffectiveBackupMode == BackupMode.None)
         {
-            lines.Add("„Nichts sichern“ ist eingestellt: angewendete Tweaks lassen sich nicht im Verlauf rückgängig machen – „Auf Standard zurücksetzen“ " +
-                      "bleibt möglich.");
+            lines.Add(T("„Nichts sichern“ ist eingestellt: angewendete Tweaks lassen sich nicht im Verlauf rückgängig machen – „Auf Standard zurücksetzen“ " +
+                        "bleibt möglich.",
+                        "“Back up nothing” is set: applied tweaks cannot be undone in History – “Reset to default” remains possible."));
             severity = InfoSeverity.Warning;
         }
 
@@ -892,7 +907,7 @@ public sealed class TweaksPage : UserControl, IPage
         DockPanel.SetDock(buttons, Dock.Right);
         var card = new Border { Child = new DockPanel { Children = { icon, buttons, _offerText } }, IsVisible = false }.Themed("MatCard");
         card.Padding = new Thickness(16, 12);
-        AutomationProperties.SetName(card, "Tweaks eines anderen Geräts");
+        AutomationProperties.SetName(card, T("Tweaks eines anderen Geräts", "Tweaks of another device"));
         return card;
     }
 
@@ -911,10 +926,12 @@ public sealed class TweaksPage : UserControl, IPage
         var unknown = offer.UnknownHere switch
         {
             0 => "",
-            1 => " Dazu kommt 1 Tweak, den diese Version von ThixCleaner noch nicht kennt.",
-            _ => $" Dazu kommen {Ui.FormatCount(offer.UnknownHere)} Tweaks, die diese Version von ThixCleaner noch nicht kennt.",
+            1 => T(" Dazu kommt 1 Tweak, den diese Version von ThixCleaner noch nicht kennt.", " Plus 1 tweak this version of ThixCleaner does not know yet."),
+            _ => F(" Dazu kommen {0} Tweaks, die diese Version von ThixCleaner noch nicht kennt.",
+                " Plus {0} tweaks this version of ThixCleaner does not know yet.", Ui.FormatCount(offer.UnknownHere)),
         };
-        _offerText.Text = $"„{offer.DeviceName}“ hat {Texts.Tweaks(offer.TweakIds.Count)} angewendet, die hier fehlen: {shown}.{unknown}";
+        _offerText.Text = F("„{0}“ hat {1} angewendet, die hier fehlen: {2}.{3}", "“{0}” applied {1} that are missing here: {2}.{3}",
+            offer.DeviceName, Texts.Tweaks(offer.TweakIds.Count), shown, unknown);
     }
 
     private async Task TakeOverAsync()
@@ -1018,7 +1035,8 @@ public sealed class TweaksPage : UserControl, IPage
             await TweakService.RestartAsync(effect);
             _restarted.Add(effect);
             FillEffects(); // the card no longer asks for the click it got
-            _message.Show(Machine.IsThisComputer ? Texts.RestartedOf(effect) : $"{Texts.RestartedOf(effect)} (Auf dem Vorführrechner wird nichts neu gestartet.)",
+            _message.Show(Machine.IsThisComputer ? Texts.RestartedOf(effect)
+                    : F("{0} (Auf dem Vorführrechner wird nichts neu gestartet.)", "{0} (Nothing is restarted on the demo computer.)", Texts.RestartedOf(effect)),
                 InfoSeverity.Success);
         }
         catch (Exception exception)
@@ -1077,7 +1095,7 @@ public sealed class TweaksPage : UserControl, IPage
             return new Panel();
         }
 
-        return ReviewSteps.Check(_chosen.Contains(entry.Id), true, $"{entry.Tweak.Name} auswählen", isChecked =>
+        return ReviewSteps.Check(_chosen.Contains(entry.Id), true, F("{0} auswählen", "Select {0}", entry.Tweak.Name), isChecked =>
         {
             if (isChecked)
             {
@@ -1145,7 +1163,7 @@ public sealed class TweaksPage : UserControl, IPage
 
         if (entry.Tweak.RequiresAdmin)
         {
-            hints.Add(Chips.Quiet("Admin", "shield", "Braucht Administratorrechte – Windows fragt beim Anwenden nach.", "Mat.TextMuted"));
+            hints.Add(Chips.Quiet("Admin", "shield", T("Braucht Administratorrechte – Windows fragt beim Anwenden nach.", "Needs administrator rights – Windows asks when applying."), "Mat.TextMuted"));
         }
 
         return hints;

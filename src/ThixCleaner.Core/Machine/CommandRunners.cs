@@ -76,7 +76,7 @@ public sealed class ProcessCommandRunner : ICommandRunner
         }
         catch (Win32Exception exception) when (exception.NativeErrorCode == ICommandRunner.DeclinedExitCode)
         {
-            return new ProcessResult(ICommandRunner.DeclinedExitCode, "", "Administratorrechte abgelehnt.");
+            return new ProcessResult(ICommandRunner.DeclinedExitCode, "", T("Administratorrechte abgelehnt.", "Administrator rights declined."));
         }
         catch (Win32Exception exception)
         {
@@ -93,7 +93,7 @@ public sealed class ProcessCommandRunner : ICommandRunner
         _ = cancellationToken;
         var result = await ProcessRunner.RunAsync("/usr/bin/osascript", ["-e", script], cancellationToken: CancellationToken.None).ConfigureAwait(false);
         return result.ExitCode != 0 && result.Error.Contains("-128", StringComparison.Ordinal)
-            ? new ProcessResult(ICommandRunner.DeclinedExitCode, "", "Administratorrechte abgelehnt.")
+            ? new ProcessResult(ICommandRunner.DeclinedExitCode, "", T("Administratorrechte abgelehnt.", "Administrator rights declined."))
             : result;
     }
 
@@ -210,7 +210,7 @@ public sealed class ScriptedCommandRunner : ICommandRunner
 
         if (Find(program) is null)
         {
-            result = new ProcessResult(-1, "", $"{NameOf(program)} wurde nicht gefunden.");
+            result = new ProcessResult(-1, "", F("{0} wurde nicht gefunden.", "{0} was not found.", NameOf(program)));
         }
         else if (route is not null)
         {
@@ -247,7 +247,7 @@ public sealed class ScriptedCommandRunner : ICommandRunner
 
         var run = Elevated;
         return Task.FromResult(run is null
-            ? new ProcessResult(ICommandRunner.DeclinedExitCode, "", "Administratorrechte abgelehnt.")
+            ? new ProcessResult(ICommandRunner.DeclinedExitCode, "", T("Administratorrechte abgelehnt.", "Administrator rights declined."))
             : run(program, arguments));
     }
 

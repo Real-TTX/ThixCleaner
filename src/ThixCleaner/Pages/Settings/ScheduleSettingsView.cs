@@ -27,7 +27,7 @@ public sealed class ScheduleSettingsView : UserControl
 
     private readonly MatSettingRow _thresholdRow;
     private readonly StackPanel _schedules = new() { Spacing = 8 };
-    private readonly Button _profilesButton = PageLayout.Button("list-checks", "Zeitpläne in den Profilen");
+    private readonly Button _profilesButton = PageLayout.Button("list-checks", T("Zeitpläne in den Profilen", "Schedules in the profiles"));
     private readonly InfoBar _message = new();
     private readonly StackPanel _settings;
     private List<CleanProfile> _profiles = [];
@@ -35,9 +35,9 @@ public sealed class ScheduleSettingsView : UserControl
 
     public ScheduleSettingsView()
     {
-        AutomationProperties.SetName(_profile, "Profil dieses Geräts");
-        AutomationProperties.SetName(_smart, "Intelligente Reinigung");
-        AutomationProperties.SetName(_threshold, "Ab dieser Menge melden (MB)");
+        AutomationProperties.SetName(_profile, T("Profil dieses Geräts", "Profile of this device"));
+        AutomationProperties.SetName(_smart, T("Intelligente Reinigung", "Smart cleaning"));
+        AutomationProperties.SetName(_threshold, T("Ab dieser Menge melden (MB)", "Notify from this amount (MB)"));
         _profile.SelectionChanged += (_, _) => Apply(() =>
         {
             if (_profile.SelectedIndex < 0 || _profile.SelectedIndex >= _profiles.Count)
@@ -57,8 +57,8 @@ public sealed class ScheduleSettingsView : UserControl
 
         _thresholdRow = new MatSettingRow
         {
-            Title = "Melden ab",
-            Description = "So viel muss sich angesammelt haben, bevor ThixCleaner sich meldet.",
+            Title = T("Melden ab", "Notify from"),
+            Description = T("So viel muss sich angesammelt haben, bevor ThixCleaner sich meldet.", "This much has to pile up before ThixCleaner lets you know."),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -73,16 +73,18 @@ public sealed class ScheduleSettingsView : UserControl
             {
                 new MatSettingRow
                 {
-                    Title = "Profil dieses Geräts",
-                    Description = $"„Jetzt reinigen“ {Ui.TrayPlace}, „Alles bereinigen“ in der Übersicht und die intelligente Reinigung nehmen dieses Profil. " +
-                                  "Jedes Gerät wählt sein eigenes.",
+                    Title = T("Profil dieses Geräts", "Profile of this device"),
+                    Description = F("„Jetzt reinigen“ {0}, „Alles bereinigen“ in der Übersicht und die intelligente Reinigung nehmen dieses Profil. Jedes Gerät wählt sein eigenes.",
+                                    "“Clean now” {0}, “Clean all” in the overview and smart cleaning use this profile. Each device chooses its own.", Ui.TrayPlace),
                     Content = _profile,
                 },
                 new MatSettingRow
                 {
-                    Title = "Intelligente Reinigung",
-                    Description = "Höchstens einmal am Tag prüft ThixCleaner leise, was das Profil dieses Geräts bereinigen würde, und meldet sich, wenn es " +
-                                  "sich lohnt – „1,2 GB können bereinigt werden“. Entfernt wird dabei nichts.",
+                    Title = T("Intelligente Reinigung", "Smart cleaning"),
+                    Description = T("Höchstens einmal am Tag prüft ThixCleaner leise, was das Profil dieses Geräts bereinigen würde, und meldet sich, wenn es " +
+                                    "sich lohnt – „1,2 GB können bereinigt werden“. Entfernt wird dabei nichts.",
+                                    "At most once a day, ThixCleaner quietly checks what the profile of this device would clean and lets you know when it’s " +
+                                    "worth it – “1.2 GB can be cleaned”. Nothing is removed."),
                     Content = _smart,
                 },
                 _thresholdRow,
@@ -98,9 +100,12 @@ public sealed class ScheduleSettingsView : UserControl
                 {
                     new TextBlock
                     {
-                        Text = "Zeitpläne gehören zu den Profilen: jedes Profil kann bei der Anmeldung, täglich oder wöchentlich von selbst laufen – auf jedem " +
-                               $"Gerät, das es hat, solange ThixCleaner {Ui.TrayPlace} läuft – ist „Anwendung ins Tray minimieren“ (Einstellungen › Allgemein) aus, nur " +
-                               "solange das Fenster offen ist. Eine verpasste Reinigung wird nach dem Start einmal nachgeholt.",
+                        Text = F("Zeitpläne gehören zu den Profilen: jedes Profil kann bei der Anmeldung, täglich oder wöchentlich von selbst laufen – auf jedem " +
+                                 "Gerät, das es hat, solange ThixCleaner {0} läuft – ist „Anwendung ins Tray minimieren“ (Einstellungen › Allgemein) aus, nur " +
+                                 "solange das Fenster offen ist. Eine verpasste Reinigung wird nach dem Start einmal nachgeholt.",
+                                 "Schedules belong to the profiles: each profile can run by itself at sign-in, daily or weekly – on every " +
+                                 "device that has it, while ThixCleaner runs {0} – with “Minimize to tray” (Settings › General) off, only " +
+                                 "while the window is open. A missed cleaning is made up once after the start.", Ui.TrayPlace),
                         TextWrapping = TextWrapping.Wrap,
                     }.Themed("MatText.Muted"),
                     _schedules,
@@ -110,7 +115,7 @@ public sealed class ScheduleSettingsView : UserControl
             Margin = new Thickness(0, 4, 0, 0),
         }.Themed("MatCard");
 
-        Content = new StackPanel { Children = { _message, _settings, SettingsParts.Section("Zeitpläne", 18), schedules } };
+        Content = new StackPanel { Children = { _message, _settings, SettingsParts.Section(T("Zeitpläne", "Schedules"), 18), schedules } };
         SettingsService.Changed += (_, _) => Ui.Post(Load);
         DataEvents.Changed += (_, change) =>
         {
@@ -170,7 +175,7 @@ public sealed class ScheduleSettingsView : UserControl
         var scheduled = _profiles.Where(profile => profile.Schedule.Kind != ScheduleKind.None).ToList();
         if (scheduled.Count == 0)
         {
-            _schedules.Children.Add(new TextBlock { Text = "Gerade läuft kein Profil von selbst." });
+            _schedules.Children.Add(new TextBlock { Text = T("Gerade läuft kein Profil von selbst.", "No profile runs by itself right now.") });
             return;
         }
 
@@ -181,7 +186,7 @@ public sealed class ScheduleSettingsView : UserControl
             line.Children.Add(new TextBlock { Text = profile.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
             line.Children.Add(new TextBlock
             {
-                Text = Texts.Of(profile.Schedule) + (profile.Quiet ? " · leise" : ""),
+                Text = Texts.Of(profile.Schedule) + (profile.Quiet ? T(" · leise", " · quiet") : ""),
                 VerticalAlignment = VerticalAlignment.Center,
             }.Themed("MatText.Muted"));
             _schedules.Children.Add(line);

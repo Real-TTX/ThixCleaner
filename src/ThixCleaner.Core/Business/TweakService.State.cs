@@ -47,8 +47,10 @@ public static partial class TweakService
         if (version is null)
         {
             reader.Notes.Add(Machine.IsWindows
-                ? "Die Windows-Version ließ sich nicht lesen – ohne sie ändert ThixCleaner keine Tweaks."
-                : "Die macOS-Version ließ sich nicht lesen (sw_vers) – ohne sie ändert ThixCleaner keine Tweaks.");
+                ? T("Die Windows-Version ließ sich nicht lesen – ohne sie ändert ThixCleaner keine Tweaks.",
+                    "The Windows version could not be read – without it, ThixCleaner changes no tweaks.")
+                : T("Die macOS-Version ließ sich nicht lesen (sw_vers) – ohne sie ändert ThixCleaner keine Tweaks.",
+                    "The macOS version could not be read (sw_vers) – without it, ThixCleaner changes no tweaks."));
         }
 
         var entries = new List<TweakEntry>();
@@ -60,7 +62,8 @@ public static partial class TweakService
 
         if (reader.Domains.Values.Any(domain => domain is null))
         {
-            reader.Notes.Add("Das Programm „defaults“ ließ sich nicht fragen – die Einstellungen von macOS sind unbekannt.");
+            reader.Notes.Add(T("Das Programm „defaults“ ließ sich nicht fragen – die Einstellungen von macOS sind unbekannt.",
+                "The program “defaults” could not be asked – the settings of macOS are unknown."));
         }
 
         return new TweakList(entries, reader.Notes, version, entries.Count(entry => entry.State == TweakState.NotAvailable));
@@ -76,7 +79,7 @@ public static partial class TweakService
         var applicable = tweak.Changes.Where(change => change.When is null || Holds(change.When, reader.Version)).ToList();
         if (applicable.Count == 0)
         {
-            return new TweakEntry { Tweak = tweak, State = TweakState.NotAvailable, Reason = "Gibt es auf diesem System nicht." };
+            return new TweakEntry { Tweak = tweak, State = TweakState.NotAvailable, Reason = T("Gibt es auf diesem System nicht.", "Does not exist on this system.") };
         }
 
         var states = new List<TweakChangeState>();
@@ -88,7 +91,7 @@ public static partial class TweakService
         }
 
         var untested = tweak.VerifiedThrough is { } verified && reader.Version!.Major > verified.Major;
-        var untestedNote = untested ? $"Für {VersionName(reader.Version!, tweak.Platform)} nicht geprüft." : "";
+        var untestedNote = untested ? F("Für {0} nicht geprüft.", "Not checked for {0}.", VersionName(reader.Version!, tweak.Platform)) : "";
         var managed = Machine.IsWindows
             ? ManagedByPolicy(tweak)
             : await ManagedByProfileAsync(applicable.OfType<PreferenceChange>(), cancellationToken).ConfigureAwait(false);
@@ -107,8 +110,8 @@ public static partial class TweakService
         var why = unknown switch
         {
             { Side: ChangeSide.Unreadable } => UnreadableReason(unknown),
-            { } other => $"Eigener Wert bei „{NameOf(other.Change)}“: {other.Now}",
-            _ when state == TweakState.Partial => $"{Number(applied)} von {Number(considered.Count)} Änderungen angewendet.",
+            { } other => F("Eigener Wert bei „{0}“: {1}", "Custom value for “{0}”: {1}", NameOf(other.Change), other.Now),
+            _ when state == TweakState.Partial => F("{0} von {1} Änderungen angewendet.", "{0} of {1} changes applied.", Number(applied), Number(considered.Count)),
             _ => "",
         };
         var readable = states.All(change => change.Side != ChangeSide.Unreadable);
@@ -129,27 +132,29 @@ public static partial class TweakService
     {
         if (tweak.Platform != Machine.Platform)
         {
-            return tweak.Platform == OsPlatform.Windows ? "Gibt es nur unter Windows." : "Gibt es nur unter macOS.";
+            return tweak.Platform == OsPlatform.Windows ? T("Gibt es nur unter Windows.", "Exists only on Windows.") : T("Gibt es nur unter macOS.", "Exists only on macOS.");
         }
 
         if (version is null)
         {
-            return Machine.IsWindows ? "Die Windows-Version ließ sich nicht lesen." : "Die macOS-Version ließ sich nicht lesen.";
+            return Machine.IsWindows
+                ? T("Die Windows-Version ließ sich nicht lesen.", "The Windows version could not be read.")
+                : T("Die macOS-Version ließ sich nicht lesen.", "The macOS version could not be read.");
         }
 
         if (tweak.MinVersion is { } minimum && version < minimum)
         {
-            return $"Gibt es erst ab {VersionName(minimum, tweak.Platform)}.";
+            return F("Gibt es erst ab {0}.", "Exists only from {0} on.", VersionName(minimum, tweak.Platform));
         }
 
         if (tweak.BeforeVersion is { } before && version >= before)
         {
-            return $"Gibt es ab {VersionName(before, tweak.Platform)} so nicht mehr.";
+            return F("Gibt es ab {0} so nicht mehr.", "No longer exists like this from {0} on.", VersionName(before, tweak.Platform));
         }
 
         if (tweak.Requires is { } requires && !Holds(requires, version))
         {
-            return requires.Reason.Length > 0 ? requires.Reason : "Gibt es auf diesem System nicht.";
+            return requires.Reason.Length > 0 ? requires.Reason : T("Gibt es auf diesem System nicht.", "Does not exist on this system.");
         }
 
         return null;
@@ -226,7 +231,7 @@ public static partial class TweakService
         {
             if (entry.State is TweakState.NotAvailable or TweakState.Managed)
             {
-                skipped.Add(new TweakSkip(entry.Tweak, entry.State == TweakState.Managed ? entry.Reason : $"Nicht verfügbar: {entry.Reason}"));
+                skipped.Add(new TweakSkip(entry.Tweak, entry.State == TweakState.Managed ? entry.Reason : F("Nicht verfügbar: {0}", "Not available: {0}", entry.Reason)));
                 continue;
             }
 
@@ -239,7 +244,7 @@ public static partial class TweakService
             var own = entry.Changes.Select(change => TargetOf(entry.Tweak, change, side)).OfType<Target>().ToList();
             if (own.Count == 0)
             {
-                skipped.Add(new TweakSkip(entry.Tweak, side == TweakSide.Applied ? "Schon so eingestellt." : "Steht schon auf Standard."));
+                skipped.Add(new TweakSkip(entry.Tweak, side == TweakSide.Applied ? T("Schon so eingestellt.", "Already set this way.") : T("Steht schon auf Standard.", "Already at default.")));
                 continue;
             }
 
@@ -279,10 +284,12 @@ public static partial class TweakService
 
     /// <summary>Why a value is never changed: its own problem (another type, no number) or that it cannot be read.</summary>
     private static string UnreadableReason(TweakChangeState state) =>
-        state.Problem.Length > 0 ? state.Problem : $"„{NameOf(state.Change)}“ lässt sich nicht lesen – ThixCleaner ändert diesen Wert nicht.";
+        state.Problem.Length > 0
+            ? state.Problem
+            : F("„{0}“ lässt sich nicht lesen – ThixCleaner ändert diesen Wert nicht.", "“{0}” cannot be read – ThixCleaner does not change this value.", NameOf(state.Change));
 
     /// <summary>The value's name as the person sees it ("(Standard)" for the default value of a key).</summary>
-    private static string NameOf(TweakChange change) => change.Name.Length == 0 ? "(Standard)" : change.Name;
+    private static string NameOf(TweakChange change) => change.Name.Length == 0 ? T("(Standard)", "(Default)") : change.Name;
 
     private static string Number(int count) => Infrastructure.GermanText.Count(count);
 }

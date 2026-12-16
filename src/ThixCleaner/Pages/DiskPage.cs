@@ -22,22 +22,23 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class DiskPage : UserControl, IPage
 {
-    public const string Heading = "Speicher";
+    public static string Heading => T("Speicher", "Disk");
 
-    public const string Intro = "Was den Platz belegt: die größten Ordner und Dateien eines Laufwerks oder Ordners, nach Art (Bilder, Videos, Dokumente …).";
+    public static string Intro => T("Was den Platz belegt: die größten Ordner und Dateien eines Laufwerks oder Ordners, nach Art (Bilder, Videos, Dokumente …).",
+        "What takes up the space: the largest folders and files of a drive or folder, by kind (pictures, videos, documents…).");
 
     /// <summary>What the start shows when the machine names no drive (the folder card stays).</summary>
-    public const string EmptyText = "Keine Laufwerke gefunden – wähle einen Ordner.";
+    public static string EmptyText => T("Keine Laufwerke gefunden – wähle einen Ordner.", "No drives found – choose a folder.");
 
-    public const string CategoriesTab = "Kategorien";
+    public static string CategoriesTab => T("Kategorien", "Categories");
 
-    public const string FoldersTab = "Größte Ordner";
+    public static string FoldersTab => T("Größte Ordner", "Largest folders");
 
-    public const string FilesTab = "Größte Dateien";
+    public static string FilesTab => T("Größte Dateien", "Largest files");
 
-    private static readonly string[] FolderSorts = ["Größte zuerst", "Meiste Dateien", "Name"];
+    private static string[] FolderSorts => [T("Größte zuerst", "Largest first"), T("Meiste Dateien", "Most files"), T("Name", "Name")];
 
-    private static readonly string[] FileSorts = ["Größte zuerst", "Name", "Neueste zuerst", "Älteste zuerst"];
+    private static string[] FileSorts => [T("Größte zuerst", "Largest first"), T("Name", "Name"), T("Neueste zuerst", "Newest first"), T("Älteste zuerst", "Oldest first")];
 
     private readonly TextBlock _title = new() { Text = Heading };
     private readonly TextBlock _subtitle = new() { Text = Intro };
@@ -49,8 +50,8 @@ public sealed class DiskPage : UserControl, IPage
     private readonly TilePanel _cards = new() { MinTileWidth = 300, Spacing = 16, Margin = new Thickness(0, 0, 2, 2) };
     private readonly TextBlock _noDrives = new() { Text = EmptyText, Margin = new Thickness(0, 0, 0, 12), IsVisible = false };
     private readonly TextBox _folderBox = FormFields.TextBox(Core.Machines.Machine.IsWindows ? @"C:\Users\…\Videos" : "/Users/…/Movies");
-    private readonly Button _chooseFolder = new() { Content = new IconLabel { Icon = "folder-open", Text = "Ordner wählen …", IsTextVisible = false }, VerticalAlignment = VerticalAlignment.Stretch };
-    private readonly Button _analyzeFolder = PageLayout.Button("bar-chart", "Analysieren");
+    private readonly Button _chooseFolder = new() { Content = new IconLabel { Icon = "folder-open", Text = T("Ordner wählen …", "Choose folder…"), IsTextVisible = false }, VerticalAlignment = VerticalAlignment.Stretch };
+    private readonly Button _analyzeFolder = PageLayout.Button("bar-chart", T("Analysieren", "Analyze"));
     private readonly Border _folderCard;
     private readonly ScrollViewer _start;
 
@@ -58,23 +59,23 @@ public sealed class DiskPage : UserControl, IPage
     private readonly TextBlock _scanTitle = new() { FontSize = 18, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _scanCounts = new() { HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _scanFolder = new() { HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 620 };
-    private readonly Button _cancelScan = new() { Content = new IconLabel { Icon = "x", Text = "Abbrechen" }, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Button _cancelScan = new() { Content = new IconLabel { Icon = "x", Text = T("Abbrechen", "Cancel") }, HorizontalAlignment = HorizontalAlignment.Center };
 
     // the result
     private readonly TabControl _tabs = new();
     private readonly CategoryBars _categories = new();
-    private readonly ListToolbar _folderToolbar = new("Ordner suchen", ["Alle Ordner", "Nur entfernbare"], FolderSorts);
+    private readonly ListToolbar _folderToolbar = new(T("Ordner suchen", "Search folders"), [T("Alle Ordner", "All folders"), T("Nur entfernbare", "Removable only")], FolderSorts);
     private readonly ListToolbar _fileToolbar;
     private readonly TextBlock _folderCount = new();
     private readonly TextBlock _fileCount = new();
     private readonly DataTable _folderTable;
     private readonly DataTable _fileTable;
-    private readonly Button _reveal = PageLayout.Button("external", "Im Ordner zeigen");
+    private readonly Button _reveal = PageLayout.Button("external", T("Im Ordner zeigen", "Show in folder"));
     private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly Button _history = ReviewSteps.HistoryButton();
-    private readonly Button _rescan = PageLayout.Button("refresh", "Erneut analysieren");
-    private readonly Button _back = new() { Content = new IconLabel { Icon = "back", Text = "Andere Auswahl" }, IsCancel = true };
-    private readonly Button _remove = PageLayout.Delete("Entfernen");
+    private readonly Button _rescan = PageLayout.Button("refresh", T("Erneut analysieren", "Analyze again"));
+    private readonly Button _back = new() { Content = new IconLabel { Icon = "back", Text = T("Andere Auswahl", "Other choice") }, IsCancel = true };
+    private readonly Button _remove = PageLayout.Delete(T("Entfernen", "Remove"));
     private readonly ActionBar _actions;
 
     private DiskScanResult? _scan;
@@ -87,17 +88,17 @@ public sealed class DiskPage : UserControl, IPage
     {
         this.Use(BackgroundProperty, "Mat.Surface");
         Confirm = Confirmation.DialogFor(this);
-        _fileToolbar = new ListToolbar("Dateien suchen", ["Alle Arten", .. Enum.GetValues<FileCategory>().Select(Texts.Of)], FileSorts);
-        _folderTable = new DataTable(FolderColumns(), "Größte Ordner") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Ordner gefunden." };
-        _fileTable = new DataTable(FileColumns(), "Größte Dateien") { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = "Keine Dateien gefunden." };
+        _fileToolbar = new ListToolbar(T("Dateien suchen", "Search files"), [T("Alle Arten", "All kinds"), .. Enum.GetValues<FileCategory>().Select(Texts.Of)], FileSorts);
+        _folderTable = new DataTable(FolderColumns(), T("Größte Ordner", "Largest folders")) { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = T("Keine Ordner gefunden.", "No folders found.") };
+        _fileTable = new DataTable(FileColumns(), T("Größte Dateien", "Largest files")) { KeyOf = item => item is DiskEntry entry ? entry.Path : item, EmptyText = T("Keine Dateien gefunden.", "No files found.") };
         _actions = new ActionBar { Children = { _reveal, _history, _undo, _rescan, _back, _remove } };
         // the path and, beside it, the button that chooses it ("Ordner wählen …": the system's folder picker)
-        ToolTip.SetTip(_chooseFolder, "Ordner wählen …");
-        AutomationProperties.SetName(_chooseFolder, "Ordner wählen …");
+        ToolTip.SetTip(_chooseFolder, T("Ordner wählen …", "Choose folder…"));
+        AutomationProperties.SetName(_chooseFolder, T("Ordner wählen …", "Choose folder…"));
         var pathRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8, Children = { _folderBox } };
         Grid.SetColumn(_chooseFolder, 1);
         pathRow.Children.Add(_chooseFolder);
-        _folderCard = DiskCards.Folder(FormFields.Field("Pfad", pathRow, "folder"), _analyzeFolder);
+        _folderCard = DiskCards.Folder(FormFields.Field(T("Pfad", "Path"), pathRow, "folder"), _analyzeFolder);
         _noDrives.Themed("MatText.Muted");
         _start = new ScrollViewer
         {
@@ -140,7 +141,7 @@ public sealed class DiskPage : UserControl, IPage
         _fileTable.RowActivated += (_, _) => Reveal();
         _categories.CategoryChosen += (_, category) => ShowCategory(category);
 
-        AutomationProperties.SetName(_folderBox, "Ordner");
+        AutomationProperties.SetName(_folderBox, T("Ordner", "Folder"));
         _folderBox.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Enter)
@@ -346,7 +347,7 @@ public sealed class DiskPage : UserControl, IPage
             {
                 _scanCancel = null;
                 ShowDrives();
-                _message.Show("Die Analyse wurde abgebrochen.", InfoSeverity.Info);
+                _message.Show(T("Die Analyse wurde abgebrochen.", "The analysis was cancelled."), InfoSeverity.Info);
             }
         }
         catch (BusinessException exception)
@@ -417,8 +418,9 @@ public sealed class DiskPage : UserControl, IPage
             _beforeRemoval = null;
             ShowResult(DiskAnalyzerService.AfterRevert(before, revert), keepMessage: true);
             _message.Show(revert.Failed == 0
-                ? $"Wiederhergestellt: {Texts.Count(revert.Restored, "Element", "Elemente")}."
-                : $"{Texts.Count(revert.Restored, "Element", "Elemente")} wiederhergestellt, {Texts.Count(revert.Failed, "Element", "Elemente")} nicht – siehe Verlauf.",
+                ? F("Wiederhergestellt: {0}.", "Restored: {0}.", Texts.Count(revert.Restored, T("Element", "item"), T("Elemente", "items")))
+                : F("{0} wiederhergestellt, {1} nicht – siehe Verlauf.", "{0} restored, {1} not – see History.",
+                    Texts.Count(revert.Restored, T("Element", "item"), T("Elemente", "items")), Texts.Count(revert.Failed, T("Element", "item"), T("Elemente", "items"))),
                 revert.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
         }
         catch (BusinessException exception)
@@ -435,7 +437,7 @@ public sealed class DiskPage : UserControl, IPage
 
     private Control CategoriesView()
     {
-        var hint = new TextBlock { Text = "Klicke auf eine Art, um ihre größten Dateien zu sehen.", Margin = new Thickness(12, 0, 0, 10) }.Themed("MatText.Muted");
+        var hint = new TextBlock { Text = T("Klicke auf eine Art, um ihre größten Dateien zu sehen.", "Click a kind to see its largest files."), Margin = new Thickness(12, 0, 0, 10) }.Themed("MatText.Muted");
         // as wide as the page allows, at most 980 px, at the left
         var column = new StackPanel { Margin = new Thickness(0, 14, 0, 0), Children = { hint, _categories } };
         var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(1000, GridUnitType.Star) { MaxWidth = 980 }, new ColumnDefinition(1, GridUnitType.Star) } };
@@ -462,9 +464,9 @@ public sealed class DiskPage : UserControl, IPage
     internal void ShowScanning(string label)
     {
         _message.Hide();
-        _subtitle.Text = $"Analysiere {label} …";
-        _scanTitle.Text = $"{label} wird analysiert";
-        _scanCounts.Text = "Ordner werden gelesen …";
+        _subtitle.Text = F("Analysiere {0} …", "Analyzing {0}…", label);
+        _scanTitle.Text = F("{0} wird analysiert", "Analyzing {0}", label);
+        _scanCounts.Text = T("Ordner werden gelesen …", "Reading folders…");
         _scanCounts.Themed("MatText.Muted");
         _scanFolder.Text = "";
         _scanFolder.Themed("MatText.Faint");
@@ -486,7 +488,7 @@ public sealed class DiskPage : UserControl, IPage
 
     internal void ShowProgress(DiskScanProgress report)
     {
-        _scanCounts.Text = $"{Texts.Count(report.Files, "Datei", "Dateien")} · {Texts.Count(report.Folders, "Ordner", "Ordner")} · {Ui.FormatSize(report.Bytes)}";
+        _scanCounts.Text = $"{Texts.Count(report.Files, T("Datei", "file"), T("Dateien", "files"))} · {Texts.Count(report.Folders, T("Ordner", "folder"), T("Ordner", "folders"))} · {Ui.FormatSize(report.Bytes)}";
         _scanFolder.Text = report.Folder;
     }
 
@@ -495,18 +497,19 @@ public sealed class DiskPage : UserControl, IPage
         var notes = new List<string>();
         if (scan.UnreadableCount > 0)
         {
-            var example = scan.UnreadableFolders.Count > 0 ? $" (z. B. „{MachinePath.GetFileName(scan.UnreadableFolders[0])}“)" : "";
-            notes.Add($"{Texts.Count(scan.UnreadableCount, "Ordner war", "Ordner waren")} nicht lesbar{example} – ihr Inhalt fehlt in den Zahlen.");
+            var example = scan.UnreadableFolders.Count > 0 ? F(" (z. B. „{0}“)", " (e.g. “{0}”)", MachinePath.GetFileName(scan.UnreadableFolders[0])) : "";
+            notes.Add(F("{0} nicht lesbar{1} – ihr Inhalt fehlt in den Zahlen.", "{0} unreadable{1} – their content is missing from the numbers.",
+                Texts.Count(scan.UnreadableCount, T("Ordner war", "folder was"), T("Ordner waren", "folders were")), example));
         }
 
         if (scan.LinkCount > 0)
         {
-            notes.Add($"{Texts.Count(scan.LinkCount, "Verknüpfung wurde", "Verknüpfungen wurden")} nicht verfolgt.");
+            notes.Add(F("{0} nicht verfolgt.", "{0} not followed.", Texts.Count(scan.LinkCount, T("Verknüpfung wurde", "link was"), T("Verknüpfungen wurden", "links were"))));
         }
 
         if (scan.OtherVolumes.Count > 0)
         {
-            notes.Add($"Andere Laufwerke ({string.Join(", ", scan.OtherVolumes.Select(MachinePath.GetFileName))}) zählen nicht mit.");
+            notes.Add(F("Andere Laufwerke ({0}) zählen nicht mit.", "Other drives ({0}) are not counted.", string.Join(", ", scan.OtherVolumes.Select(MachinePath.GetFileName))));
         }
 
         if (notes.Count == 0)
@@ -519,8 +522,9 @@ public sealed class DiskPage : UserControl, IPage
     }
 
     private static string SubtitleOf(DiskScanResult scan) =>
-        $"{(scan.IsDrive ? scan.Label : scan.Root)} · {Ui.FormatSize(scan.TotalBytes)} in {Texts.Count(scan.FileCount, "Datei", "Dateien")} und " +
-        $"{Texts.Count(scan.FolderCount, "Ordner", "Ordnern")} · analysiert {Ui.FormatDateTimeInline(scan.ScannedAt)}";
+        F("{0} · {1} in {2} und {3} · analysiert {4}", "{0} · {1} in {2} and {3} · analyzed {4}",
+            scan.IsDrive ? scan.Label : scan.Root, Ui.FormatSize(scan.TotalBytes), Texts.Count(scan.FileCount, T("Datei", "file"), T("Dateien", "files")),
+            Texts.Count(scan.FolderCount, T("Ordner", "folder"), T("Ordnern", "folders")), Ui.FormatDateTimeInline(scan.ScannedAt));
 
     // ---- Lists ------------------------------------------------------------------------------------------------------
 
@@ -542,7 +546,7 @@ public sealed class DiskPage : UserControl, IPage
             _ => rows.OrderByDescending(entry => entry.Bytes),
         };
         _folderTable.Items = [.. sorted];
-        _folderCount.Text = Texts.Count(rows.Count, "Ordner", "Ordner");
+        _folderCount.Text = Texts.Count(rows.Count, T("Ordner", "folder"), T("Ordner", "folders"));
     }
 
     private void FillFiles()
@@ -565,24 +569,24 @@ public sealed class DiskPage : UserControl, IPage
             _ => rows.OrderByDescending(entry => entry.Bytes),
         };
         _fileTable.Items = [.. sorted];
-        _fileCount.Text = Texts.Count(rows.Count, "Datei", "Dateien");
+        _fileCount.Text = Texts.Count(rows.Count, T("Datei", "file"), T("Dateien", "files"));
     }
 
     private IReadOnlyList<TableColumn> FolderColumns() =>
     [
-        new("Ordner", new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, "folder")),
-        new("Größe", new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
-        new("Anteil", new GridLength(80), item => DataTable.Text(Texts.Share(((DiskEntry)item).Bytes, _scan?.TotalBytes ?? 0), muted: true), HorizontalAlignment.Right),
-        new("Dateien", new GridLength(90), item => DataTable.Text(Ui.FormatCount(((DiskEntry)item).Files), muted: true), HorizontalAlignment.Right),
+        new(T("Ordner", "Folder"), new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, "folder")),
+        new(T("Größe", "Size"), new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
+        new(T("Anteil", "Share"), new GridLength(80), item => DataTable.Text(Texts.Share(((DiskEntry)item).Bytes, _scan?.TotalBytes ?? 0), muted: true), HorizontalAlignment.Right),
+        new(T("Dateien", "Files"), new GridLength(90), item => DataTable.Text(Ui.FormatCount(((DiskEntry)item).Files), muted: true), HorizontalAlignment.Right),
         new("", new GridLength(110), item => ProtectionCell((DiskEntry)item)),
     ];
 
     private static IReadOnlyList<TableColumn> FileColumns() =>
     [
-        new("Datei", new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, Texts.IconOf(((DiskEntry)item).Category))),
-        new("Art", new GridLength(150), item => DataTable.Text(Texts.Of(((DiskEntry)item).Category), muted: true)),
-        new("Größe", new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
-        new("Geändert", new GridLength(110), item => DataTable.Text(Ui.FormatDate(((DiskEntry)item).LastWriteTime), muted: true), HorizontalAlignment.Right),
+        new(T("Datei", "File"), new GridLength(1, GridUnitType.Star), item => DataTable.TwoLines(((DiskEntry)item).Name, ((DiskEntry)item).Folder, Texts.IconOf(((DiskEntry)item).Category))),
+        new(T("Art", "Kind"), new GridLength(150), item => DataTable.Text(Texts.Of(((DiskEntry)item).Category), muted: true)),
+        new(T("Größe", "Size"), new GridLength(110), item => DataTable.Text(Ui.FormatSize(((DiskEntry)item).Bytes), strong: true), HorizontalAlignment.Right),
+        new(T("Geändert", "Modified"), new GridLength(110), item => DataTable.Text(Ui.FormatDate(((DiskEntry)item).LastWriteTime), muted: true), HorizontalAlignment.Right),
         new("", new GridLength(110), item => ProtectionCell((DiskEntry)item)),
     ];
 
@@ -594,9 +598,9 @@ public sealed class DiskPage : UserControl, IPage
             return new Panel();
         }
 
-        var badge = DataTable.Badge("Geschützt");
+        var badge = DataTable.Badge(T("Geschützt", "Protected"));
         ToolTip.SetTip(badge, reason);
-        AutomationProperties.SetName(badge, $"Geschützt: {reason}");
+        AutomationProperties.SetName(badge, F("Geschützt: {0}", "Protected: {0}", reason));
         return badge;
     }
 
@@ -647,7 +651,7 @@ public sealed class DiskPage : UserControl, IPage
             return;
         }
 
-        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Ordner zum Analysieren wählen", AllowMultiple = false });
+        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Ordner zum Analysieren wählen", "Choose a folder to analyze"), AllowMultiple = false });
         if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
         {
             _folderBox.Text = path;
@@ -666,7 +670,7 @@ public sealed class DiskPage : UserControl, IPage
         {
             if (!DiskAnalyzerService.ShowInFolder(entry.Path))
             {
-                _message.Show($"Auf dem Demo-Computer gibt es keinen echten Ordner: „{entry.Path}“.", InfoSeverity.Info);
+                _message.Show(F("Auf dem Demo-Computer gibt es keinen echten Ordner: „{0}“.", "There is no real folder on the demo computer: “{0}”.", entry.Path), InfoSeverity.Info);
             }
         }
         catch (BusinessException exception)
@@ -702,12 +706,13 @@ public sealed class DiskPage : UserControl, IPage
         }
 
         var what = removable.Count == 1
-            ? $"„{removable[0].Name}“ ({Ui.FormatSize(removable[0].Bytes)}) wird entfernt."
-            : $"{Texts.Count(removable.Count, "Element", "Elemente")} ({Ui.FormatSize(removable.Sum(entry => entry.Bytes))}) werden entfernt.";
+            ? F("„{0}“ ({1}) wird entfernt.", "“{0}” ({1}) will be removed.", removable[0].Name, Ui.FormatSize(removable[0].Bytes))
+            : F("{0} ({1}) werden entfernt.", "{0} ({1}) will be removed.", Texts.Count(removable.Count, T("Element", "item"), T("Elemente", "items")), Ui.FormatSize(removable.Sum(entry => entry.Bytes)));
         var kept = selected.Count - removable.Count;
-        var message = $"{what} {Texts.DiskPlanLine(plan)}" + (kept > 0 ? $" {Texts.Count(kept, "geschütztes Element bleibt", "geschützte Elemente bleiben")}." : "");
+        var message = $"{what} {Texts.DiskPlanLine(plan)}" + (kept > 0 ? $" {Texts.Count(kept, T("geschütztes Element bleibt", "protected item stays"), T("geschützte Elemente bleiben", "protected items stay"))}." : "");
         var owner = Ui.WindowOf(this);
-        if (!await ConfirmDialog.AskAsync(owner, "Entfernen?", message, plan.IsFinal ? "Endgültig entfernen" : "Entfernen", isDestructive: true))
+        if (!await ConfirmDialog.AskAsync(owner, T("Entfernen?", "Remove?"), message,
+                plan.IsFinal ? T("Endgültig entfernen", "Remove permanently") : T("Entfernen", "Remove"), isDestructive: true))
         {
             return;
         }
@@ -717,12 +722,14 @@ public sealed class DiskPage : UserControl, IPage
         {
             if (!AccessGuard.CanRemoveWithoutBackup)
             {
-                _message.Show($"{Texts.DoesNotFit(plan)} Ohne Sicherung darf nichts entfernt werden (Richtlinie) – bitte weniger auswählen.", InfoSeverity.Warning);
+                _message.Show(F("{0} Ohne Sicherung darf nichts entfernt werden (Richtlinie) – bitte weniger auswählen.",
+                    "{0} Nothing may be removed without a backup (policy) – please select less.", Texts.DoesNotFit(plan)), InfoSeverity.Warning);
                 return;
             }
 
-            allowWithoutBackup = await ConfirmDialog.AskAsync(owner, "Nicht alles passt in die Sicherung",
-                $"{Texts.DoesNotFit(plan)} Dieser Teil wäre endgültig weg.", "Ohne Sicherung fortfahren", isDestructive: true);
+            allowWithoutBackup = await ConfirmDialog.AskAsync(owner, T("Nicht alles passt in die Sicherung", "Not everything fits in the backup"),
+                F("{0} Dieser Teil wäre endgültig weg.", "{0} This part would be gone for good.", Texts.DoesNotFit(plan)),
+                T("Ohne Sicherung fortfahren", "Continue without backup"), isDestructive: true);
             if (!allowWithoutBackup)
             {
                 return;

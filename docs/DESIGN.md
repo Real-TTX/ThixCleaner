@@ -1,6 +1,6 @@
 # ThixCleaner – design
 
-Binding design for the build of ThixCleaner. Keep it in sync with the code (CLAUDE.md links here). UI language **German**, code,
+Binding design for the build of ThixCleaner. Keep it in sync with the code (CLAUDE.md links here). UI in **German and English** (MatDesign docs/LANGUAGES.md; the German words of this document are the German texts of the pairs), code,
 comments and identifiers **English**.
 
 ## What ThixCleaner is

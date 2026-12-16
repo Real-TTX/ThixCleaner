@@ -33,7 +33,7 @@ public static partial class TweakService
     {
         if (!Machine.IsMacOS || !MacDefaults.IsValidDomain(change.Place) || !MacDefaults.IsValidKey(change.Name))
         {
-            return new TweakChangeState(change, ChangeSide.Unreadable, "unbekannt", null, null);
+            return new TweakChangeState(change, ChangeSide.Unreadable, T("unbekannt", "unknown"), null, null);
         }
 
         if (!reader.Domains.TryGetValue(change.Place, out var values))
@@ -44,16 +44,16 @@ public static partial class TweakService
 
         if (values is null)
         {
-            return new TweakChangeState(change, ChangeSide.Unreadable, "unbekannt", null, null);
+            return new TweakChangeState(change, ChangeSide.Unreadable, T("unbekannt", "unknown"), null, null);
         }
 
         var present = values.TryGetValue(change.Name, out var now);
         if (present && now is null)
         {
             // an array, a date, data …: never changed by a tweak
-            return new TweakChangeState(change, ChangeSide.Unreadable, "anderer Typ", null, null)
+            return new TweakChangeState(change, ChangeSide.Unreadable, T("anderer Typ", "another type"), null, null)
             {
-                Problem = $"„{change.Name}“ hat einen anderen Typ – ThixCleaner ändert diesen Wert nicht.",
+                Problem = F("„{0}“ hat einen anderen Typ – ThixCleaner ändert diesen Wert nicht.", "“{0}” has another type – ThixCleaner does not change this value.", change.Name),
             };
         }
 
@@ -71,7 +71,7 @@ public static partial class TweakService
             AppliedText = PreferenceText(appliedValue),
             DefaultText = standardFolder is null
                 ? PreferenceText(change.Default)
-                : $"{PreferenceText(change.Default)} oder {PreferenceText(PreferenceValue.String(standardFolder))}",
+                : F("{0} oder {1}", "{0} or {1}", PreferenceText(change.Default), PreferenceText(PreferenceValue.String(standardFolder))),
         };
     }
 
@@ -99,7 +99,7 @@ public static partial class TweakService
         if (side == TweakSide.Applied && change.Applied is null && change.AppliedHomeFolder.Length == 0)
         {
             // applied is "not set"
-            return state.Preference is null ? null : new Target(tweak, state, TargetAction.DeletePreference, state.Now, "nicht gesetzt", false, bytes);
+            return state.Preference is null ? null : new Target(tweak, state, TargetAction.DeletePreference, state.Now, T("nicht gesetzt", "not set"), false, bytes);
         }
 
         if (side == TweakSide.Applied)
@@ -115,7 +115,7 @@ public static partial class TweakService
             return new Target(tweak, state, TargetAction.WritePreference, state.Now, PreferenceText(standard), false, bytes) { Preference = standard };
         }
 
-        return state.Preference is null ? null : new Target(tweak, state, TargetAction.DeletePreference, state.Now, "nicht gesetzt", false, bytes);
+        return state.Preference is null ? null : new Target(tweak, state, TargetAction.DeletePreference, state.Now, T("nicht gesetzt", "not set"), false, bytes);
     }
 
     /// <summary>
@@ -161,13 +161,21 @@ public static partial class TweakService
         var before = await MacDefaults.ExportAsync(domain, cancellationToken).ConfigureAwait(false);
         if (before is null)
         {
-            return item with { Outcome = RunItemOutcome.Failed, Message = "Das Programm „defaults“ ließ sich nicht ausführen – nichts geändert." };
+            return item with
+            {
+                Outcome = RunItemOutcome.Failed,
+                Message = T("Das Programm „defaults“ ließ sich nicht ausführen – nichts geändert.", "The program “defaults” could not be run – nothing changed."),
+            };
         }
 
         var present = before.TryGetValue(key, out var old);
         if (present && old is null)
         {
-            return item with { Outcome = RunItemOutcome.Skipped, Message = "Der Wert hat einen anderen Typ – ThixCleaner ändert ihn nicht." };
+            return item with
+            {
+                Outcome = RunItemOutcome.Skipped,
+                Message = T("Der Wert hat einen anderen Typ – ThixCleaner ändert ihn nicht.", "The value has another type – ThixCleaner does not change it."),
+            };
         }
 
         var written = target.Action == TargetAction.WritePreference ? target.Preference : null;
@@ -191,8 +199,8 @@ public static partial class TweakService
         {
             // defaults wrote and then could not be asked: the change is recorded as written – the way back still writes nothing over a newer value
             return result.Succeeded
-                ? Done(session, item, target, side, keep, Data(written), " (nicht bestätigt: macOS ließ sich danach nicht fragen)")
-                : item with { Outcome = RunItemOutcome.Failed, Message = $"Fehlgeschlagen: {result.Message}" };
+                ? Done(session, item, target, side, keep, Data(written), T(" (nicht bestätigt: macOS ließ sich danach nicht fragen)", " (not confirmed: macOS could not be asked afterwards)"))
+                : item with { Outcome = RunItemOutcome.Failed, Message = F("Fehlgeschlagen: {0}", "Failed: {0}", result.Message) };
         }
 
         var nowPresent = after.TryGetValue(key, out var now);
@@ -204,17 +212,19 @@ public static partial class TweakService
         if (!(nowPresent && now is null) && !PreferenceValue.SameData(now, old))
         {
             // the key changed, but not to the target: it is recorded as it is now, so the way back can still put the old value back
-            return Done(session, item, target, side, keep, Data(now), $" (macOS hat einen anderen Wert gespeichert: {PreferenceText(now)})");
+            return Done(session, item, target, side, keep, Data(now), F(" (macOS hat einen anderen Wert gespeichert: {0})", " (macOS saved another value: {0})", PreferenceText(now)));
         }
 
-        var problem = result.Succeeded ? $"macOS hat den Wert nicht übernommen (jetzt: {PreferenceText(now)})." : $"Fehlgeschlagen: {result.Message}";
+        var problem = result.Succeeded
+            ? F("macOS hat den Wert nicht übernommen (jetzt: {0}).", "macOS did not take the value (now: {0}).", PreferenceText(now))
+            : F("Fehlgeschlagen: {0}", "Failed: {0}", result.Message);
         return item with { Outcome = RunItemOutcome.Failed, Message = problem, Data = Data(now) };
     }
 
     /// <summary>A key that changed: the item with the way it went, the backup (or none) and when it shows; <paramref name="note"/> after the verb.</summary>
     private static RunItem Done(RunSession session, RunItem item, Target target, TweakSide side, bool keep, string data, string note)
     {
-        var verb = (side == TweakSide.Applied ? "Angewendet" : "Auf Standard gesetzt") + note;
+        var verb = (side == TweakSide.Applied ? T("Angewendet", "Applied") : T("Auf Standard gesetzt", "Set to default")) + note;
         var backup = BackupNote(session, keep, side);
         var effect = EffectSentence(target.Tweak.Effect);
         return item with
@@ -238,9 +248,10 @@ public static partial class TweakService
             switch (await MacDefaults.IsManagedAsync(change.Place, change.Name, cancellationToken).ConfigureAwait(false))
             {
                 case true:
-                    return $"Von der Organisation verwaltet – ein Konfigurationsprofil legt „{change.Name}“ fest.";
+                    return F("Von der Organisation verwaltet – ein Konfigurationsprofil legt „{0}“ fest.", "Managed by your organization – a configuration profile sets “{0}”.", change.Name);
                 case null:
-                    return "Von der Organisation verwaltet – die verwalteten Einstellungen ließen sich nicht lesen.";
+                    return T("Von der Organisation verwaltet – die verwalteten Einstellungen ließen sich nicht lesen.",
+                        "Managed by your organization – the managed settings could not be read.");
             }
         }
 
@@ -255,25 +266,25 @@ public static partial class TweakService
     {
         if (PreferenceDataOf(item) is not { } data)
         {
-            return "Dafür gibt es keine Sicherung.";
+            return T("Dafür gibt es keine Sicherung.", "There is no backup of it.");
         }
 
         if (!Machine.IsMacOS)
         {
-            return "Einstellungen von macOS gibt es nur unter macOS.";
+            return T("Einstellungen von macOS gibt es nur unter macOS.", "Settings of macOS exist only on macOS.");
         }
 
         var known = TweakCatalog.All.SelectMany(tweak => tweak.Changes).OfType<PreferenceChange>()
             .Any(change => change.Place == data.Domain && change.Name == data.Key);
         if (!known || !MacDefaults.IsValidDomain(data.Domain) || !MacDefaults.IsValidKey(data.Key))
         {
-            return $"„{data.Domain} › {data.Key}“ ändert ThixCleaner nicht.";
+            return F("„{0} › {1}“ ändert ThixCleaner nicht.", "ThixCleaner does not change “{0} › {1}”.", data.Domain, data.Key);
         }
 
         var values = MacDefaults.ExportAsync(data.Domain).GetAwaiter().GetResult();
         if (values is null)
         {
-            return "Das Programm „defaults“ ließ sich nicht ausführen.";
+            return T("Das Programm „defaults“ ließ sich nicht ausführen.", "The program “defaults” could not be run.");
         }
 
         var present = values.TryGetValue(data.Key, out var now);
@@ -287,13 +298,13 @@ public static partial class TweakService
             : present ? MacDefaults.DeleteAsync(data.Domain, data.Key).GetAwaiter().GetResult() : new ProcessResult(0, "", "");
         if (!result.Succeeded)
         {
-            return $"Der Wert ließ sich nicht zurückschreiben: {result.Message}";
+            return F("Der Wert ließ sich nicht zurückschreiben: {0}", "The value could not be written back: {0}", result.Message);
         }
 
         var again = MacDefaults.ExportAsync(data.Domain).GetAwaiter().GetResult();
         var back = again is not null && PreferenceValue.SameData(again.GetValueOrDefault(data.Key), data.Before)
                                      && (data.Before is not null || !again.ContainsKey(data.Key));
-        return back ? null : "macOS hat den Wert davor nicht übernommen.";
+        return back ? null : T("macOS hat den Wert davor nicht übernommen.", "macOS did not take the value before.");
     }
 
     private static PreferenceItemData? PreferenceDataOf(RunItem item)
@@ -332,7 +343,7 @@ public static partial class TweakService
     /// <summary>"true", "0.25", "\"jpg\"", "nicht gesetzt".</summary>
     public static string PreferenceText(PreferenceValue? value) => value switch
     {
-        null => "nicht gesetzt",
+        null => T("nicht gesetzt", "not set"),
         { Kind: PreferenceKind.String } text => $"\"{text.Text}\"",
         _ => value.DisplayData,
     };

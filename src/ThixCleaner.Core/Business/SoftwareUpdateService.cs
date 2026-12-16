@@ -85,12 +85,14 @@ public static partial class SoftwareUpdateService
         var chosen = programs.Select(program => known.GetValueOrDefault(program.Key)).OfType<OutdatedProgram>().DistinctBy(program => program.Key).ToList();
         if (chosen.Count == 0)
         {
-            throw new BusinessException(programs.Count == 0 ? "Bitte zuerst Programme auswählen." : "Diese Programme kennt die letzte Suche nicht – bitte noch einmal nach Updates suchen.");
+            throw new BusinessException(programs.Count == 0
+                ? T("Bitte zuerst Programme auswählen.", "Please select programs first.")
+                : T("Diese Programme kennt die letzte Suche nicht – bitte noch einmal nach Updates suchen.", "The last check does not know these programs – please check for updates again."));
         }
 
         if (chosen.FirstOrDefault(program => !program.CanUpdate) is { } blocked)
         {
-            throw new BusinessException($"„{blocked.Name}“ lässt sich hier nicht aktualisieren: {blocked.Note}");
+            throw new BusinessException(F("„{0}“ lässt sich hier nicht aktualisieren: {1}", "“{0}” cannot be updated here: {1}", blocked.Name, blocked.Note));
         }
 
         var session = BackupService.BeginRun(new RunStart(RunKind.Programs));
@@ -101,10 +103,15 @@ public static partial class SoftwareUpdateService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var program = chosen[index];
-                progress?.Report($"Aktualisiere „{program.Name}“ ({index + 1} von {chosen.Count}) …");
+                progress?.Report(F("Aktualisiere „{0}“ ({1} von {2}) …", "Updating “{0}” ({1} of {2}) …", program.Name, index + 1, chosen.Count));
                 var (tool, arguments) = CommandOf(program);
-                var description = $"„{program.Name}“ aktualisiert: {program.InstalledVersion} → {program.AvailableVersion} ({Of(program.Tool)})";
-                var options = new ItemOptions { CleanerId = $"{CleanerId}.{program.Tool.ToString().ToLowerInvariant()}", Kind = RunItemKind.Command, Message = "Aktualisiert – ein Update lässt sich nicht rückgängig machen." };
+                var description = F("„{0}“ aktualisiert: {1} → {2} ({3})", "“{0}” updated: {1} → {2} ({3})", program.Name, program.InstalledVersion, program.AvailableVersion, Of(program.Tool));
+                var options = new ItemOptions
+                {
+                    CleanerId = $"{CleanerId}.{program.Tool.ToString().ToLowerInvariant()}",
+                    Kind = RunItemKind.Command,
+                    Message = T("Aktualisiert – ein Update lässt sich nicht rückgängig machen.", "Updated – an update cannot be undone."),
+                };
                 var item = await session.RunCommandAsync(description, tool, arguments, options, cancellationToken).ConfigureAwait(false);
                 if (item.Outcome == RunItemOutcome.Removed)
                 {
@@ -115,7 +122,8 @@ public static partial class SoftwareUpdateService
         catch (OperationCanceledException)
         {
             Forget(updated);
-            session.Complete(RunOutcome.Cancelled, $"Software-Updates: {GermanText.Count(updated.Count, "Programm", "Programme")} aktualisiert – abgebrochen");
+            session.Complete(RunOutcome.Cancelled, F("Software-Updates: {0} aktualisiert – abgebrochen", "Software updates: {0} updated – cancelled",
+                GermanText.Count(updated.Count, T("Programm", "program"), T("Programme", "programs"))));
             throw;
         }
         catch (Exception exception)
@@ -127,8 +135,9 @@ public static partial class SoftwareUpdateService
 
         Forget(updated);
         var summary = updated.Count == chosen.Count
-            ? $"Software-Updates: {GermanText.Count(updated.Count, "Programm", "Programme")} aktualisiert"
-            : $"Software-Updates: {GermanText.Count(updated.Count)} von {GermanText.Count(chosen.Count, "Programm", "Programmen")} aktualisiert";
+            ? F("Software-Updates: {0} aktualisiert", "Software updates: {0} updated", GermanText.Count(updated.Count, T("Programm", "program"), T("Programme", "programs")))
+            : F("Software-Updates: {0} von {1} aktualisiert", "Software updates: {0} of {1} updated",
+                GermanText.Count(updated.Count), GermanText.Count(chosen.Count, T("Programm", "program"), T("Programmen", "programs")));
         var run = session.Complete(summary: summary);
         return new ChangeResult(run, session.Items);
     }
@@ -139,7 +148,7 @@ public static partial class SoftwareUpdateService
         var all = LastKnownOutdated().Where(program => program is { CanUpdate: true, OnlyAlone: false }).ToList();
         if (all.Count == 0)
         {
-            throw new BusinessException("Die letzte Suche kennt kein Programm, das sich aktualisieren ließe.");
+            throw new BusinessException(T("Die letzte Suche kennt kein Programm, das sich aktualisieren ließe.", "The last check knows no program that could be updated."));
         }
 
         return UpdateAsync(all, progress, cancellationToken);
@@ -201,7 +210,7 @@ public static partial class SoftwareUpdateService
             return StateOf(UpdateTool.Winget, path);
         }
 
-        return StateOf(UpdateTool.Winget, path) with { Failed = true, Note = $"winget meldete einen Fehler ({result.ExitCode}): {Shorten(result.Message)}" };
+        return StateOf(UpdateTool.Winget, path) with { Failed = true, Note = F("winget meldete einen Fehler ({0}): {1}", "winget reported an error ({0}): {1}", result.ExitCode, Shorten(result.Message)) };
     }
 
     private static async Task<UpdateToolState> CheckBrewAsync(List<OutdatedProgram> programs, CancellationToken cancellationToken)
@@ -219,7 +228,7 @@ public static partial class SoftwareUpdateService
             return StateOf(UpdateTool.Homebrew, path);
         }
 
-        return StateOf(UpdateTool.Homebrew, path) with { Failed = !result.Succeeded, Note = result.Succeeded ? "" : $"brew meldete einen Fehler: {Shorten(result.Message)}" };
+        return StateOf(UpdateTool.Homebrew, path) with { Failed = !result.Succeeded, Note = result.Succeeded ? "" : F("brew meldete einen Fehler: {0}", "brew reported an error: {0}", Shorten(result.Message)) };
     }
 
     private static async Task<UpdateToolState> CheckMasAsync(List<OutdatedProgram> programs, CancellationToken cancellationToken)
@@ -234,7 +243,7 @@ public static partial class SoftwareUpdateService
         programs.AddRange(MasOutput.Parse(result.Output));
         return result.Succeeded
             ? StateOf(UpdateTool.AppStore, path)
-            : StateOf(UpdateTool.AppStore, path) with { Failed = true, Note = $"mas meldete einen Fehler: {Shorten(result.Message)}" };
+            : StateOf(UpdateTool.AppStore, path) with { Failed = true, Note = F("mas meldete einen Fehler: {0}", "mas reported an error: {0}", Shorten(result.Message)) };
     }
 
     /// <summary>brew is often not in the PATH of an app of the Dock: its usual places too (Apple silicon, Intel).</summary>
@@ -256,9 +265,11 @@ public static partial class SoftwareUpdateService
         IsOptional = tool == UpdateTool.AppStore,
         Note = path is not null ? "" : tool switch
         {
-            UpdateTool.Winget => "Nicht verfügbar – winget kommt mit dem „App-Installer“ aus dem Microsoft Store.",
-            UpdateTool.Homebrew => "Nicht verfügbar – Homebrew ist nicht installiert (brew.sh).",
-            _ => "Nicht installiert – Updates aus dem App Store zeigt ThixCleaner mit „mas“ (brew install mas).",
+            UpdateTool.Winget => T("Nicht verfügbar – winget kommt mit dem „App-Installer“ aus dem Microsoft Store.",
+                "Not available – winget comes with the “App Installer” from the Microsoft Store."),
+            UpdateTool.Homebrew => T("Nicht verfügbar – Homebrew ist nicht installiert (brew.sh).", "Not available – Homebrew is not installed (brew.sh)."),
+            _ => T("Nicht installiert – Updates aus dem App Store zeigt ThixCleaner mit „mas“ (brew install mas).",
+                "Not installed – ThixCleaner shows updates from the App Store with “mas” (brew install mas)."),
         },
     };
 
@@ -273,7 +284,7 @@ public static partial class SoftwareUpdateService
         };
         if (!valid || program.Id.StartsWith('-'))
         {
-            throw new BusinessException($"„{program.Id}“ ist keine gültige Kennung für {Of(program.Tool)}.");
+            throw new BusinessException(F("„{0}“ ist keine gültige Kennung für {1}.", "“{0}” is not a valid ID for {1}.", program.Id, Of(program.Tool)));
         }
     }
 

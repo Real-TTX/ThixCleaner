@@ -488,22 +488,24 @@ public static class BackupService
     /// <summary><see cref="DeleteBackup"/> by the holder of the lock (<see cref="HistoryActions.DeleteAllBackups"/> takes it once for all).</summary>
     internal static CleanRun DeleteBackupHeld(Guid runId)
     {
-        var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException("Diesen Lauf gibt es nicht mehr.");
+        var run = CleanerStore.Find<CleanRun>(runId) ?? throw new BusinessException(T("Diesen Lauf gibt es nicht mehr.", "This run no longer exists."));
         AccessGuard.EnsureBackupAvailable(run);
         if (IsActive(run))
         {
-            throw new BusinessException("Dieser Lauf ist noch nicht fertig.");
+            throw new BusinessException(T("Dieser Lauf ist noch nicht fertig.", "This run is not finished yet."));
         }
 
         if (IsReverting(runId))
         {
-            throw new BusinessException("Dieser Lauf wird gerade wiederhergestellt.");
+            throw new BusinessException(T("Dieser Lauf wird gerade wiederhergestellt.", "This run is being restored right now."));
         }
 
         if (!Release(run, BackupState.Deleted))
         {
-            throw new BusinessException("Die Sicherung ließ sich nicht vollständig löschen (eine Datei ist geöffnet oder gesperrt) – " +
-                                        "der Lauf kann nicht mehr zurückgenommen werden; der Rest wird beim nächsten Aufräumen gelöscht.");
+            throw new BusinessException(T("Die Sicherung ließ sich nicht vollständig löschen (eine Datei ist geöffnet oder gesperrt) – " +
+                                          "der Lauf kann nicht mehr zurückgenommen werden; der Rest wird beim nächsten Aufräumen gelöscht.",
+                                          "The backup could not be deleted completely (a file is open or locked) – the run can no longer be undone; " +
+                                          "the rest is deleted at the next cleanup."));
         }
 
         return CleanerStore.Find<CleanRun>(runId) ?? run;
@@ -551,7 +553,8 @@ public static class BackupService
             var closed = RunSession.Closed(run, items, finished, RunOutcome.Cancelled, SettingsService.Get().BackupRetentionDays, expiryBase: run.StartedAt);
             closed = closed with
             {
-                Summary = $"Unterbrochen – {GermanText.Count(items.Count(item => item.Outcome == RunItemOutcome.Removed), "Element", "Elemente")} entfernt",
+                Summary = F("Unterbrochen – {0} entfernt", "Interrupted – {0} removed",
+                    GermanText.Count(items.Count(item => item.Outcome == RunItemOutcome.Removed), T("Element", "item"), T("Elemente", "items"))),
                 UpdateDate = AppClock.Stamp(),
             };
             CleanerStore.Save(closed);
@@ -570,7 +573,7 @@ public static class BackupService
         var result = new List<RunItem>();
         foreach (var item in items)
         {
-            if (item.Outcome != RunItemOutcome.Removed || item.Message != RunSession.PendingMessage)
+            if (item.Outcome != RunItemOutcome.Removed || !RunSession.IsPending(item.Message))
             {
                 result.Add(item);
                 continue;
@@ -586,7 +589,7 @@ public static class BackupService
             };
             if (item.BackedUp && files.Count == 0 && entry is null)
             {
-                result.Add(item with { Outcome = RunItemOutcome.Skipped, BackedUp = false, Revertible = false, BackupPath = "", Message = "Unterbrochen – nichts entfernt." });
+                result.Add(item with { Outcome = RunItemOutcome.Skipped, BackedUp = false, Revertible = false, BackupPath = "", Message = T("Unterbrochen – nichts entfernt.", "Interrupted – nothing removed.") });
                 continue;
             }
 
@@ -595,8 +598,8 @@ public static class BackupService
                 Bytes = item.BackedUp ? files.Sum(file => file.Length) : item.Bytes,
                 FileCount = item.BackedUp ? files.Count : item.FileCount,
                 Message = item.BackedUp
-                    ? $"Unterbrochen – {GermanText.Count(files.Count, "Datei", "Dateien")} liegen in der Sicherung."
-                    : "Unterbrochen – ohne Sicherung entfernt (mindestens so viel).",
+                    ? F("Unterbrochen – {0} liegen in der Sicherung.", "Interrupted – {0} in the backup.", GermanText.Count(files.Count, T("Datei", "file"), T("Dateien", "files")))
+                    : T("Unterbrochen – ohne Sicherung entfernt (mindestens so viel).", "Interrupted – removed without a backup (at least this much)."),
                 UpdateDate = AppClock.Stamp(),
             });
         }
@@ -676,7 +679,7 @@ public static class BackupService
             Machine.Files.WriteAllText(MachinePath.Combine(folder, "journal.json"),
                 JsonSerializer.Serialize(new BackupJournal { Run = run, Items = items }, CleanerStore.ReadableJson));
             RunSession.WriteRegistryFile(folder, items);
-            Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"), $"{GermanText.Stamp(AppClock.Now)}  Ende: {run.Summary}{Environment.NewLine}");
+            Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"), $"{GermanText.ProtocolStamp(AppClock.Now)}  Ende: {run.Summary}{Environment.NewLine}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -749,6 +752,19 @@ public static class BackupService
         _ => "Speicher",
     };
 
+    /// <summary>The word of a kind of run for a person (the export of a protocol, the search of Verlauf), in the language in force; German = <see cref="KindText"/>.</summary>
+    internal static string KindWord(RunKind kind) => kind switch
+    {
+        RunKind.Clean => T("Reinigung", "Cleaning"),
+        RunKind.Registry => T("Registry-Reinigung", "Registry cleaning"),
+        RunKind.Leftovers => T("App-Reste", "App leftovers"),
+        RunKind.Startup => T("Autostart", "Startup"),
+        RunKind.Programs => T("Programme", "Programs"),
+        RunKind.Duplicates => T("Duplikate", "Duplicates"),
+        RunKind.Tweak => T("Tweaks", "Tweaks"),
+        _ => T("Speicher", "Disk"),
+    };
+
     /// <summary>The runs of this device.</summary>
     internal static List<CleanRun> LocalRuns() => CleanerStore.Load<CleanRun>().Where(run => !run.IsRemote).ToList();
 
@@ -770,8 +786,8 @@ public static class BackupService
             {
                 var what = state == BackupState.Deleted ? "gelöscht" : "abgelaufen";
                 Machine.Files.AppendAllText(MachinePath.Combine(folder, "log.txt"), complete
-                    ? $"{GermanText.Stamp(AppClock.Now)}  Sicherung {what} – {GermanText.Size(run.BackedUpBytes)} freigegeben.{Environment.NewLine}"
-                    : $"{GermanText.Stamp(AppClock.Now)}  Sicherung {what} – nicht alles ließ sich löschen (in Verwendung); der Rest wird später gelöscht.{Environment.NewLine}");
+                    ? $"{GermanText.ProtocolStamp(AppClock.Now)}  Sicherung {what} – {GermanText.Size(run.BackedUpBytes)} freigegeben.{Environment.NewLine}"
+                    : $"{GermanText.ProtocolStamp(AppClock.Now)}  Sicherung {what} – nicht alles ließ sich löschen (in Verwendung); der Rest wird später gelöscht.{Environment.NewLine}");
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

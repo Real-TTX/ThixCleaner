@@ -87,7 +87,7 @@ public static class CookieKeepService
         }
         catch (ArgumentException)
         {
-            throw new BusinessException("Das ist keine gültige Domain (z. B. example.com).", nameof(CookieKeepInput.Domain));
+            throw new BusinessException(T("Das ist keine gültige Domain (z. B. example.com).", "That is not a valid domain (e.g. example.com)."), nameof(CookieKeepInput.Domain));
         }
 
         var labels = text.Split('.');
@@ -96,7 +96,7 @@ public static class CookieKeepService
                                            && !label.StartsWith('-') && !label.EndsWith('-'));
         if (!valid)
         {
-            throw new BusinessException("Das ist keine gültige Domain (z. B. example.com).", nameof(CookieKeepInput.Domain));
+            throw new BusinessException(T("Das ist keine gültige Domain (z. B. example.com).", "That is not a valid domain (e.g. example.com)."), nameof(CookieKeepInput.Domain));
         }
 
         return text;
@@ -116,7 +116,7 @@ public static class CookieKeepService
     public static CookieKeep Update(Guid id, CookieKeepInput input)
     {
         AccessGuard.EnsureConfigurationEditable();
-        var existing = Get(id) ?? throw new BusinessException("Diesen Eintrag gibt es nicht mehr.");
+        var existing = Get(id) ?? throw new BusinessException(T("Diesen Eintrag gibt es nicht mehr.", "This entry no longer exists."));
         var (domain, note) = Validate(input, id);
         var keep = existing with { Domain = domain, Note = note, UpdateDate = AppClock.Stamp() };
         CleanerStore.Save(keep);
@@ -129,7 +129,7 @@ public static class CookieKeepService
         AccessGuard.EnsureConfigurationEditable();
         if (Get(id) is null)
         {
-            throw new BusinessException("Diesen Eintrag gibt es nicht mehr.");
+            throw new BusinessException(T("Diesen Eintrag gibt es nicht mehr.", "This entry no longer exists."));
         }
 
         CleanerStore.Delete(EntityKind.CookieKeep, id, AppClock.Stamp(), keepTombstone: true);
@@ -140,19 +140,19 @@ public static class CookieKeepService
     {
         if (string.IsNullOrWhiteSpace(input.Domain))
         {
-            throw new BusinessException("Bitte eine Domain angeben (z. B. example.com).", nameof(CookieKeepInput.Domain));
+            throw new BusinessException(T("Bitte eine Domain angeben (z. B. example.com).", "Please enter a domain (e.g. example.com)."), nameof(CookieKeepInput.Domain));
         }
 
         var domain = NormalizeDomain(input.Domain);
         var note = input.Note.Trim();
         if (note.Length > MaxNoteLength)
         {
-            throw new BusinessException($"Die Notiz ist zu lang (höchstens {MaxNoteLength} Zeichen).", nameof(CookieKeepInput.Note));
+            throw new BusinessException(F("Die Notiz ist zu lang (höchstens {0} Zeichen).", "The note is too long (at most {0} characters).", MaxNoteLength), nameof(CookieKeepInput.Note));
         }
 
         if (List().Any(other => other.Id != id && other.Domain == domain))
         {
-            throw new BusinessException($"Die Cookies von {domain} werden schon behalten.", nameof(CookieKeepInput.Domain));
+            throw new BusinessException(F("Die Cookies von {0} werden schon behalten.", "The cookies of {0} are already kept.", domain), nameof(CookieKeepInput.Domain));
         }
 
         return (domain, note);

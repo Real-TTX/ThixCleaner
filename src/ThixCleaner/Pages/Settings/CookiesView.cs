@@ -15,16 +15,16 @@ namespace ThixCleaner.Pages.Settings;
 /// </summary>
 public sealed class CookiesView : UserControl
 {
-    public static readonly string[] Filters = ["Alle Domains", "Mit Notiz", "Ohne Notiz"];
+    public static string[] Filters => [T("Alle Domains", "All domains"), T("Mit Notiz", "With note"), T("Ohne Notiz", "Without note")];
 
-    public static readonly string[] Sorts = ["Nach Domain", "Zuletzt geändert"];
+    public static string[] Sorts => [T("Nach Domain", "By domain"), T("Zuletzt geändert", "Last changed")];
 
-    private readonly ListToolbar _toolbar = new("Domains durchsuchen", Filters, Sorts);
+    private readonly ListToolbar _toolbar = new(T("Domains durchsuchen", "Search domains"), Filters, Sorts);
     private readonly TextBlock _count = new();
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
-    private readonly Button _newButton = PageLayout.Primary("plus", "Domain hinzufügen");
-    private readonly Button _editButton = PageLayout.Button("edit", "Bearbeiten");
+    private readonly Button _newButton = PageLayout.Primary("plus", T("Domain hinzufügen", "Add domain"));
+    private readonly Button _editButton = PageLayout.Button("edit", T("Bearbeiten", "Edit"));
     private readonly CookieForm _form = new();
     private readonly Control _listView;
     private List<CookieKeep> _keeps = [];
@@ -34,9 +34,9 @@ public sealed class CookiesView : UserControl
         _table = new DataTable(
         [
             new TableColumn("Domain", new GridLength(2.4, GridUnitType.Star), row => TableCells.TwoLines(Keep(row).Domain, Keep(row).Note, "globe")),
-            new TableColumn("Gilt auch für", new GridLength(1.6, GridUnitType.Star), row => TableCells.Text($"*.{Keep(row).Domain}", muted: true, mono: true)),
-            new TableColumn("Geändert", new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(SettingsParts.Changed(Keep(row).UpdateDate), muted: true)),
-        ], "Cookies behalten")
+            new TableColumn(T("Gilt auch für", "Also applies to"), new GridLength(1.6, GridUnitType.Star), row => TableCells.Text($"*.{Keep(row).Domain}", muted: true, mono: true)),
+            new TableColumn(T("Geändert", "Changed"), new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(SettingsParts.Changed(Keep(row).UpdateDate), muted: true)),
+        ], T("Cookies behalten", "Keep cookies"))
         {
             KeyOf = row => Keep(row).Id,
         };
@@ -64,8 +64,10 @@ public sealed class CookiesView : UserControl
         {
             Children =
             {
-                SettingsParts.Intro("Die Cookies dieser Domains bleiben, wenn ThixCleaner die Cookies der Browser bereinigt – so bleibst du dort angemeldet. " +
-                                    "Eine Domain schließt ihre Subdomains ein. Die Liste gilt auf allen deinen Geräten."),
+                SettingsParts.Intro(T("Die Cookies dieser Domains bleiben, wenn ThixCleaner die Cookies der Browser bereinigt – so bleibst du dort angemeldet. " +
+                                      "Eine Domain schließt ihre Subdomains ein. Die Liste gilt auf allen deinen Geräten.",
+                                      "The cookies of these domains stay when ThixCleaner cleans the browsers’ cookies – so you stay signed in there. " +
+                                      "A domain includes its subdomains. The list applies on all your devices.")),
                 SettingsParts.ListHead(_toolbar, _count),
                 _message,
                 _table,
@@ -118,7 +120,7 @@ public sealed class CookiesView : UserControl
     {
         if (CookieKeepService.Get(id) is not { } keep)
         {
-            _message.Show("Diesen Eintrag gibt es nicht mehr.", InfoSeverity.Warning);
+            _message.Show(T("Diesen Eintrag gibt es nicht mehr.", "This entry no longer exists."), InfoSeverity.Warning);
             Load();
             return;
         }
@@ -133,8 +135,10 @@ public sealed class CookiesView : UserControl
         _keeps = [.. CookieKeepService.List()];
         var editable = AccessGuard.CanEditConfiguration;
         _newButton.IsVisible = editable;
-        ((IconLabel)_editButton.Content!).Text = editable ? "Bearbeiten" : "Ansehen";
-        _table.EmptyText = _keeps.Count == 0 ? "Noch keine Domain. Ohne Eintrag entfernt die Cookie-Reinigung alle Cookies." : "Keine Domain passt zur Suche oder zum Filter.";
+        ((IconLabel)_editButton.Content!).Text = editable ? T("Bearbeiten", "Edit") : T("Ansehen", "View");
+        _table.EmptyText = _keeps.Count == 0
+            ? T("Noch keine Domain. Ohne Eintrag entfernt die Cookie-Reinigung alle Cookies.", "No domain yet. Without an entry, the cookie cleaning removes all cookies.")
+            : T("Keine Domain passt zur Suche oder zum Filter.", "No domain matches the search or the filter.");
         Show();
     }
 
@@ -145,7 +149,7 @@ public sealed class CookiesView : UserControl
         if (Content == _form && _form.KeepId is { } id && CookieKeepService.Get(id) is null)
         {
             ShowList();
-            _message.Show("Der Eintrag wurde auf einem anderen Gerät gelöscht.", InfoSeverity.Info);
+            _message.Show(T("Der Eintrag wurde auf einem anderen Gerät gelöscht.", "The entry was deleted on another device."), InfoSeverity.Info);
             return;
         }
 
@@ -172,8 +176,8 @@ public sealed class CookiesView : UserControl
         var list = shown.ToList();
         _table.Items = [.. list];
         _count.Text = list.Count == _keeps.Count
-            ? Texts.Count(_keeps.Count, "Domain", "Domains")
-            : $"{Ui.FormatCount(list.Count)} von {Texts.Count(_keeps.Count, "Domain", "Domains")}";
+            ? Texts.Count(_keeps.Count, T("Domain", "domain"), T("Domains", "domains"))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(list.Count), Texts.Count(_keeps.Count, T("Domain", "domain"), T("Domains", "domains")));
         UpdateActions();
     }
 

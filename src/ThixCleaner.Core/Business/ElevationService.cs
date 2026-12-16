@@ -86,7 +86,8 @@ public static class ElevationService
 
         // the helper ended without a result: what it recorded as it went is in the run (counted from the backup), only the rest counts as failed
         session.Merge(BackupService.RecountPending(session.BackupFolder, result.Items));
-        var reason = result.Declined ? "Administratorrechte abgelehnt." : $"Mit Administratorrechten fehlgeschlagen: {result.Error}";
+        var reason = result.Declined ? T("Administratorrechte abgelehnt.", "Administrator rights declined.")
+            : F("Mit Administratorrechten fehlgeschlagen: {0}", "Failed with administrator rights: {0}", result.Error);
         foreach (var operation in job.Operations.Where(operation => !result.Items.Any(item => Covers(item, operation))))
         {
             session.Skip(LocationOf(operation), reason, new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
@@ -113,7 +114,7 @@ public static class ElevationService
 
         if (started.ExitCode == ICommandRunner.DeclinedExitCode)
         {
-            return new ElevationResult { JobId = job.JobId, Declined = true, Error = "Administratorrechte abgelehnt." };
+            return new ElevationResult { JobId = job.JobId, Declined = true, Error = T("Administratorrechte abgelehnt.", "Administrator rights declined.") };
         }
 
         var result = ReadResult(ResultFileOf(jobFile));
@@ -124,7 +125,7 @@ public static class ElevationService
 
         var error = result?.Error is { Length: > 0 } written ? written
             : started.Message.Length > 0 ? started.Message
-            : "Der Hilfsprozess mit Administratorrechten hat kein Ergebnis geschrieben.";
+            : T("Der Hilfsprozess mit Administratorrechten hat kein Ergebnis geschrieben.", "The helper with administrator rights wrote no result.");
         return new ElevationResult { JobId = job.JobId, Error = error, Items = result?.Items is { Count: > 0 } items ? items : ReadPartial(jobFile) };
     }
 
@@ -198,10 +199,10 @@ public static class ElevationService
             var json = Machine.Files.ReadAllText(jobFile);
             if (!string.Equals(HashOf(json), expectedHash, StringComparison.OrdinalIgnoreCase))
             {
-                throw new BusinessException("Der Auftrag wurde nach der Abfrage verändert – nichts ausgeführt.");
+                throw new BusinessException(T("Der Auftrag wurde nach der Abfrage verändert – nichts ausgeführt.", "The job was changed after the prompt – nothing was done."));
             }
 
-            var job = JsonSerializer.Deserialize<ElevationJob>(json, CleanerStore.Json) ?? throw new BusinessException("Der Auftrag ist leer.");
+            var job = JsonSerializer.Deserialize<ElevationJob>(json, CleanerStore.Json) ?? throw new BusinessException(T("Der Auftrag ist leer.", "The job is empty."));
             EnsureValid(job, jobFile);
             result = Execute(job, CancelFileOf(jobFile));
         }
@@ -238,7 +239,7 @@ public static class ElevationService
             {
                 if (cancelFile is not null && Machine.Files.FileExists(cancelFile))
                 {
-                    session.Skip(LocationOf(operation), "Abgebrochen.", new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
+                    session.Skip(LocationOf(operation), T("Abgebrochen.", "Cancelled."), new ItemOptions { CleanerId = operation.CleanerId, Kind = operation.ItemKind ?? KindOf(operation) });
                     continue;
                 }
 
@@ -314,7 +315,7 @@ public static class ElevationService
         var key = RegistryPath.Normalize(operation.Key);
         if (IsFeatureRegistryKey(key) ? !IsPlaceOfFeature(operation.CleanerId, key) : !TweakCatalog.AllowsElevated(operation))
         {
-            throw new BusinessException($"„{operation.Key}“ ändert der Hilfsprozess so nicht.");
+            throw new BusinessException(F("„{0}“ ändert der Hilfsprozess so nicht.", "The helper does not change “{0}” this way.", operation.Key));
         }
     }
 
@@ -358,7 +359,7 @@ public static class ElevationService
                     : null;
                 if (rule is null)
                 {
-                    throw new BusinessException($"„{operation.Root}“ ist kein Ordner einer Regel, die Administratorrechte braucht.");
+                    throw new BusinessException(F("„{0}“ ist kein Ordner einer Regel, die Administratorrechte braucht.", "“{0}” is not a folder of a rule that needs administrator rights.", operation.Root));
                 }
 
                 session.RemoveRuleMatches(rule, operation.Root, options with { Recreatable = cleaner!.Recreatable });
@@ -378,19 +379,19 @@ public static class ElevationService
                 if (!RegistryPath.Normalize(operation.Key).Contains(@"\Explorer\StartupApproved\", StringComparison.OrdinalIgnoreCase)
                     && !TweakCatalog.AllowsElevated(operation))
                 {
-                    throw new BusinessException($"„{operation.Key}“ ändert der Hilfsprozess nicht.");
+                    throw new BusinessException(F("„{0}“ ändert der Hilfsprozess nicht.", "The helper does not change “{0}”.", operation.Key));
                 }
 
                 EnsureJobRegistryKey(operation.Key);
                 EnsureOperationOfItsFeature(operation);
-                session.SetRegistryValue(operation.Key, operation.Value ?? throw new BusinessException("Dem Auftrag fehlt der Wert."), options);
+                session.SetRegistryValue(operation.Key, operation.Value ?? throw new BusinessException(T("Dem Auftrag fehlt der Wert.", "The job lacks the value.")), options);
                 break;
             case JobOperationKind.RunCommand:
                 var allowed = AllowedCommands.FirstOrDefault(command => command.Name.Equals(NameOf(operation.Program), StringComparison.OrdinalIgnoreCase)
                                                                         && command.Arguments.SequenceEqual(operation.Arguments, StringComparer.Ordinal));
                 if (allowed.Name is null)
                 {
-                    throw new BusinessException($"„{operation.Program}“ darf nicht mit Administratorrechten laufen.");
+                    throw new BusinessException(F("„{0}“ darf nicht mit Administratorrechten laufen.", "“{0}” may not run with administrator rights.", operation.Program));
                 }
 
                 var result = Machine.Commands.RunAsync(allowed.Program(), allowed.Arguments).GetAwaiter().GetResult();
@@ -404,7 +405,7 @@ public static class ElevationService
 
                 break;
             default:
-                throw new BusinessException("Diesen Auftrag gibt es nicht.");
+                throw new BusinessException(T("Diesen Auftrag gibt es nicht.", "This job does not exist."));
         }
     }
 
@@ -412,7 +413,7 @@ public static class ElevationService
     {
         if (!IsJobRegistryKey(key))
         {
-            throw new BusinessException($"„{key}“ ändert der Hilfsprozess nicht.");
+            throw new BusinessException(F("„{0}“ ändert der Hilfsprozess nicht.", "The helper does not change “{0}”.", key));
         }
     }
 
@@ -421,7 +422,7 @@ public static class ElevationService
     {
         if (job.Format != 1)
         {
-            throw new BusinessException("Dieses Auftragsformat ist unbekannt.");
+            throw new BusinessException(T("Dieses Auftragsformat ist unbekannt.", "This job format is unknown."));
         }
 
         var folder = job.BackupFolder;
@@ -429,7 +430,7 @@ public static class ElevationService
             || !string.Equals(MachinePath.GetFileName(MachinePath.GetParent(folder) ?? ""), "backups", StringComparison.OrdinalIgnoreCase)
             || !MachinePath.IsInside(jobFile, folder))
         {
-            throw new BusinessException("Der Auftrag liegt nicht in einer Sicherung von ThixCleaner.");
+            throw new BusinessException(T("Der Auftrag liegt nicht in einer Sicherung von ThixCleaner.", "The job does not lie in a backup of ThixCleaner."));
         }
     }
 
@@ -486,7 +487,7 @@ public static class ElevationService
         JobOperationKind.RemoveRegistryValue or JobOperationKind.SetRegistryValue => $"{operation.Key}\\{operation.ValueName}",
         JobOperationKind.RemoveRegistryKey => operation.Key,
         JobOperationKind.RunCommand => operation.Description,
-        JobOperationKind.Restore => $"{GermanText.Count(operation.Items.Count, "Element", "Elemente")} wiederherstellen",
+        JobOperationKind.Restore => F("{0} wiederherstellen", "Restore {0}", GermanText.Count(operation.Items.Count, T("Element", "item"), T("Elemente", "items"))),
         _ => operation.Path,
     };
 

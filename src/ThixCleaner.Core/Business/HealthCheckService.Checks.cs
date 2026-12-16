@@ -25,7 +25,8 @@ public static partial class HealthCheckService
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Log.Warning($"The health check could not read the startup entries: {exception.Message}");
-            report.Speed = new HealthSection(HealthArea.Speed, HealthState.NotChecked, "Nicht geprüft", "Die Autostart-Einträge ließen sich nicht lesen.");
+            report.Speed = new HealthSection(HealthArea.Speed, HealthState.NotChecked, T("Nicht geprüft", "Not checked"),
+                T("Die Autostart-Einträge ließen sich nicht lesen.", "The startup entries could not be read."));
             return;
         }
 
@@ -44,31 +45,31 @@ public static partial class HealthCheckService
         var summary = StartupService.Summary(list.Entries);
         var heavy = list.Entries.Where(entry => entry is { IsEnabled: true, Impact: StartupImpact.High }).Select(entry => entry.Name).ToList();
         var missing = list.Entries.Where(entry => entry.IsProgramMissing).Select(entry => entry.Name).ToList();
-        var detail = new List<string> { $"starten mit {(Machine.IsWindows ? "Windows" : "dem Mac")}" };
+        var detail = new List<string> { F("starten mit {0}", "start with {0}", Machine.IsWindows ? "Windows" : T("dem Mac", "the Mac")) };
         if (summary.HighImpact > 0)
         {
-            detail.Add($"{GermanText.Count(summary.HighImpact)} mit hoher Auswirkung");
+            detail.Add(F("{0} mit hoher Auswirkung", "{0} with high impact", GermanText.Count(summary.HighImpact)));
         }
 
         if (summary.MissingProgram > 0)
         {
-            detail.Add($"{GermanText.Count(summary.MissingProgram)} ohne Programm");
+            detail.Add(F("{0} ohne Programm", "{0} without a program", GermanText.Count(summary.MissingProgram)));
         }
 
         var lines = new List<string>();
         if (heavy.Count > 0)
         {
-            lines.Add($"Hohe Auswirkung: {Names(heavy)}");
+            lines.Add(F("Hohe Auswirkung: {0}", "High impact: {0}", Names(heavy)));
         }
 
         if (missing.Count > 0)
         {
-            lines.Add($"Programm fehlt: {Names(missing)}");
+            lines.Add(F("Programm fehlt: {0}", "Program missing: {0}", Names(missing)));
         }
 
         lines.AddRange(list.Notes);
         var state = summary.HighImpact > 0 || summary.MissingProgram > 0 ? HealthState.Attention : HealthState.Good;
-        return new HealthSection(HealthArea.Speed, state, GermanText.Count(summary.Enabled, "Programm", "Programme"), string.Join(" · ", detail))
+        return new HealthSection(HealthArea.Speed, state, GermanText.Count(summary.Enabled, T("Programm", "program"), T("Programme", "programs")), string.Join(" · ", detail))
         {
             Count = summary.Enabled,
             Lines = lines,
@@ -85,19 +86,20 @@ public static partial class HealthCheckService
         {
             var missing = tools.Where(tool => tool is { IsOptional: false, IsAvailable: false }).ToList();
             return missing.Count > 0
-                ? new HealthSection(HealthArea.Security, HealthState.NotChecked, "Nicht verfügbar",
-                    $"{string.Join(", ", missing.Select(tool => SoftwareUpdateService.Of(tool.Tool)))} ist nicht installiert – damit sucht ThixCleaner nach Updates.")
-                : new HealthSection(HealthArea.Security, HealthState.NotChecked, "Nicht geprüft",
-                    "Noch nie nach Updates gesucht – das geht unter „Software-Updates“.");
+                ? new HealthSection(HealthArea.Security, HealthState.NotChecked, T("Nicht verfügbar", "Not available"),
+                    F("{0} ist nicht installiert – damit sucht ThixCleaner nach Updates.", "{0} is not installed – ThixCleaner searches for updates with it.",
+                        string.Join(", ", missing.Select(tool => SoftwareUpdateService.Of(tool.Tool)))))
+                : new HealthSection(HealthArea.Security, HealthState.NotChecked, T("Nicht geprüft", "Not checked"),
+                    T("Noch nie nach Updates gesucht – das geht unter „Software-Updates“.", "Never searched for updates – you can do that under “Software updates”."));
         }
 
         // the date first: long program names must not hide when the list is from
         var outdated = check.Programs;
-        var searched = $"Gesucht am {GermanText.Date(check.CheckedAt)}";
+        var searched = F("Gesucht am {0}", "Searched on {0}", GermanText.Date(check.CheckedAt));
         var failed = check.Tools.Where(tool => tool.Failed).Select(tool => $"{SoftwareUpdateService.Of(tool.Tool)}: {tool.Note}").ToList();
         if (outdated.Count == 0)
         {
-            return new HealthSection(HealthArea.Security, HealthState.Good, "Aktuell", $"{searched}: keine veralteten Programme")
+            return new HealthSection(HealthArea.Security, HealthState.Good, T("Aktuell", "Up to date"), F("{0}: keine veralteten Programme", "{0}: no outdated programs", searched))
             {
                 Lines = failed,
             };
@@ -114,5 +116,5 @@ public static partial class HealthCheckService
     /// <summary>"Teams, Discord, Steam und 2 weitere".</summary>
     private static string Names(IReadOnlyList<string> names, int shown = NamesShown) => names.Count <= shown
         ? string.Join(", ", names)
-        : $"{string.Join(", ", names.Take(shown))} und {GermanText.Count(names.Count - shown)} weitere";
+        : F("{0} und {1} weitere", "{0} and {1} more", string.Join(", ", names.Take(shown)), GermanText.Count(names.Count - shown));
 }

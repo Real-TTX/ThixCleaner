@@ -18,30 +18,33 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class StartupPage : UserControl, IPage
 {
-    public const string Heading = "Autostart";
+    public static string Heading => T("Autostart", "Startup");
 
-    public const string Intro = "Was beim Anmelden mitstartet. Deaktivieren und Löschen lassen sich im Verlauf rückgängig machen.";
+    public static string Intro => T("Was beim Anmelden mitstartet. Deaktivieren und Löschen lassen sich im Verlauf rückgängig machen.",
+        "What starts at sign-in. Disabling and deleting can be undone in History.");
 
-    public const string EmptyText = "Keine Autostart-Einträge gefunden.";
+    public static string EmptyText => T("Keine Autostart-Einträge gefunden.", "No startup entries found.");
 
-    private static readonly string[] WindowsSources = ["Alle Quellen", "Registry", "Autostart-Ordner", "Geplante Aufgaben", "App-Pakete"];
-    private static readonly string[] MacSources = ["Alle Quellen", "Anmeldeobjekte", "LaunchAgents", "LaunchDaemons"];
-    private static readonly string[] States = ["Alle Zustände", "Aktiviert", "Deaktiviert", "Programm fehlt", "Hohe Auswirkung"];
-    private static readonly string[] Sorts = ["Nach Name", "Nach Status", "Nach Auswirkung", "Nach Quelle"];
+    private static string[] WindowsSources =>
+        [T("Alle Quellen", "All sources"), T("Registry", "Registry"), T("Autostart-Ordner", "Startup folder"), T("Geplante Aufgaben", "Scheduled tasks"), T("App-Pakete", "App packages")];
+    private static string[] MacSources => [T("Alle Quellen", "All sources"), T("Anmeldeobjekte", "Login items"), "LaunchAgents", "LaunchDaemons"];
+    private static string[] States =>
+        [T("Alle Zustände", "All states"), T("Aktiviert", "Enabled"), T("Deaktiviert", "Disabled"), T("Programm fehlt", "Program missing"), T("Hohe Auswirkung", "High impact")];
+    private static string[] Sorts => [T("Nach Name", "By name"), T("Nach Status", "By status"), T("Nach Auswirkung", "By impact"), T("Nach Quelle", "By source")];
 
-    private readonly ListToolbar _toolbar = new("Autostart durchsuchen", WindowsSources);
+    private readonly ListToolbar _toolbar = new(T("Autostart durchsuchen", "Search startup"), WindowsSources);
     private readonly ComboBox _state = new() { MinWidth = 160, ItemsSource = States, SelectedIndex = 0 };
     private readonly ComboBox _sort = new() { MinWidth = 160, ItemsSource = Sorts, SelectedIndex = 0 };
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
     private readonly TextBlock _count = new();
-    private readonly StatTile _enabledTile = new("power", "Aktiviert", compact: true);
-    private readonly StatTile _highTile = new("activity", "Hohe Auswirkung", compact: true);
-    private readonly StatTile _missingTile = new("alert", "Programm fehlt", compact: true);
-    private readonly Button _toggle = PageLayout.Primary("pause", "Deaktivieren");
-    private readonly Button _details = PageLayout.Button("eye", "Details");
-    private readonly Button _reveal = PageLayout.Button("folder-open", "Im Ordner zeigen");
-    private readonly Button _reload = PageLayout.Button("refresh", "Neu einlesen");
+    private readonly StatTile _enabledTile = new("power", T("Aktiviert", "Enabled"), compact: true);
+    private readonly StatTile _highTile = new("activity", T("Hohe Auswirkung", "High impact"), compact: true);
+    private readonly StatTile _missingTile = new("alert", T("Programm fehlt", "Program missing"), compact: true);
+    private readonly Button _toggle = PageLayout.Primary("pause", T("Deaktivieren", "Disable"));
+    private readonly Button _details = PageLayout.Button("eye", T("Details", "Details"));
+    private readonly Button _reveal = PageLayout.Button("folder-open", T("Im Ordner zeigen", "Show in folder"));
+    private readonly Button _reload = PageLayout.Button("refresh", T("Neu einlesen", "Reload"));
     private readonly Button _history = ReviewSteps.HistoryButton();
     private readonly Button _undo = ReviewSteps.UndoButton();
     private readonly Button _delete = PageLayout.Delete();
@@ -60,10 +63,10 @@ public sealed class StartupPage : UserControl, IPage
     {
         this.Use(BackgroundProperty, "Mat.Surface");
         Confirm = Confirmation.DialogFor(this);
-        AutomationProperties.SetName(_state, "Status");
-        ToolTip.SetTip(_state, "Status");
-        AutomationProperties.SetName(_sort, "Sortierung");
-        ToolTip.SetTip(_sort, "Sortierung");
+        AutomationProperties.SetName(_state, T("Status", "Status"));
+        ToolTip.SetTip(_state, T("Status", "Status"));
+        AutomationProperties.SetName(_sort, T("Sortierung", "Sort order"));
+        ToolTip.SetTip(_sort, T("Sortierung", "Sort order"));
         _toolbar.AddExtra(_state);
         _toolbar.AddExtra(_sort);
         _toolbar.Changed += (_, _) => ShowRows();
@@ -72,11 +75,11 @@ public sealed class StartupPage : UserControl, IPage
 
         _table = new DataTable(
         [
-            new TableColumn("Name", new GridLength(2.2, GridUnitType.Star), row => NameCell((StartupEntry)row)),
-            new TableColumn("Quelle", new GridLength(1, GridUnitType.Star), row => DataTable.Text(Texts.SourceOf((StartupEntry)row), muted: true)),
-            new TableColumn("Auswirkung", new GridLength(110), row => DataTable.Text(Texts.Of(((StartupEntry)row).Impact))),
-            new TableColumn("Status", new GridLength(150), row => StateCell((StartupEntry)row)),
-        ], "Autostart-Einträge", pageSize: 50)
+            new TableColumn(T("Name", "Name"), new GridLength(2.2, GridUnitType.Star), row => NameCell((StartupEntry)row)),
+            new TableColumn(T("Quelle", "Source"), new GridLength(1, GridUnitType.Star), row => DataTable.Text(Texts.SourceOf((StartupEntry)row), muted: true)),
+            new TableColumn(T("Auswirkung", "Impact"), new GridLength(110), row => DataTable.Text(Texts.Of(((StartupEntry)row).Impact))),
+            new TableColumn(T("Status", "Status"), new GridLength(150), row => StateCell((StartupEntry)row)),
+        ], T("Autostart-Einträge", "Startup entries"), pageSize: 50)
         {
             KeyOf = row => ((StartupEntry)row).Id,
             EmptyText = EmptyText,
@@ -203,7 +206,7 @@ public sealed class StartupPage : UserControl, IPage
         }
         catch (Exception exception) when (exception is BusinessException or IOException or UnauthorizedAccessException)
         {
-            _message.Show($"Die Autostart-Einträge ließen sich nicht lesen: {exception.Message}", InfoSeverity.Error);
+            _message.Show(F("Die Autostart-Einträge ließen sich nicht lesen: {0}", "The startup entries could not be read: {0}", exception.Message), InfoSeverity.Error);
             return;
         }
 
@@ -219,13 +222,13 @@ public sealed class StartupPage : UserControl, IPage
         }
 
         var summary = StartupService.Summary(_entries);
-        _enabledTile.Value = $"{Ui.FormatCount(summary.Enabled)} von {Ui.FormatCount(summary.Total)}";
-        _enabledTile.SetDetail("starten bei der Anmeldung");
+        _enabledTile.Value = F("{0} von {1}", "{0} of {1}", Ui.FormatCount(summary.Enabled), Ui.FormatCount(summary.Total));
+        _enabledTile.SetDetail(T("starten bei der Anmeldung", "start at sign-in"));
         _highTile.Value = Ui.FormatCount(summary.HighImpact);
-        _highTile.SetDetail(summary.HighImpact == 0 ? "nichts bremst die Anmeldung spürbar" : "aktivierte Einträge, die die Anmeldung bremsen",
+        _highTile.SetDetail(summary.HighImpact == 0 ? T("nichts bremst die Anmeldung spürbar", "nothing slows sign-in noticeably") : T("aktivierte Einträge, die die Anmeldung bremsen", "enabled entries that slow sign-in"),
             summary.HighImpact == 0 ? "check-circle" : null, summary.HighImpact == 0 ? "Mat.SuccessText" : null);
         _missingTile.Value = Ui.FormatCount(summary.MissingProgram);
-        _missingTile.SetDetail(summary.MissingProgram == 0 ? "jedes Programm ist da" : "Reste entfernter Programme – löschen",
+        _missingTile.SetDetail(summary.MissingProgram == 0 ? T("jedes Programm ist da", "every program is there") : T("Reste entfernter Programme – löschen", "leftovers of removed programs – delete them"),
             summary.MissingProgram == 0 ? "check-circle" : "alert", summary.MissingProgram == 0 ? "Mat.SuccessText" : "Mat.WarningText");
         ShowRows();
         if (_wanted is { } wanted)
@@ -299,8 +302,8 @@ public sealed class StartupPage : UserControl, IPage
         _table.Items = shown;
         var enabled = _entries.Count(entry => entry.IsEnabled);
         _count.Text = shown.Count == _entries.Count
-            ? $"{Texts.Entries(_entries.Count)} · {Ui.FormatCount(enabled)} aktiviert"
-            : $"{Ui.FormatCount(shown.Count)} von {Texts.Entries(_entries.Count)}";
+            ? F("{0} · {1} aktiviert", "{0} · {1} enabled", Texts.Entries(_entries.Count), Ui.FormatCount(enabled))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(shown.Count), Texts.Entries(_entries.Count));
         UpdateButtons();
     }
 
@@ -308,7 +311,7 @@ public sealed class StartupPage : UserControl, IPage
     {
         var entry = Selected;
         var label = (IconLabel)_toggle.Content!;
-        label.Text = entry is { IsEnabled: false } ? "Aktivieren" : "Deaktivieren";
+        label.Text = entry is { IsEnabled: false } ? T("Aktivieren", "Enable") : T("Deaktivieren", "Disable");
         label.Icon = entry is { IsEnabled: false } ? "play" : "pause";
         _toggle.IsEnabled = !_busy && entry is { CanToggle: true };
         _details.IsEnabled = entry is not null;
@@ -342,7 +345,7 @@ public sealed class StartupPage : UserControl, IPage
             return;
         }
 
-        var verb = entry.IsEnabled ? "deaktiviert" : "aktiviert";
+        var verb = entry.IsEnabled ? T("deaktiviert", "disabled") : T("aktiviert", "enabled");
         await RunAsync(async () =>
         {
             // "Aktivieren" is the way back of a disable: the entry stays in the list
@@ -361,14 +364,16 @@ public sealed class StartupPage : UserControl, IPage
 
         var plan = StartupService.PlanDelete(entry);
         var text = plan.IsFinal
-            ? "Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung."
-            : "Der Eintrag kommt in die Sicherung; „Rückgängig machen“ im Verlauf holt ihn zurück.";
+            ? T("Endgültig – unter der Einstellung „Nichts sichern“ kommt nichts in die Sicherung.", "Permanent – with the setting “Back up nothing”, nothing goes into the backup.")
+            : T("Der Eintrag kommt in die Sicherung; „Rückgängig machen“ im Verlauf holt ihn zurück.", "The entry goes into the backup; “Undo” in History brings it back.");
         if (entry.RequiresAdmin)
         {
-            text += Machine.IsMacOS ? " macOS fragt nach dem Passwort eines Administrators." : " Windows fragt nach Administratorrechten.";
+            text += Machine.IsMacOS
+                ? T(" macOS fragt nach dem Passwort eines Administrators.", " macOS asks for the password of an administrator.")
+                : T(" Windows fragt nach Administratorrechten.", " Windows asks for administrator rights.");
         }
 
-        if (!await Confirm(new Confirmation($"„{entry.Name}“ aus dem Autostart löschen?", text, "Löschen", IsDestructive: true)))
+        if (!await Confirm(new Confirmation(F("„{0}“ aus dem Autostart löschen?", "Delete “{0}” from startup?", entry.Name), text, T("Löschen", "Delete"), IsDestructive: true)))
         {
             return;
         }
@@ -384,7 +389,7 @@ public sealed class StartupPage : UserControl, IPage
                 _lastRun = RevertService.CanRevert(result.Run) ? result.Run : null;
             }
 
-            Report(entry, result, "gelöscht");
+            Report(entry, result, T("gelöscht", "deleted"));
         });
     }
 
@@ -400,7 +405,7 @@ public sealed class StartupPage : UserControl, IPage
             var path = StartupService.Reveal(entry);
             if (!Machine.IsThisComputer)
             {
-                CurrentMessage.Show($"Im Ordner zeigen: {path} (auf dem Vorführrechner öffnet sich kein Ordner).", InfoSeverity.Info);
+                CurrentMessage.Show(F("Im Ordner zeigen: {0} (auf dem Vorführrechner öffnet sich kein Ordner).", "Show in folder: {0} (no folder opens on the demo computer).", path), InfoSeverity.Info);
             }
         }
         catch (BusinessException exception)
@@ -437,7 +442,7 @@ public sealed class StartupPage : UserControl, IPage
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Log.Error("A startup change failed", exception);
-            CurrentMessage.Show($"Das ging nicht: {exception.Message}", InfoSeverity.Error);
+            CurrentMessage.Show(F("Das ging nicht: {0}", "That did not work: {0}", exception.Message), InfoSeverity.Error);
         }
         finally
         {
@@ -451,11 +456,11 @@ public sealed class StartupPage : UserControl, IPage
         if (result.Succeeded)
         {
             var message = result.Items.FirstOrDefault(item => item.Kind == RunItemKind.StartupEntry)?.Message ?? $"{verb}.";
-            CurrentMessage.Show($"„{entry.Name}“: {message}", InfoSeverity.Success);
+            CurrentMessage.Show(F("„{0}“: {1}", "“{0}”: {1}", entry.Name, message), InfoSeverity.Success);
             return;
         }
 
-        CurrentMessage.Show($"„{entry.Name}“ wurde nicht {verb}: {result.Problem}", InfoSeverity.Warning);
+        CurrentMessage.Show(F("„{0}“ wurde nicht {1}: {2}", "“{0}” was not {1}: {2}", entry.Name, verb, result.Problem), InfoSeverity.Warning);
     }
 
     /// <summary>
@@ -466,7 +471,7 @@ public sealed class StartupPage : UserControl, IPage
 
     private static Control NameCell(StartupEntry entry)
     {
-        var second = entry.IsProgramMissing ? $"Programm fehlt: {entry.ProgramPath}"
+        var second = entry.IsProgramMissing ? F("Programm fehlt: {0}", "Program missing: {0}", entry.ProgramPath)
             : entry.Publisher.Length > 0 ? entry.Publisher
             : entry.Command;
         return NameCell(entry.Name, second, Texts.IconOf(entry.Source));

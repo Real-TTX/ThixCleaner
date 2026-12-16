@@ -34,7 +34,7 @@ public sealed class CleanerTree : UserControl
         // the legend of the quiet mark: most of it can be brought back, the exceptions say so in words
         var legend = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(4, 0, 0, 4) };
         legend.Children.Add(Chips.Quiet(null, "restore", Texts.Of(Revertibility.Full)));
-        legend.Children.Add(new TextBlock { Text = "lässt sich rückgängig machen – was nicht, steht dabei.", FontSize = MatTokens.Type.FsXs, VerticalAlignment = VerticalAlignment.Center }
+        legend.Children.Add(new TextBlock { Text = T("lässt sich rückgängig machen – was nicht, steht dabei.", "can be undone – what can’t says so."), FontSize = MatTokens.Type.FsXs, VerticalAlignment = VerticalAlignment.Center }
             .Use(TextBlock.ForegroundProperty, "Mat.TextMuted"));
         stack.Children.Add(legend);
         foreach (var category in CleanerCatalog.Tree(platform))
@@ -64,7 +64,7 @@ public sealed class CleanerTree : UserControl
         }
 
         Content = scroll ? new ScrollViewer { Content = stack, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } : stack;
-        AutomationProperties.SetName(this, "Bereiche der Reinigung");
+        AutomationProperties.SetName(this, T("Bereiche der Reinigung", "Cleaning areas"));
     }
 
     /// <summary>The chosen cleaners changed (by a click; not when <see cref="SelectedIds"/> is set).</summary>
@@ -221,8 +221,8 @@ public sealed class CleanerTree : UserControl
             Box.Click += (_, _) => _tree.ToggleGroup(Group);
             var expander = new Button { Content = _chevron, Width = 28, Height = 28, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center }
                 .Themed("MatButton.Ghost");
-            ToolTip.SetTip(expander, "Auf- und zuklappen");
-            AutomationProperties.SetName(expander, $"{group.Name} auf- und zuklappen");
+            ToolTip.SetTip(expander, T("Auf- und zuklappen", "Expand or collapse"));
+            AutomationProperties.SetName(expander, F("{0} auf- und zuklappen", "Expand or collapse {0}", group.Name));
             expander.Click += (_, _) => IsExpanded = !IsExpanded;
             var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 2, 14, 2), MinHeight = 34 };
             header.Children.Add(expander);
@@ -274,7 +274,7 @@ public sealed class CleanerTree : UserControl
             Box.IsChecked = chosen == 0 ? false : chosen == Group.Cleaners.Count ? true : null;
             if (_lastScan is null)
             {
-                _total.Text = IsExpanded ? "" : $"{chosen} von {Group.Cleaners.Count}";
+                _total.Text = IsExpanded ? "" : F("{0} von {1}", "{0} of {1}", chosen, Group.Cleaners.Count);
             }
         }
 
@@ -328,7 +328,7 @@ public sealed class CleanerTree : UserControl
 
             Box = new CheckBox { Content = name, VerticalAlignment = VerticalAlignment.Center };
             ToolTip.SetTip(Box, cleaner.Description);
-            AutomationProperties.SetName(Box, $"{Texts.Title(cleaner)} – {Texts.Of(cleaner.Revertibility)}{(cleaner.Risk == Risk.Caution ? ", Vorsicht" : "")}");
+            AutomationProperties.SetName(Box, $"{Texts.Title(cleaner)} – {Texts.Of(cleaner.Revertibility)}{(cleaner.Risk == Risk.Caution ? T(", Vorsicht", ", Caution") : "")}");
             Box.IsCheckedChanged += (_, _) => tree.Toggle(cleaner.Id, Box.IsChecked == true);
             Children.Add(Box);
             _amount.Themed("MatText.Muted");
@@ -352,7 +352,7 @@ public sealed class CleanerTree : UserControl
             _amount.Text = finding switch
             {
                 null => "",
-                { State: FindingState.Blocked } => "läuft",
+                { State: FindingState.Blocked } => T("läuft", "running"),
                 { IsCommand: true } => "",
                 _ when finding.IsEmpty => "–",
                 _ => Texts.Amount(finding),
@@ -365,7 +365,7 @@ public sealed class CleanerTree : UserControl
         {
             if (cleaner.Risk == Risk.Caution)
             {
-                yield return Chips.Word("Vorsicht", "Mat.WarningBg", "Mat.WarningText");
+                yield return Chips.Word(T("Vorsicht", "Caution"), "Mat.WarningBg", "Mat.WarningText");
             }
 
             // the usual case quietly (its icon, the words in the tool tip and for screen readers), the exceptions with their words
@@ -373,11 +373,11 @@ public sealed class CleanerTree : UserControl
             {
                 Revertibility.None => Chips.Word(Texts.Of(Revertibility.None), "Mat.DangerBg", "Mat.DangerText"),
                 Revertibility.Partial => Chips.Word(Texts.Of(Revertibility.Partial), "Mat.InfoBg", "Mat.InfoText"),
-                _ => Chips.Quiet(null, "restore", $"{Texts.Of(Revertibility.Full)} – kommt zuerst in die Sicherung."),
+                _ => Chips.Quiet(null, "restore", F("{0} – kommt zuerst in die Sicherung.", "{0} – goes into the backup first.", Texts.Of(Revertibility.Full))),
             };
             if (cleaner.RequiresAdmin)
             {
-                yield return Chips.Quiet("Admin", "shield", "Braucht Administratorrechte – das System fragt beim Reinigen nach.");
+                yield return Chips.Quiet("Admin", "shield", T("Braucht Administratorrechte – das System fragt beim Reinigen nach.", "Needs administrator rights – the system asks when cleaning."));
             }
         }
     }

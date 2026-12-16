@@ -33,7 +33,7 @@ public sealed class RunDetailView : UserControl
         [RunItemOutcome.Removed, RunItemOutcome.Skipped, RunItemOutcome.Failed, RunItemOutcome.Restored, RunItemOutcome.RestoreFailed];
 
     /// <summary>The orders of the items.</summary>
-    public static readonly string[] ItemSorts = ["In der Reihenfolge", "Größte zuerst", "Nach Ort"];
+    public static string[] ItemSorts => [T("In der Reihenfolge", "In order"), T("Größte zuerst", "Largest first"), T("Nach Ort", "By location")];
 
     private readonly TextBlock _title = new();
     private readonly TextBlock _subtitle = new();
@@ -44,30 +44,30 @@ public sealed class RunDetailView : UserControl
     private readonly TabItem _itemsTab;
     private readonly TabItem _protocolTab;
 
-    private readonly StatTile _removedTile = new("broom", "Bereinigt", compact: true);
-    private readonly StatTile _backupTile = new("archive", "In der Sicherung", compact: true);
-    private readonly StatTile _problemsTile = new("alert", "Übersprungen", compact: true);
+    private readonly StatTile _removedTile = new("broom", T("Bereinigt", "Cleaned"), compact: true);
+    private readonly StatTile _backupTile = new("archive", T("In der Sicherung", "In the backup"), compact: true);
+    private readonly StatTile _problemsTile = new("alert", T("Übersprungen", "Skipped"), compact: true);
     private readonly MatFacts _facts = new() { LabelWidth = 150 };
     private readonly InfoBar _remoteNote = new();
     private readonly TextBlock _explanation = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = OverviewWidth, HorizontalAlignment = HorizontalAlignment.Left };
 
-    private readonly ListToolbar _itemToolbar = new("Elemente durchsuchen", ["Alle Ergebnisse", "Wiederherstellbar", .. OutcomeFilters.Select(Texts.Of)]);
+    private readonly ListToolbar _itemToolbar = new(T("Elemente durchsuchen", "Search items"), [T("Alle Ergebnisse", "All results"), T("Wiederherstellbar", "Restorable"), .. OutcomeFilters.Select(Texts.Of)]);
     private readonly ComboBox _kindFilter = new() { MinWidth = 160 };
     private readonly ComboBox _itemSort = new() { MinWidth = 160 };
     private readonly TextBlock _itemCount = new();
     private readonly DataTable _items;
     private readonly HashSet<Guid> _checked = [];
 
-    private readonly LogView _log = new("Protokoll") { Follow = false };
-    private readonly Control _noProtocol = PageLayout.EmptyState("file-text", "Von diesem Lauf gibt es auf diesem Gerät kein Protokoll.");
+    private readonly LogView _log = new(T("Protokoll", "Log")) { Follow = false };
+    private readonly Control _noProtocol = PageLayout.EmptyState("file-text", T("Von diesem Lauf gibt es auf diesem Gerät kein Protokoll.", "There is no log of this run on this device."));
 
-    private readonly Button _revertButton = PageLayout.Primary("restore", "Rückgängig machen");
-    private readonly Button _restoreButton = PageLayout.Primary("restore", "Ausgewählte wiederherstellen");
-    private readonly Button _checkAllButton = PageLayout.Button("check-square", "Alle auswählen");
-    private readonly Button _exportButton = PageLayout.Button("download", "Protokoll exportieren…");
-    private readonly Button _openBackupButton = PageLayout.Button("folder-open", "Sicherung öffnen");
+    private readonly Button _revertButton = PageLayout.Primary("restore", T("Rückgängig machen", "Undo"));
+    private readonly Button _restoreButton = PageLayout.Primary("restore", T("Ausgewählte wiederherstellen", "Restore selected"));
+    private readonly Button _checkAllButton = PageLayout.Button("check-square", T("Alle auswählen", "Select all"));
+    private readonly Button _exportButton = PageLayout.Button("download", T("Protokoll exportieren…", "Export log…"));
+    private readonly Button _openBackupButton = PageLayout.Button("folder-open", T("Sicherung öffnen", "Open backup"));
     private readonly Button _backButton = PageLayout.Back();
-    private readonly Button _deleteBackupButton = PageLayout.Delete("Sicherung löschen");
+    private readonly Button _deleteBackupButton = PageLayout.Delete(T("Sicherung löschen", "Delete backup"));
 
     private IReadOnlyList<RunItemKind> _itemKinds = [];
     private CleanRun? _run;
@@ -83,20 +83,20 @@ public sealed class RunDetailView : UserControl
         _items = new DataTable(
         [
             new TableColumn("", new GridLength(34), row => CheckCell(Item(row))),
-            new TableColumn("Element", new GridLength(3, GridUnitType.Star), row => NameCell(Item(row))),
-            new TableColumn("Art", new GridLength(1.1, GridUnitType.Star), row => TableCells.Text(Texts.Of(Item(row).Kind), muted: true)),
-            new TableColumn("Größe", new GridLength(1.1, GridUnitType.Star), row => SizeCell(Item(row)), HorizontalAlignment.Right),
-            new TableColumn("Ergebnis", new GridLength(1.6, GridUnitType.Star), row => OutcomeCell(Item(row))),
-            new TableColumn("Meldung", new GridLength(2.4, GridUnitType.Star), row => TableCells.Text(Item(row).Message, muted: true)),
-        ], "Elemente")
+            new TableColumn(T("Element", "Item"), new GridLength(3, GridUnitType.Star), row => NameCell(Item(row))),
+            new TableColumn(T("Art", "Kind"), new GridLength(1.1, GridUnitType.Star), row => TableCells.Text(Texts.Of(Item(row).Kind), muted: true)),
+            new TableColumn(T("Größe", "Size"), new GridLength(1.1, GridUnitType.Star), row => SizeCell(Item(row)), HorizontalAlignment.Right),
+            new TableColumn(T("Ergebnis", "Result"), new GridLength(1.6, GridUnitType.Star), row => OutcomeCell(Item(row))),
+            new TableColumn(T("Meldung", "Message"), new GridLength(2.4, GridUnitType.Star), row => TableCells.Text(Item(row).Message, muted: true)),
+        ], T("Elemente", "Items"))
         {
             KeyOf = row => Item(row).Id,
-            EmptyText = "Kein Element passt zur Suche oder zu den Filtern.",
+            EmptyText = T("Kein Element passt zur Suche oder zu den Filtern.", "No item matches the search or the filters."),
         };
 
-        _overviewTab = PageLayout.Tab("Übersicht", BuildOverview());
-        _itemsTab = PageLayout.Tab("Elemente", BuildItems(), scroll: false);
-        _protocolTab = PageLayout.Tab("Protokoll", new Panel { Margin = new Thickness(0, 12, 0, 0), Children = { _log, _noProtocol } }, scroll: false);
+        _overviewTab = PageLayout.Tab(T("Übersicht", "Overview"), BuildOverview());
+        _itemsTab = PageLayout.Tab(T("Elemente", "Items"), BuildItems(), scroll: false);
+        _protocolTab = PageLayout.Tab(T("Protokoll", "Log"), new Panel { Margin = new Thickness(0, 12, 0, 0), Children = { _log, _noProtocol } }, scroll: false);
         _tabs.Items.Add(_overviewTab);
         _tabs.Items.Add(_itemsTab);
         _tabs.Items.Add(_protocolTab);
@@ -188,12 +188,12 @@ public sealed class RunDetailView : UserControl
         {
             _itemToolbar.Search.Text = "";
             // a run of tweaks changed settings: its filter says "Geändert" where a clean says "Entfernt"
-            _itemToolbar.Filter!.ItemsSource = (string[])["Alle Ergebnisse", "Wiederherstellbar",
+            _itemToolbar.Filter!.ItemsSource = (string[])[T("Alle Ergebnisse", "All results"), T("Wiederherstellbar", "Restorable"),
                 .. OutcomeFilters.Select(outcome => outcome == RunItemOutcome.Removed && run.Kind == RunKind.Tweak ? Texts.Changed : Texts.Of(outcome))];
             _itemToolbar.FilterIndex = 0;
             _itemSort.SelectedIndex = 0;
             _itemKinds = [.. HistoryService.Items(run.Id).Select(item => item.Kind).Distinct().Order()];
-            _kindFilter.ItemsSource = new[] { "Alle Arten" }.Concat(_itemKinds.Select(Texts.Of)).ToList();
+            _kindFilter.ItemsSource = new[] { T("Alle Arten", "All kinds") }.Concat(_itemKinds.Select(Texts.Of)).ToList();
             _kindFilter.SelectedIndex = 0;
         }
         finally
@@ -215,7 +215,7 @@ public sealed class RunDetailView : UserControl
 
         if (HistoryService.Get(_run.Id) is not { } run)
         {
-            Closed?.Invoke(this, "Der Lauf ist nicht mehr da.");
+            Closed?.Invoke(this, T("Der Lauf ist nicht mehr da.", "The run is no longer there."));
             return;
         }
 
@@ -260,7 +260,7 @@ public sealed class RunDetailView : UserControl
     /// The question before a whole run goes back (<see cref="Texts.RevertQuestion"/>): what comes back, what cannot. The tray's "Letzten Lauf rückgängig
     /// machen" asks the same.
     /// </summary>
-    public static Confirmation RevertQuestion(CleanRun run) => new("Lauf rückgängig machen?", Texts.RevertQuestion(run), "Rückgängig machen");
+    public static Confirmation RevertQuestion(CleanRun run) => new(T("Lauf rückgängig machen?", "Undo run?"), Texts.RevertQuestion(run), T("Rückgängig machen", "Undo"));
 
     /// <summary>"Ausgewählte wiederherstellen": the checked items go back (after the question); each shows its outcome.</summary>
     public async Task RestoreCheckedAsync()
@@ -271,9 +271,10 @@ public sealed class RunDetailView : UserControl
         }
 
         var chosen = HistoryService.Items(run.Id).Where(item => _checked.Contains(item.Id)).ToList();
-        var question = new Confirmation("Ausgewählte wiederherstellen?",
-            $"{Texts.ComesBack(chosen)} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt." + Texts.RevertRules(chosen),
-            "Wiederherstellen");
+        var question = new Confirmation(T("Ausgewählte wiederherstellen?", "Restore selected?"),
+            F("{0} Ist ein Platz inzwischen belegt, wird die Datei daneben als „… (wiederhergestellt)“ abgelegt.",
+                "{0} If a place has been taken in the meantime, the file is put next to it as “… (wiederhergestellt)”.", Texts.ComesBack(chosen)) + Texts.RevertRules(chosen),
+            T("Wiederherstellen", "Restore"));
         var ids = _checked.ToList();
         await RevertAsync(question, () => RevertService.RevertItems(run.Id, ids));
     }
@@ -286,10 +287,11 @@ public sealed class RunDetailView : UserControl
             return;
         }
 
-        var question = new Confirmation("Sicherung löschen?",
-            $"Die Sicherung dieses Laufs ({Ui.FormatSize(run.BackedUpBytes)}) wird gelöscht – der Platz ist sofort frei. Danach lässt sich der Lauf nicht mehr " +
-            "rückgängig machen. Das Protokoll bleibt." + Texts.DisabledStartupLoss(run.Kind == RunKind.Startup ? StartupService.DisabledInBackupCount(run.Id) : 0),
-            "Sicherung löschen", IsDestructive: true);
+        var question = new Confirmation(T("Sicherung löschen?", "Delete backup?"),
+            F("Die Sicherung dieses Laufs ({0}) wird gelöscht – der Platz ist sofort frei. Danach lässt sich der Lauf nicht mehr rückgängig machen. Das Protokoll bleibt.",
+                "The backup of this run ({0}) will be deleted – the space is free at once. After that, the run can no longer be undone. The log stays.",
+                Ui.FormatSize(run.BackedUpBytes)) + Texts.DisabledStartupLoss(run.Kind == RunKind.Startup ? StartupService.DisabledInBackupCount(run.Id) : 0),
+            T("Sicherung löschen", "Delete backup"), IsDestructive: true);
         if (!await Confirm(question))
         {
             return;
@@ -301,7 +303,7 @@ public sealed class RunDetailView : UserControl
             _run = deleted;
             _checked.Clear();
             ShowRun();
-            _message.Show($"Die Sicherung ist gelöscht – {Ui.FormatSize(run.BackedUpBytes)} sind wieder frei.", InfoSeverity.Success);
+            _message.Show(F("Die Sicherung ist gelöscht – {0} sind wieder frei.", "The backup is deleted – {0} is free again.", Ui.FormatSize(run.BackedUpBytes)), InfoSeverity.Success);
         }
         catch (BusinessException exception)
         {
@@ -327,8 +329,8 @@ public sealed class RunDetailView : UserControl
         {
             var written = HistoryActions.ExportProtocol(run.Id, path);
             _message.Show(Machine.IsDemo
-                ? $"Das Protokoll ist gespeichert – auf dem Demo-Computer nur im Arbeitsspeicher ({written})."
-                : $"Das Protokoll ist gespeichert: {written}", InfoSeverity.Success);
+                ? F("Das Protokoll ist gespeichert – auf dem Demo-Computer nur im Arbeitsspeicher ({0}).", "The log is saved – on the demo computer only in memory ({0}).", written)
+                : F("Das Protokoll ist gespeichert: {0}", "The log is saved: {0}", written), InfoSeverity.Success);
         }
         catch (BusinessException exception)
         {
@@ -341,13 +343,13 @@ public sealed class RunDetailView : UserControl
     {
         if (_run is not { } run || HistoryService.BackupFolderOf(run.Id) is not { } folder)
         {
-            _message.Show("Die Sicherung dieses Laufs ist nicht mehr da.", InfoSeverity.Warning);
+            _message.Show(T("Die Sicherung dieses Laufs ist nicht mehr da.", "The backup of this run is no longer there."), InfoSeverity.Warning);
             return;
         }
 
         if (Machine.IsDemo)
         {
-            _message.Show($"Auf dem Demo-Computer liegt die Sicherung nur im Arbeitsspeicher: {folder}", InfoSeverity.Info);
+            _message.Show(F("Auf dem Demo-Computer liegt die Sicherung nur im Arbeitsspeicher: {0}", "On the demo computer, the backup is only in memory: {0}", folder), InfoSeverity.Info);
             return;
         }
 
@@ -443,37 +445,37 @@ public sealed class RunDetailView : UserControl
     {
         // a run of values (tweaks, startup entries) has no sizes: what it changed, and what of it is in the backup, counted
         var noSizes = Texts.HasNoSizes(run);
-        _removedTile.Label = noSizes ? Texts.Changed : "Bereinigt";
+        _removedTile.Label = noSizes ? Texts.Changed : T("Bereinigt", "Cleaned");
         _removedTile.Icon = noSizes ? Texts.IconOf(run.Kind) : "broom"; // a run of tweaks "sliders", of the startup "power"
         _removedTile.Value = noSizes ? Texts.ChangedOf(run, Texts.RemovedCountOf(run)) : Ui.FormatSize(run.RemovedBytes);
-        _removedTile.Detail = noSizes ? Texts.Of(run.Kind) : Texts.Count(Texts.RemovedCountOf(run), "Element", "Elemente");
+        _removedTile.Detail = noSizes ? Texts.Of(run.Kind) : Texts.Count(Texts.RemovedCountOf(run), T("Element", "item"), T("Elemente", "items"));
         _backupTile.Value = run.IsRemote ? "–"
             : noSizes ? Texts.ChangedOf(run, HistoryService.Items(run.Id).Count(item => item.BackedUp && Texts.IsChoosable(item)))
             : Ui.FormatSize(run.BackedUpBytes);
         _backupTile.Detail = run.IsRemote
-            ? "auf dem anderen Gerät"
-            : run.HasBackup && run.BackupExpiresAt is { } until ? $"{Texts.Of(run.BackupState)} · bis {Texts.Until(until)}" : Texts.Of(run.BackupState);
+            ? T("auf dem anderen Gerät", "on the other device")
+            : run.HasBackup && run.BackupExpiresAt is { } until ? F("{0} · bis {1}", "{0} · until {1}", Texts.Of(run.BackupState), Texts.Until(until)) : Texts.Of(run.BackupState);
         _problemsTile.Value = Ui.FormatCount(run.SkippedCount);
-        _problemsTile.Detail = run.FailedCount == 0 ? "nichts fehlgeschlagen" : $"{Ui.FormatCount(run.FailedCount)} fehlgeschlagen";
+        _problemsTile.Detail = run.FailedCount == 0 ? T("nichts fehlgeschlagen", "nothing failed") : F("{0} fehlgeschlagen", "{0} failed", Ui.FormatCount(run.FailedCount));
 
-        var facts = new List<MatFact> { new("Art", Texts.Of(run.Kind)) };
+        var facts = new List<MatFact> { new(T("Art", "Kind"), Texts.Of(run.Kind)) };
         if (run.ProfileName.Length > 0)
         {
-            facts.Add(new MatFact("Profil", run.ProfileName));
+            facts.Add(new MatFact(T("Profil", "Profile"), run.ProfileName));
         }
 
-        facts.Add(new MatFact("Ausgelöst", Texts.Of(run.Trigger)));
-        facts.Add(new MatFact("Gestartet", Ui.FormatDateTime(run.StartedAt)));
-        facts.Add(new MatFact("Dauer", run.FinishedAt is { } finished ? Ui.FormatDuration(finished - run.StartedAt) : Texts.Of(run.Outcome)));
-        facts.Add(new MatFact("Gerät", run.IsRemote ? $"{run.DeviceName} (über die Cloud)" : $"{run.DeviceName} (dieses Gerät)"));
-        facts.Add(new MatFact("Ergebnis", run.Summary.Length > 0 ? $"{Texts.Of(run.Outcome)} – {run.Summary}" : Texts.Of(run.Outcome)));
-        facts.Add(new MatFact("Sicherung", run.IsRemote ? "Liegt auf dem anderen Gerät" : Texts.Of(run.BackupState) +
+        facts.Add(new MatFact(T("Ausgelöst", "Triggered"), Texts.Of(run.Trigger)));
+        facts.Add(new MatFact(T("Gestartet", "Started"), Ui.FormatDateTime(run.StartedAt)));
+        facts.Add(new MatFact(T("Dauer", "Duration"), run.FinishedAt is { } finished ? Ui.FormatDuration(finished - run.StartedAt) : Texts.Of(run.Outcome)));
+        facts.Add(new MatFact(T("Gerät", "Device"), run.IsRemote ? F("{0} (über die Cloud)", "{0} (via the cloud)", run.DeviceName) : F("{0} (dieses Gerät)", "{0} (this device)", run.DeviceName)));
+        facts.Add(new MatFact(T("Ergebnis", "Result"), run.Summary.Length > 0 ? $"{Texts.Of(run.Outcome)} – {run.Summary}" : Texts.Of(run.Outcome)));
+        facts.Add(new MatFact(T("Sicherung", "Backup"), run.IsRemote ? T("Liegt auf dem anderen Gerät", "On the other device") : Texts.Of(run.BackupState) +
             (run.HasBackup && run.BackupExpiresAt is { } expiry
-                ? run.BackedUpBytes > 0 ? $" – {Ui.FormatSize(run.BackedUpBytes)} bis {Texts.Until(expiry)}" : $" bis {Texts.Until(expiry)}"
+                ? run.BackedUpBytes > 0 ? F(" – {0} bis {1}", " – {0} until {1}", Ui.FormatSize(run.BackedUpBytes), Texts.Until(expiry)) : F(" bis {0}", " until {0}", Texts.Until(expiry))
                 : "")));
         if (!run.IsRemote && run.BackupFolder.Length > 0)
         {
-            facts.Add(new MatFact("Sicherungsordner", run.BackupFolder, IsMono: true));
+            facts.Add(new MatFact(T("Sicherungsordner", "Backup folder"), run.BackupFolder, IsMono: true));
         }
 
         _facts.Facts = facts;
@@ -516,7 +518,9 @@ public sealed class RunDetailView : UserControl
         };
         _items.Items = [.. shown];
         var all = HistoryService.Items(run.Id).Count;
-        _itemCount.Text = page.Total == all ? Texts.Count(all, "Element", "Elemente") : $"{Ui.FormatCount(page.Total)} von {Texts.Count(all, "Element", "Elementen")}";
+        _itemCount.Text = page.Total == all
+            ? Texts.Count(all, T("Element", "item"), T("Elemente", "items"))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(page.Total), Texts.Count(all, T("Element", "item"), T("Elementen", "items")));
         UpdateActions();
     }
 
@@ -551,12 +555,14 @@ public sealed class RunDetailView : UserControl
         _restoreButton.Content = new IconLabel
         {
             Icon = "restore",
-            Text = _checked.Count == 0 ? "Ausgewählte wiederherstellen" : $"{Texts.Count(_checked.Count, "Element", "Elemente")} wiederherstellen",
+            Text = _checked.Count == 0
+                ? T("Ausgewählte wiederherstellen", "Restore selected")
+                : F("{0} wiederherstellen", "Restore {0}", Texts.Count(_checked.Count, T("Element", "item"), T("Elemente", "items"))),
         };
         var revertible = ShownItems.Where(IsRevertible).Select(item => item.Id).ToList();
         _checkAllButton.IsVisible = tab == _itemsTab && canRevert;
         _checkAllButton.IsEnabled = revertible.Count > 0 && !_busy;
-        ((IconLabel)_checkAllButton.Content!).Text = revertible.Count > 0 && revertible.All(_checked.Contains) ? "Auswahl aufheben" : "Alle auswählen";
+        ((IconLabel)_checkAllButton.Content!).Text = revertible.Count > 0 && revertible.All(_checked.Contains) ? T("Auswahl aufheben", "Clear selection") : T("Alle auswählen", "Select all");
         _revertButton.IsEnabled = _deleteBackupButton.IsEnabled = !_busy;
     }
 
@@ -578,14 +584,14 @@ public sealed class RunDetailView : UserControl
 
     private Control BuildItems()
     {
-        AutomationProperties.SetName(_kindFilter, "Art");
-        ToolTip.SetTip(_kindFilter, "Art");
-        AutomationProperties.SetName(_itemToolbar.Filter!, "Ergebnis");
-        ToolTip.SetTip(_itemToolbar.Filter!, "Ergebnis");
+        AutomationProperties.SetName(_kindFilter, T("Art", "Kind"));
+        ToolTip.SetTip(_kindFilter, T("Art", "Kind"));
+        AutomationProperties.SetName(_itemToolbar.Filter!, T("Ergebnis", "Result"));
+        ToolTip.SetTip(_itemToolbar.Filter!, T("Ergebnis", "Result"));
         _itemSort.ItemsSource = ItemSorts;
         _itemSort.SelectedIndex = 0;
-        AutomationProperties.SetName(_itemSort, "Sortierung");
-        ToolTip.SetTip(_itemSort, "Sortierung");
+        AutomationProperties.SetName(_itemSort, T("Sortierung", "Sort order"));
+        ToolTip.SetTip(_itemSort, T("Sortierung", "Sort order"));
         _kindFilter.SelectionChanged += (_, _) => ShowItems();
         _itemSort.SelectionChanged += (_, _) => ShowItems();
         _itemToolbar.AddExtra(_kindFilter);
@@ -622,7 +628,7 @@ public sealed class RunDetailView : UserControl
             MinWidth = 0,
             Padding = new Thickness(0),
         };
-        AutomationProperties.SetName(box, $"Auswählen: {Texts.NameOf(item).Name}");
+        AutomationProperties.SetName(box, F("Auswählen: {0}", "Select: {0}", Texts.NameOf(item).Name));
         box.IsCheckedChanged += (_, _) =>
         {
             if (box.IsChecked == true)
@@ -650,12 +656,12 @@ public sealed class RunDetailView : UserControl
     /// <summary>The size, and the number of files under it when there are several.</summary>
     private static StackPanel SizeCell(RunItem item) =>
         TableCells.Pair(item.Bytes > 0 || item.FileCount > 1 ? Ui.FormatSize(item.Bytes) : "–",
-            item.FileCount > 1 ? Texts.Count(item.FileCount, "Datei", "Dateien") : "", HorizontalAlignment.Right);
+            item.FileCount > 1 ? Texts.Count(item.FileCount, T("Datei", "file"), T("Dateien", "files")) : "", HorizontalAlignment.Right);
 
     /// <summary>The outcome as a word with its dot; the message column says the rest (an item that did not go back is still in the backup).</summary>
     private static StackPanel OutcomeCell(RunItem item) =>
         TableCells.Pair(new StatePill().Show(Texts.OutcomeOf(item), Texts.ColorOf(item.Outcome)),
-            item.Outcome == RunItemOutcome.RestoreFailed ? "noch in der Sicherung" : "", indent: 17);
+            item.Outcome == RunItemOutcome.RestoreFailed ? T("noch in der Sicherung", "still in the backup") : "", indent: 17);
 
     private async Task<string?> ChooseFileAsync(string suggestedName)
     {
@@ -666,11 +672,11 @@ public sealed class RunDetailView : UserControl
 
         var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Protokoll exportieren",
+            Title = T("Protokoll exportieren", "Export log"),
             SuggestedFileName = suggestedName,
             DefaultExtension = "txt",
             ShowOverwritePrompt = true,
-            FileTypeChoices = [new FilePickerFileType("Textdatei") { Patterns = ["*.txt"] }],
+            FileTypeChoices = [new FilePickerFileType(T("Textdatei", "Text file")) { Patterns = ["*.txt"] }],
         });
         return file?.TryGetLocalPath();
     }

@@ -129,7 +129,7 @@ public static class RegistryScanService
     {
         if (!Machine.IsWindows)
         {
-            throw new BusinessException("Die Registry gibt es nur unter Windows.");
+            throw new BusinessException(T("Die Registry gibt es nur unter Windows.", "The Registry exists only on Windows."));
         }
     }
 
@@ -179,7 +179,7 @@ public static class RegistryScanService
             ValueName = value.Name,
             Target = path,
             Name = MachinePath.GetFileName(path),
-            Reason = "Die DLL gibt es nicht mehr – ihr Zähler ist verwaist.",
+            Reason = T("Die DLL gibt es nicht mehr – ihr Zähler ist verwaist.", "The DLL no longer exists – its counter is orphaned."),
             Risk = RiskOf(RegistryIssueType.MissingSharedDll),
             RequiresAdmin = NeedsAdmin(key),
             Bytes = value.ByteSize,
@@ -202,7 +202,7 @@ public static class RegistryScanService
             Key = RegistryPath.Normalize(key),
             Target = program,
             Name = RegistryPath.Name(key),
-            Reason = $"Zeigt ins Leere – „{MachinePath.GetFileName(program)}“ gibt es nicht mehr.",
+            Reason = F("Zeigt ins Leere – „{0}“ gibt es nicht mehr.", "Points nowhere – “{0}” no longer exists.", MachinePath.GetFileName(program)),
             Risk = RiskOf(RegistryIssueType.InvalidAppPath),
             RequiresAdmin = NeedsAdmin(key),
             Bytes = SizeOfKey(key),
@@ -252,7 +252,7 @@ public static class RegistryScanService
             Key = RegistryPath.Normalize(key),
             Target = location.Length > 0 ? MachinePath.Normalize(ProgramPaths.Expand(location) ?? location) : uninstallerFolder,
             Name = name,
-            Reason = "Nicht mehr installiert – Ordner und Deinstallationsprogramm fehlen.",
+            Reason = T("Nicht mehr installiert – Ordner und Deinstallationsprogramm fehlen.", "No longer installed – folder and uninstaller are missing."),
             Risk = RiskOf(RegistryIssueType.ObsoleteUninstallEntry),
             RequiresAdmin = NeedsAdmin(key),
             Bytes = SizeOfKey(key),
@@ -276,7 +276,7 @@ public static class RegistryScanService
             ValueName = value.Name,
             Target = program,
             Name = value.Name,
-            Reason = $"Startet „{MachinePath.GetFileName(program)}“ – das gibt es nicht mehr.",
+            Reason = F("Startet „{0}“ – das gibt es nicht mehr.", "Starts “{0}” – which no longer exists.", MachinePath.GetFileName(program)),
             Risk = RiskOf(RegistryIssueType.InvalidStartupEntry),
             RequiresAdmin = NeedsAdmin(key),
             Bytes = value.ByteSize,
@@ -308,8 +308,8 @@ public static class RegistryScanService
             Target = expanded,
             Name = isName && value.Text is { Length: > 0 } friendly ? friendly : MachinePath.GetFileName(expanded),
             Reason = isName
-                ? "Name eines Programms, das es nicht mehr gibt."
-                : "Hersteller eines Programms, das es nicht mehr gibt.",
+                ? T("Name eines Programms, das es nicht mehr gibt.", "Name of a program that no longer exists.")
+                : T("Hersteller eines Programms, das es nicht mehr gibt.", "Vendor of a program that no longer exists."),
             Risk = RiskOf(RegistryIssueType.MuiCacheEntry),
             RequiresAdmin = false,
             Bytes = value.ByteSize,
@@ -364,8 +364,8 @@ public static class RegistryScanService
             Target = handler,
             Name = extension,
             Reason = handler.Length > 0
-                ? $"Kein Programm öffnet sie – „{handler}“ gibt es nicht mehr."
-                : "Kein Programm öffnet diese Dateiendung.",
+                ? F("Kein Programm öffnet sie – „{0}“ gibt es nicht mehr.", "No program opens it – “{0}” no longer exists.", handler)
+                : T("Kein Programm öffnet diese Dateiendung.", "No program opens this file extension."),
             Risk = RiskOf(RegistryIssueType.UnusedFileExtension),
             RequiresAdmin = false,
             Bytes = SizeOfKey(key),
@@ -403,7 +403,7 @@ public static class RegistryScanService
             Root = root,
             Target = expanded,
             Name = MachinePath.GetNameWithoutExtension(entry.Path),
-            Reason = $"Das Ziel „{MachinePath.GetFileName(expanded)}“ gibt es nicht mehr.",
+            Reason = F("Das Ziel „{0}“ gibt es nicht mehr.", "The target “{0}” no longer exists.", MachinePath.GetFileName(expanded)),
             Risk = RiskOf(RegistryIssueType.BrokenShortcut),
             RequiresAdmin = requiresAdmin,
             Bytes = entry.Length,

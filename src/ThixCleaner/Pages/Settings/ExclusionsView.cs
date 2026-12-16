@@ -14,16 +14,16 @@ namespace ThixCleaner.Pages.Settings;
 /// </summary>
 public sealed class ExclusionsView : UserControl
 {
-    public static readonly string[] Filters = ["Alle Arten", "Ordner", "Dateien", "Muster"];
+    public static string[] Filters => [T("Alle Arten", "All kinds"), T("Ordner", "Folders"), T("Dateien", "Files"), T("Muster", "Patterns")];
 
-    public static readonly string[] Sorts = ["Nach Ausnahme", "Nach Art", "Zuletzt geändert"];
+    public static string[] Sorts => [T("Nach Ausnahme", "By exclusion"), T("Nach Art", "By kind"), T("Zuletzt geändert", "Last changed")];
 
-    private readonly ListToolbar _toolbar = new("Ausnahmen durchsuchen", Filters, Sorts);
+    private readonly ListToolbar _toolbar = new(T("Ausnahmen durchsuchen", "Search exclusions"), Filters, Sorts);
     private readonly TextBlock _count = new();
     private readonly DataTable _table;
     private readonly InfoBar _message = new();
-    private readonly Button _newButton = PageLayout.Primary("plus", "Neue Ausnahme");
-    private readonly Button _editButton = PageLayout.Button("edit", "Bearbeiten");
+    private readonly Button _newButton = PageLayout.Primary("plus", T("Neue Ausnahme", "New exclusion"));
+    private readonly Button _editButton = PageLayout.Button("edit", T("Bearbeiten", "Edit"));
     private readonly ExclusionForm _form = new();
     private readonly Control _listView;
     private List<ExclusionRule> _rules = [];
@@ -32,10 +32,10 @@ public sealed class ExclusionsView : UserControl
     {
         _table = new DataTable(
         [
-            new TableColumn("Ausnahme", new GridLength(3, GridUnitType.Star), row => TableCells.TwoLines(Rule(row).Value, Rule(row).Note, Texts.IconOf(Rule(row).Kind))),
-            new TableColumn("Art", new GridLength(1, GridUnitType.Star), row => TableCells.Text(Texts.Of(Rule(row).Kind), muted: true)),
-            new TableColumn("Geändert", new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(SettingsParts.Changed(Rule(row).UpdateDate), muted: true)),
-        ], "Ausnahmen")
+            new TableColumn(T("Ausnahme", "Exclusion"), new GridLength(3, GridUnitType.Star), row => TableCells.TwoLines(Rule(row).Value, Rule(row).Note, Texts.IconOf(Rule(row).Kind))),
+            new TableColumn(T("Art", "Kind"), new GridLength(1, GridUnitType.Star), row => TableCells.Text(Texts.Of(Rule(row).Kind), muted: true)),
+            new TableColumn(T("Geändert", "Changed"), new GridLength(1.3, GridUnitType.Star), row => TableCells.Text(SettingsParts.Changed(Rule(row).UpdateDate), muted: true)),
+        ], T("Ausnahmen", "Exclusions"))
         {
             KeyOf = row => Rule(row).Id,
         };
@@ -63,8 +63,10 @@ public sealed class ExclusionsView : UserControl
         {
             Children =
             {
-                SettingsParts.Intro("Was hier steht, entfernt ThixCleaner nie – in keiner Reinigung, keinem Profil, auf keinem deiner Geräte. Ein Profil " +
-                                    "kann eigene Ausnahmen dazunehmen."),
+                SettingsParts.Intro(T("Was hier steht, entfernt ThixCleaner nie – in keiner Reinigung, keinem Profil, auf keinem deiner Geräte. Ein Profil " +
+                                      "kann eigene Ausnahmen dazunehmen.",
+                                      "ThixCleaner never removes what is listed here – in no cleaning, no profile, on none of your devices. A profile " +
+                                      "can add exclusions of its own.")),
                 SettingsParts.ListHead(_toolbar, _count),
                 _message,
                 _table,
@@ -118,7 +120,7 @@ public sealed class ExclusionsView : UserControl
     {
         if (ExclusionService.Get(id) is not { } rule)
         {
-            _message.Show("Diese Ausnahme gibt es nicht mehr.", InfoSeverity.Warning);
+            _message.Show(T("Diese Ausnahme gibt es nicht mehr.", "This exclusion no longer exists."), InfoSeverity.Warning);
             Load();
             return;
         }
@@ -133,8 +135,10 @@ public sealed class ExclusionsView : UserControl
         _rules = [.. ExclusionService.List()];
         var editable = AccessGuard.CanEditConfiguration;
         _newButton.IsVisible = editable;
-        ((IconLabel)_editButton.Content!).Text = editable ? "Bearbeiten" : "Ansehen";
-        _table.EmptyText = _rules.Count == 0 ? "Noch keine Ausnahme. ThixCleaner schützt die Ordner des Systems und deine eigenen Ordner ohnehin." : "Keine Ausnahme passt zur Suche oder zum Filter.";
+        ((IconLabel)_editButton.Content!).Text = editable ? T("Bearbeiten", "Edit") : T("Ansehen", "View");
+        _table.EmptyText = _rules.Count == 0
+            ? T("Noch keine Ausnahme. ThixCleaner schützt die Ordner des Systems und deine eigenen Ordner ohnehin.", "No exclusion yet. ThixCleaner protects the system’s folders and your own folders anyway.")
+            : T("Keine Ausnahme passt zur Suche oder zum Filter.", "No exclusion matches the search or the filter.");
         Show();
     }
 
@@ -145,7 +149,7 @@ public sealed class ExclusionsView : UserControl
         if (Content == _form && _form.RuleId is { } id && ExclusionService.Get(id) is null)
         {
             ShowList();
-            _message.Show("Die Ausnahme wurde auf einem anderen Gerät gelöscht.", InfoSeverity.Info);
+            _message.Show(T("Die Ausnahme wurde auf einem anderen Gerät gelöscht.", "The exclusion was deleted on another device."), InfoSeverity.Info);
             return;
         }
 
@@ -174,8 +178,8 @@ public sealed class ExclusionsView : UserControl
         var list = shown.ToList();
         _table.Items = [.. list];
         _count.Text = list.Count == _rules.Count
-            ? Texts.Count(_rules.Count, "Ausnahme", "Ausnahmen")
-            : $"{Ui.FormatCount(list.Count)} von {Texts.Count(_rules.Count, "Ausnahme", "Ausnahmen")}";
+            ? Texts.Count(_rules.Count, T("Ausnahme", "exclusion"), T("Ausnahmen", "exclusions"))
+            : F("{0} von {1}", "{0} of {1}", Ui.FormatCount(list.Count), Texts.Count(_rules.Count, T("Ausnahme", "exclusion"), T("Ausnahmen", "exclusions")));
         UpdateActions();
     }
 

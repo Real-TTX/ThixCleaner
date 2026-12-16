@@ -59,7 +59,7 @@ public static class RunRevert
 
             var elevated = await RevertService.RevertElevatedAsync(asUser.Run.Id, asUser.NeedsAdmin, cancellationToken).ConfigureAwait(false);
             var items = asUser.Items.Where(item => elevated.Items.All(other => other.Id != item.Id)).Concat(elevated.Items).ToList();
-            var stillNeedsAdmin = elevated.Items.Where(item => item is { Outcome: RunItemOutcome.RestoreFailed, Message: RevertService.AdminNeeded }).Select(item => item.Id);
+            var stillNeedsAdmin = elevated.Items.Where(item => item.Outcome == RunItemOutcome.RestoreFailed && RevertService.IsAdminNeeded(item.Message)).Select(item => item.Id);
             return new RevertResult(elevated.Run, items) { NeedsAdmin = [.. stillNeedsAdmin] };
         }
         finally

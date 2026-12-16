@@ -22,8 +22,9 @@ public static partial class StartupService
     internal const string LoginItemsScript =
         "JSON.stringify(Application('System Events').loginItems().map(function (item) { return { name: item.name(), path: item.path(), hidden: item.hidden() }; }))";
 
-    private const string NoBackupForDisable =
-        "Deaktivieren legt den Eintrag in die Sicherung – unter der Einstellung „Nichts sichern“ geht das nicht. Löschen geht, ist dann aber endgültig.";
+    private static string NoBackupForDisable => T(
+        "Deaktivieren legt den Eintrag in die Sicherung – unter der Einstellung „Nichts sichern“ geht das nicht. Löschen geht, ist dann aber endgültig.",
+        "Disabling puts the entry into the backup – with the setting “Back up nothing”, that is not possible. Deleting is possible, but then permanent.");
 
     /// <summary>The way back of a login item: it is added again (registered once, when the module loads – a revert from the history needs it too).</summary>
 #pragma warning disable CA2255 // the feature's way back must be known before any page of it was opened
@@ -50,8 +51,10 @@ public static partial class StartupService
         var code = message.Contains("-1743", StringComparison.Ordinal) ? "-1743" : message.Contains("-1744", StringComparison.Ordinal) ? "-1744" : null;
         return code is null
             ? message
-            : $"macOS hat ThixCleaner die Steuerung von „System Events“ nicht erlaubt ({code}) – unter Systemeinstellungen › Datenschutz & Sicherheit › " +
-              "Automation bei ThixCleaner „System Events“ einschalten.";
+            : F("macOS hat ThixCleaner die Steuerung von „System Events“ nicht erlaubt ({0}) – unter Systemeinstellungen › Datenschutz & Sicherheit › " +
+                "Automation bei ThixCleaner „System Events“ einschalten.",
+                "macOS did not allow ThixCleaner to control “System Events” ({0}) – turn on “System Events” for ThixCleaner under System Settings › " +
+                "Privacy & Security › Automation.", code);
     }
 
     // ---- Reading --------------------------------------------------------------------------------------------------
@@ -88,12 +91,12 @@ public static partial class StartupService
         }
         catch (UnauthorizedAccessException)
         {
-            notes.Add($"{folder}: zum Lesen sind Administratorrechte nötig.");
+            notes.Add(F("{0}: zum Lesen sind Administratorrechte nötig.", "{0}: reading needs administrator rights.", folder));
             return [];
         }
         catch (IOException exception)
         {
-            notes.Add($"{folder} ließ sich nicht lesen: {exception.Message}");
+            notes.Add(F("{0} ließ sich nicht lesen: {1}", "{0} could not be read: {1}", folder, exception.Message));
             return [];
         }
 
@@ -141,8 +144,10 @@ public static partial class StartupService
             ReadOnlyReason = !readOnly ? ""
                 : own ? OwnEntryReason
                 : source == StartupSource.LaunchDaemon
-                    ? "LaunchDaemons sind Dienste für den ganzen Mac – ThixCleaner zeigt sie nur an."
-                    : "Startobjekte für alle Benutzer (/Library/LaunchAgents) gehören zu Programmen, die mit Administratorrechten installiert wurden – ThixCleaner zeigt sie nur an.",
+                    ? T("LaunchDaemons sind Dienste für den ganzen Mac – ThixCleaner zeigt sie nur an.",
+                        "LaunchDaemons are services for the whole Mac – ThixCleaner only shows them.")
+                    : T("Startobjekte für alle Benutzer (/Library/LaunchAgents) gehören zu Programmen, die mit Administratorrechten installiert wurden – ThixCleaner zeigt sie nur an.",
+                        "Startup items for all users (/Library/LaunchAgents) belong to programs installed with administrator rights – ThixCleaner only shows them."),
             RequiresAdmin = scope == InstallScope.AllUsers,
             CanToggle = !readOnly && !disabledInPlist,
             CanDelete = !readOnly,
@@ -215,14 +220,14 @@ public static partial class StartupService
     {
         if (Machine.Commands.Find("osascript") is null)
         {
-            notes.Add("Anmeldeobjekte: osascript ist auf diesem Mac nicht vorhanden.");
+            notes.Add(T("Anmeldeobjekte: osascript ist auf diesem Mac nicht vorhanden.", "Login items: osascript is not available on this Mac."));
             return [];
         }
 
         var result = await Machine.Commands.RunAsync("osascript", ["-l", "JavaScript", "-e", LoginItemsScript], cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            notes.Add($"Anmeldeobjekte ließen sich nicht lesen: {SystemEventsProblem(result)}");
+            notes.Add(F("Anmeldeobjekte ließen sich nicht lesen: {0}", "Login items could not be read: {0}", SystemEventsProblem(result)));
             return [];
         }
 
@@ -314,8 +319,9 @@ public static partial class StartupService
     private static Task<ChangeResult> DisableLaunchAgentAsync(StartupEntry entry, CancellationToken cancellationToken)
     {
         EnsureBackupForDisable();
-        var options = LaunchAgentOptions(entry, "disable", "Deaktiviert – der LaunchAgent liegt in der Sicherung, „Aktivieren“ holt ihn zurück.");
-        return RunAsync(entry, "deaktiviert", null, async session =>
+        var options = LaunchAgentOptions(entry, "disable", T("Deaktiviert – der LaunchAgent liegt in der Sicherung, „Aktivieren“ holt ihn zurück.",
+            "Disabled – the LaunchAgent is in the backup, “Enable” brings it back."));
+        return RunAsync(entry, T("deaktiviert", "disabled"), null, async session =>
         {
             await LaunchctlAsync(session, "bootout", entry.FilePath!, cancellationToken).ConfigureAwait(false);
             session.RemoveFile(entry.FilePath!, entry.Location, options);
@@ -324,8 +330,8 @@ public static partial class StartupService
 
     private static Task<ChangeResult> DeleteLaunchAgentAsync(StartupEntry entry, BackupPlan? plan, CancellationToken cancellationToken)
     {
-        var options = LaunchAgentOptions(entry, "delete", WithBackup("Gelöscht – der LaunchAgent liegt in der Sicherung."));
-        return RunAsync(entry, "gelöscht", plan, async session =>
+        var options = LaunchAgentOptions(entry, "delete", WithBackup(T("Gelöscht – der LaunchAgent liegt in der Sicherung.", "Deleted – the LaunchAgent is in the backup.")));
+        return RunAsync(entry, T("gelöscht", "deleted"), plan, async session =>
         {
             await LaunchctlAsync(session, "bootout", entry.FilePath!, cancellationToken).ConfigureAwait(false);
             session.RemoveFile(entry.FilePath!, entry.Location, options);
@@ -353,21 +359,21 @@ public static partial class StartupService
 
         var keep = disable || AccessGuard.EffectiveBackupMode != BackupMode.None;
         var path = entry.ProgramPath ?? entry.Command;
-        return RunAsync(entry, disable ? "deaktiviert" : "gelöscht", plan, async session =>
+        return RunAsync(entry, disable ? T("deaktiviert", "disabled") : T("gelöscht", "deleted"), plan, async session =>
         {
-            var location = $"Anmeldeobjekt „{entry.Name}“ ({path})";
+            var location = F("Anmeldeobjekt „{0}“ ({1})", "Login item “{0}” ({1})", entry.Name, path);
             if (Machine.Commands.Find("osascript") is null)
             {
-                session.Skip(location, "osascript ist auf diesem Mac nicht vorhanden.", new ItemOptions { CleanerId = LoginItemCleanerId, Kind = RunItemKind.StartupEntry });
+                session.Skip(location, T("osascript ist auf diesem Mac nicht vorhanden.", "osascript is not available on this Mac."), new ItemOptions { CleanerId = LoginItemCleanerId, Kind = RunItemKind.StartupEntry });
                 return;
             }
 
             var result = await Machine.Commands.RunAsync("osascript", ["-e", DeleteLoginItemScript(entry.ValueName)], cancellationToken: cancellationToken).ConfigureAwait(false);
             var done = result.Succeeded;
-            var message = !done ? $"Fehlgeschlagen: {SystemEventsProblem(result)}"
-                : disable ? "Deaktiviert – das Anmeldeobjekt ist im Journal, „Aktivieren“ legt es wieder an."
-                : keep ? "Gelöscht – „Rückgängig machen“ im Verlauf legt es wieder an."
-                : "Ohne Sicherung entfernt (Einstellung „Nichts sichern“).";
+            var message = !done ? F("Fehlgeschlagen: {0}", "Failed: {0}", SystemEventsProblem(result))
+                : disable ? T("Deaktiviert – das Anmeldeobjekt ist im Journal, „Aktivieren“ legt es wieder an.", "Disabled – the login item is in the journal, “Enable” adds it again.")
+                : keep ? T("Gelöscht – „Rückgängig machen“ im Verlauf legt es wieder an.", "Deleted – “Undo” in History adds it again.")
+                : T("Ohne Sicherung entfernt (Einstellung „Nichts sichern“).", "Removed without a backup (setting “Back up nothing”).");
             session.Record(new RunItem
             {
                 Kind = RunItemKind.StartupEntry,
@@ -388,24 +394,26 @@ public static partial class StartupService
     {
         if (entry is not { BackupRunId: { } runId, BackupItemId: { } itemId })
         {
-            throw new BusinessException($"„{entry.Name}“ liegt in keiner Sicherung.");
+            throw new BusinessException(F("„{0}“ liegt in keiner Sicherung.", "“{0}” is in no backup.", entry.Name));
         }
 
         var revert = RevertService.RevertItems(runId, [itemId]);
-        var item = revert.Items.FirstOrDefault(candidate => candidate.Id == itemId) ?? throw new BusinessException($"„{entry.Name}“ ließ sich nicht zurückholen.");
+        var item = revert.Items.FirstOrDefault(candidate => candidate.Id == itemId)
+                   ?? throw new BusinessException(F("„{0}“ ließ sich nicht zurückholen.", "“{0}” could not be brought back.", entry.Name));
         if (item.Outcome == RunItemOutcome.Restored && entry.Source == StartupSource.LaunchAgent && Machine.Commands.Find("launchctl") is not null)
         {
             var result = await Machine.Commands.RunAsync("launchctl", ["bootstrap", $"gui/{UserId}", item.Location], cancellationToken: cancellationToken).ConfigureAwait(false);
             item = item with
             {
                 Message = result.Succeeded
-                    ? "Aktiviert – der LaunchAgent ist zurück und geladen."
-                    : $"Aktiviert – der LaunchAgent ist zurück und startet bei der nächsten Anmeldung (launchctl: {result.Message}).",
+                    ? T("Aktiviert – der LaunchAgent ist zurück und geladen.", "Enabled – the LaunchAgent is back and loaded.")
+                    : F("Aktiviert – der LaunchAgent ist zurück und startet bei der nächsten Anmeldung (launchctl: {0}).",
+                        "Enabled – the LaunchAgent is back and starts at the next sign-in (launchctl: {0}).", result.Message),
             };
         }
         else if (item.Outcome == RunItemOutcome.Restored)
         {
-            item = item with { Message = "Aktiviert – das Anmeldeobjekt ist wieder angelegt." };
+            item = item with { Message = T("Aktiviert – das Anmeldeobjekt ist wieder angelegt.", "Enabled – the login item is added again.") };
         }
 
         return new ChangeResult(revert.Run, [item]);
@@ -442,21 +450,21 @@ public static partial class StartupService
     {
         if (ItemDataOf(item) is not { Entry: "loginItem" } data)
         {
-            return "Dafür gibt es keine Sicherung.";
+            return T("Dafür gibt es keine Sicherung.", "There is no backup of it.");
         }
 
         if (!Machine.IsMacOS)
         {
-            return "Anmeldeobjekte gibt es nur unter macOS.";
+            return T("Anmeldeobjekte gibt es nur unter macOS.", "Login items exist only on macOS.");
         }
 
         if (Machine.Commands.Find("osascript") is null)
         {
-            return "osascript ist auf diesem Mac nicht vorhanden.";
+            return T("osascript ist auf diesem Mac nicht vorhanden.", "osascript is not available on this Mac.");
         }
 
         var result = Machine.Commands.RunAsync("osascript", ["-e", AddLoginItemScript(data.Path, data.Hidden)]).GetAwaiter().GetResult();
-        return result.Succeeded ? null : $"Das Anmeldeobjekt ließ sich nicht wieder anlegen: {SystemEventsProblem(result)}";
+        return result.Succeeded ? null : F("Das Anmeldeobjekt ließ sich nicht wieder anlegen: {0}", "The login item could not be added again: {0}", SystemEventsProblem(result));
     }
 
     /// <summary>The maker of a bundle id or label ("com.spotify.webhelper" → "Spotify", "com.apple.…" → "Apple"); "" when it is none.</summary>

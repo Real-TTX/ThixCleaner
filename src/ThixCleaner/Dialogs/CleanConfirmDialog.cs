@@ -99,15 +99,15 @@ public sealed class CleanConfirmSheet : Grid
         var settings = SettingsService.Get();
         var (cookies, entries) = Texts.RowsOf(preview.Cleaned);
         var what = Texts.WhatOf(preview.Files, cookies, entries);
-        var areas = Texts.Count(preview.Cleaned.Count, "Bereich", "Bereichen");
+        var areas = Texts.Count(preview.Cleaned.Count, T("Bereich", "area"), T("Bereichen", "areas"));
         var title = new TextBlock
         {
-            Text = preview.Bytes > 0 ? $"{Ui.FormatSize(preview.Bytes)} bereinigen?" : "Jetzt bereinigen?",
+            Text = preview.Bytes > 0 ? F("{0} bereinigen?", "Clean {0}?", Ui.FormatSize(preview.Bytes)) : T("Jetzt bereinigen?", "Clean now?"),
             FontSize = MatTokens.Type.FsXl,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap,
         };
-        var subtitle = new TextBlock { Text = what.Length > 0 ? $"{what} – aus {areas}." : $"Aus {areas}.", Margin = new Thickness(0, 4, 0, 18) }.Themed("MatText.Muted");
+        var subtitle = new TextBlock { Text = what.Length > 0 ? F("{0} – aus {1}.", "{0} – from {1}.", what, areas) : F("Aus {0}.", "From {0}.", areas), Margin = new Thickness(0, 4, 0, 18) }.Themed("MatText.Muted");
         var lines = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 0, 22) };
         // the green "restore" only when something really goes into the backup; when nothing does, the line itself says "endgültig"
         var backsUp = Texts.BacksUp(preview);
@@ -115,13 +115,13 @@ public sealed class CleanConfirmSheet : Grid
         lines.Children.Add(BackupLine);
         if (preview.Final.Count > 0 && backsUp)
         {
-            lines.Children.Add(Line("alert", "Mat.DangerText", $"Endgültig – lässt sich nicht zurückholen: {Texts.NamesOf(preview.Final)}."));
+            lines.Children.Add(Line("alert", "Mat.DangerText", F("Endgültig – lässt sich nicht zurückholen: {0}.", "Permanent – cannot be brought back: {0}.", Texts.NamesOf(preview.Final))));
         }
 
         if (preview.NeedsAdmin.Count > 0)
         {
             var system = Core.Machines.Machine.IsMacOS ? "macOS" : "Windows";
-            lines.Children.Add(Line("shield", "Mat.InfoText", $"{system} fragt nach Administratorrechten für: {Texts.NamesOf(preview.NeedsAdmin)}."));
+            lines.Children.Add(Line("shield", "Mat.InfoText", F("{0} fragt nach Administratorrechten für: {1}.", "{0} asks for administrator rights for: {1}.", system, Texts.NamesOf(preview.NeedsAdmin))));
         }
 
         var blocked = preview.Skipped.Where(finding => finding.State == FindingState.Blocked).ToList();
@@ -130,14 +130,14 @@ public sealed class CleanConfirmSheet : Grid
             var names = string.Join(", ", group.Select(finding => finding.Cleaner.Name));
             var ask = settings.CloseBrowsers == BrowserCloseMode.Ask;
             lines.Children.Add(Line("pause", "Mat.WarningText", ask
-                ? $"{group.Key} läuft – bitte schließen, sonst wird Folgendes übersprungen: {names}."
-                : $"{group.Key} läuft – übersprungen wird: {names}."));
+                ? F("{0} läuft – bitte schließen, sonst wird Folgendes übersprungen: {1}.", "{0} is running – please close it, otherwise this is skipped: {1}.", group.Key, names)
+                : F("{0} läuft – übersprungen wird: {1}.", "{0} is running – skipped: {1}.", group.Key, names)));
         }
 
         var unreadable = preview.Skipped.Where(finding => finding.State == FindingState.NoAccess).ToList();
         if (unreadable.Count > 0)
         {
-            lines.Children.Add(Line("lock", "Mat.WarningText", $"Wird übersprungen (nicht lesbar): {Texts.NamesOf(unreadable)}."));
+            lines.Children.Add(Line("lock", "Mat.WarningText", F("Wird übersprungen (nicht lesbar): {0}.", "Skipped (unreadable): {0}.", Texts.NamesOf(unreadable))));
         }
 
         var decision = preview.Plan.NeedsDecision;
@@ -150,7 +150,7 @@ public sealed class CleanConfirmSheet : Grid
         ConfirmButton = null;
         if (!decision)
         {
-            ConfirmButton = PageLayout.Primary("broom", "Reinigen");
+            ConfirmButton = PageLayout.Primary("broom", T("Reinigen", "Clean"));
             ConfirmButton.IsDefault = true;
             ConfirmButton.Click += (_, _) => Decide(CleanDecision.Clean);
             ConfirmButton.IsEnabled = preview.Cleaned.Count > 0;
@@ -166,12 +166,12 @@ public sealed class CleanConfirmSheet : Grid
         RecheckButton = null;
         if (blocked.Count > 0 && settings.CloseBrowsers == BrowserCloseMode.Ask)
         {
-            RecheckButton = PageLayout.Button("refresh", "Erneut prüfen");
+            RecheckButton = PageLayout.Button("refresh", T("Erneut prüfen", "Check again"));
             RecheckButton.Click += (_, _) => Build(_preview());
             actions.Children.Add(RecheckButton);
         }
 
-        CancelButton = new Button { Content = new IconLabel { Icon = "x", Text = "Abbrechen" }, IsCancel = true };
+        CancelButton = new Button { Content = new IconLabel { Icon = "x", Text = T("Abbrechen", "Cancel") }, IsCancel = true };
         CancelButton.Click += (_, _) => Decide(CleanDecision.Cancel);
         actions.Children.Add(CancelButton);
         _card.Child = new StackPanel { Children = { title, subtitle, lines, actions } };

@@ -14,9 +14,13 @@ public class BusinessException(string message, string? field = null) : Exception
 /// "--clean" of a task): runs and reverts are one at a time (<see cref="Business.BackupService.BeginRun"/>, <see cref="Business.BackupService.BeginRevert"/>).
 /// Nothing was changed; the same action can simply be tried again later (the schedule waits for its next look, "--clean" ends with its own exit code).
 /// </summary>
-public sealed class RunBusyException() : BusinessException(Text)
+public sealed class RunBusyException() : BusinessException(Localized)
 {
-    /// <summary>The words of every caller (the pages, the tray, the notification, the command line).</summary>
+    /// <summary>The German words (a constant: a constant of a caller and the tests take it); <see cref="Localized"/> is what a person reads.</summary>
     public const string Text = "Ein anderer Lauf oder ein Rückgängigmachen ist gerade im Gange (im Fenster, nach Zeitplan oder über die Befehlszeile) – " +
                                "bitte warte, bis das fertig ist, und versuche es dann noch einmal.";
+
+    /// <summary>The words of every caller (the pages, the tray, the notification, the command line) in the language in force.</summary>
+    public static string Localized => T(Text, "Another run or undo is in progress right now (in the window, on a schedule or from the command line) – " +
+                                              "please wait until it’s done, then try again.");
 }

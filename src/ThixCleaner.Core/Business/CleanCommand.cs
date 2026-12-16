@@ -50,7 +50,7 @@ public static class CleanCommand
         }
         catch (OperationCanceledException)
         {
-            output.WriteLine("Abgebrochen.");
+            output.WriteLine(T("Abgebrochen.", "Cancelled."));
             return 3;
         }
         catch (Exception exception)
@@ -92,8 +92,9 @@ public static class CleanCommand
         var logFile = ProblemReports.WriteCommandLineError(exception, $"{string.Join(' ', args)} – Exit-Code {ErrorExitCode}");
         try
         {
-            error.WriteLine($"Unerwarteter Fehler: {exception.GetType().Name}: {exception.Message.Trim()}");
-            error.WriteLine(logFile is null ? "Der Fehler steht im Protokoll von ThixCleaner." : $"Die Einzelheiten stehen in {logFile}.");
+            error.WriteLine(F("Unerwarteter Fehler: {0}: {1}", "Unexpected error: {0}: {1}", exception.GetType().Name, exception.Message.Trim()));
+            error.WriteLine(logFile is null ? T("Der Fehler steht im Protokoll von ThixCleaner.", "The error is in the log of ThixCleaner.")
+                : F("Die Einzelheiten stehen in {0}.", "The details are in {0}.", logFile));
             error.Flush();
         }
         catch (Exception writing) when (writing is IOException or ObjectDisposedException)
@@ -142,11 +143,12 @@ public static class CleanCommand
             : ProfileService.List().FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.CurrentCultureIgnoreCase));
         if (profile is null)
         {
-            output.WriteLine($"Das Profil „{name}“ gibt es nicht. Vorhanden: {string.Join(", ", ProfileService.List().Select(candidate => $"„{candidate.Name}“"))}.");
+            output.WriteLine(F("Das Profil „{0}“ gibt es nicht. Vorhanden: {1}.", "The profile “{0}” does not exist. Available: {1}.", name,
+                string.Join(", ", ProfileService.List().Select(candidate => F("„{0}“", "“{0}”", candidate.Name)))));
             return 2;
         }
 
-        output.WriteLine($"ThixCleaner reinigt {Machine.ComputerName} mit dem Profil „{profile.Name}“ …");
+        output.WriteLine(F("ThixCleaner reinigt {0} mit dem Profil „{1}“ …", "ThixCleaner is cleaning {0} with the profile “{1}” …", Machine.ComputerName, profile.Name));
         CleanResult result;
         try
         {
@@ -156,7 +158,7 @@ public static class CleanCommand
             if (BackupService.IsAnyRunActive())
             {
                 // one run or revert at a time: the window, the tray or another "--clean" is at work now – no analysis for nothing
-                output.WriteLine(RunBusyException.Text);
+                output.WriteLine(RunBusyException.Localized);
                 return BusyExitCode;
             }
 
@@ -172,7 +174,7 @@ public static class CleanCommand
         {
             // the profile was found: what fails now is an error of the clean (1), not of the arguments (2)
             Log.Error("The clean of the command line failed", exception);
-            output.WriteLine($"Fehler: {exception.Message}");
+            output.WriteLine(F("Fehler: {0}", "Error: {0}", exception.Message));
             return 1;
         }
 
@@ -180,12 +182,14 @@ public static class CleanCommand
         output.WriteLine(run.Summary);
         if (run.HasBackup && run.BackupExpiresAt is { } expiry)
         {
-            output.WriteLine($"{GermanText.Size(run.BackedUpBytes)} liegen bis {GermanText.Date(expiry)} in der Sicherung – rückgängig machen im Verlauf.");
+            output.WriteLine(F("{0} liegen bis {1} in der Sicherung – rückgängig machen im Verlauf.", "{0} stay in the backup until {1} – undo in History.",
+                GermanText.Size(run.BackedUpBytes), GermanText.Date(expiry)));
         }
 
-        foreach (var item in result.Items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed && item.Message != "Nichts zu entfernen."))
+        // a stored message in either language (RunSession.IsNothingToRemove)
+        foreach (var item in result.Items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed && !RunSession.IsNothingToRemove(item.Message)))
         {
-            output.WriteLine($"  {(item.Outcome == RunItemOutcome.Failed ? "Fehlgeschlagen" : "Übersprungen")}: {item.Location} – {item.Message}");
+            output.WriteLine($"  {(item.Outcome == RunItemOutcome.Failed ? T("Fehlgeschlagen", "Failed") : T("Übersprungen", "Skipped"))}: {item.Location} – {item.Message}");
         }
 
         return run.Outcome switch
@@ -199,15 +203,15 @@ public static class CleanCommand
     private static int HealthCheck(TextWriter output, CancellationToken cancellationToken)
     {
         var report = HealthCheckService.Check(cancellationToken: cancellationToken);
-        output.WriteLine($"Zustandsprüfung von {Machine.ComputerName} ({GermanText.Stamp(report.CheckedAt)}):");
+        output.WriteLine(F("Zustandsprüfung von {0} ({1}):", "Health check of {0} ({1}):", Machine.ComputerName, GermanText.Stamp(report.CheckedAt)));
         foreach (var section in report.Sections)
         {
             var title = section.Area switch
             {
-                HealthArea.Privacy => "Datenschutz",
-                HealthArea.Space => "Speicherplatz",
-                HealthArea.Speed => "Geschwindigkeit",
-                _ => "Sicherheit",
+                HealthArea.Privacy => T("Datenschutz", "Privacy"),
+                HealthArea.Space => T("Speicherplatz", "Disk space"),
+                HealthArea.Speed => T("Geschwindigkeit", "Speed"),
+                _ => T("Sicherheit", "Security"),
             };
             output.WriteLine($"  {title}: {section.Headline}{(section.Detail.Length > 0 ? " – " + section.Detail : "")}");
             foreach (var line in section.Lines)
@@ -216,7 +220,8 @@ public static class CleanCommand
             }
         }
 
-        output.WriteLine($"„Alles bereinigen“ (Profil „{report.ProfileName}“, nur Sicheres): {GermanText.Size(report.SafePart.TotalBytes)} – ThixCleaner {CleanArgument}");
+        output.WriteLine(F("„Alles bereinigen“ (Profil „{0}“, nur Sicheres): {1} – ThixCleaner {2}", "“Clean all” (profile “{0}”, only what is safe): {1} – ThixCleaner {2}",
+            report.ProfileName, GermanText.Size(report.SafePart.TotalBytes), CleanArgument));
         return 0;
     }
 

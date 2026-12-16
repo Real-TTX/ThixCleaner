@@ -31,7 +31,9 @@ public sealed class CleanResultView : Border
         }.Use(MatIcon.ForegroundProperty, failed > 0 || cancelled ? "Mat.WarningText" : "Mat.SuccessText");
         Headline = new TextBlock
         {
-            Text = cancelled ? "Abgebrochen" : run.RemovedBytes > 0 ? $"{Ui.FormatSize(run.RemovedBytes)} bereinigt" : items.Any(item => item.Outcome == RunItemOutcome.Removed) ? "Bereinigt" : "Nichts entfernt",
+            Text = cancelled ? T("Abgebrochen", "Cancelled")
+                : run.RemovedBytes > 0 ? F("{0} bereinigt", "{0} cleaned", Ui.FormatSize(run.RemovedBytes))
+                : items.Any(item => item.Outcome == RunItemOutcome.Removed) ? T("Bereinigt", "Cleaned") : T("Nichts entfernt", "Nothing removed"),
             FontSize = 26,
             FontWeight = FontWeight.SemiBold,
         };
@@ -41,16 +43,17 @@ public sealed class CleanResultView : Border
         DockPanel.SetDock(mark, Dock.Left);
 
         var removed = items.Count(item => item.Outcome == RunItemOutcome.Removed);
-        var skipped = items.Where(item => item.Outcome == RunItemOutcome.Skipped && item.Message != "Nichts zu entfernen.").ToList();
+        // the message is stored with the run item, in the language of the program that wrote it: both are recognised
+        var skipped = items.Where(item => item.Outcome == RunItemOutcome.Skipped && !Core.Business.RunSession.IsNothingToRemove(item.Message)).ToList();
         var facts = new MatFacts
         {
             Facts =
             [
-                new MatFact("Entfernt", Texts.Count(removed, "Element", "Elemente")),
-                new MatFact("Übersprungen", skipped.Count == 0 ? "nichts" : Texts.Count(skipped.Count, "Element", "Elemente")),
-                new MatFact("Fehlgeschlagen", failed == 0 ? "nichts" : Texts.Count(failed, "Element", "Elemente")),
-                new MatFact("Profil", run.ProfileName.Length > 0 ? run.ProfileName : "Eigene Auswahl"),
-                new MatFact("Gestartet", $"{Ui.FormatDateTime(run.StartedAt)} · {Texts.Of(run.Trigger)}"),
+                new MatFact(T("Entfernt", "Removed"), Texts.Count(removed, T("Element", "item"), T("Elemente", "items"))),
+                new MatFact(T("Übersprungen", "Skipped"), skipped.Count == 0 ? T("nichts", "none") : Texts.Count(skipped.Count, T("Element", "item"), T("Elemente", "items"))),
+                new MatFact(T("Fehlgeschlagen", "Failed"), failed == 0 ? T("nichts", "none") : Texts.Count(failed, T("Element", "item"), T("Elemente", "items"))),
+                new MatFact(T("Profil", "Profile"), run.ProfileName.Length > 0 ? run.ProfileName : T("Eigene Auswahl", "Custom selection")),
+                new MatFact(T("Gestartet", "Started"), $"{Ui.FormatDateTime(run.StartedAt)} · {Texts.Of(run.Trigger)}"),
             ],
             Margin = new Thickness(52, 20, 0, 0),
             LabelWidth = 150,
@@ -60,7 +63,7 @@ public sealed class CleanResultView : Border
         var problems = items.Where(item => item.Outcome == RunItemOutcome.Failed).Concat(skipped).Take(6).ToList();
         if (problems.Count > 0)
         {
-            body.Children.Add(new TextBlock { Text = "Nicht bereinigt", FontWeight = FontWeight.SemiBold, Margin = new Thickness(52, 22, 0, 8) });
+            body.Children.Add(new TextBlock { Text = T("Nicht bereinigt", "Not cleaned"), FontWeight = FontWeight.SemiBold, Margin = new Thickness(52, 22, 0, 8) });
             var list = new StackPanel { Spacing = 8, Margin = new Thickness(52, 0, 0, 0) };
             foreach (var item in problems)
             {
@@ -74,7 +77,7 @@ public sealed class CleanResultView : Border
             var more = failed + skipped.Count - problems.Count;
             if (more > 0)
             {
-                list.Children.Add(new TextBlock { Text = $"… und {Texts.Count(more, "weiteres", "weitere")} – alle im Verlauf." }.Themed("MatText.Muted"));
+                list.Children.Add(new TextBlock { Text = F("… und {0} – alle im Verlauf.", "… and {0} – all in History.", Texts.Count(more, T("weiteres", "more"), T("weitere", "more"))) }.Themed("MatText.Muted"));
             }
 
             body.Children.Add(list);
@@ -137,7 +140,7 @@ public sealed class CleanProgressView : Border
         _bar.IsIndeterminate = progress.Total == 0;
         _bar.Value = progress.Total == 0 ? 0 : (double)progress.Done / progress.Total;
         _place.Text = progress.Cleaner.Length > 0 ? $"{progress.Cleaner} · {progress.Location}" : "";
-        _found.Text = progress.Files > 0 ? $"{Texts.Count(progress.Files, "Datei", "Dateien")} · {Ui.FormatSize(progress.Bytes)} gefunden" : "";
+        _found.Text = progress.Files > 0 ? F("{0} · {1} gefunden", "{0} · {1} found", Texts.Count(progress.Files, T("Datei", "file"), T("Dateien", "files")), Ui.FormatSize(progress.Bytes)) : "";
     }
 
     /// <summary>The clean: the place and what went so far.</summary>
@@ -145,6 +148,6 @@ public sealed class CleanProgressView : Border
     {
         _bar.IsIndeterminate = true;
         _place.Text = progress.Location;
-        _found.Text = progress.Files > 0 ? $"{Texts.Count(progress.Files, "Datei", "Dateien")} · {Ui.FormatSize(progress.Bytes)}" : "";
+        _found.Text = progress.Files > 0 ? $"{Texts.Count(progress.Files, T("Datei", "file"), T("Dateien", "files"))} · {Ui.FormatSize(progress.Bytes)}" : "";
     }
 }

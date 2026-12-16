@@ -63,7 +63,8 @@ public static class AutostartService
         AccessPolicy.EnsureConfigurationEditable();
         if (OperatingSystem.IsMacOS() && MacAppBundle.BundleOf(executablePath) is { } bundle && !MacAppBundle.IsInstalledLocation(bundle))
         {
-            throw new BusinessException("Zieh ThixCleaner zuerst in „Programme“ – vom Disk-Image aus startet es nicht bei der Anmeldung.");
+            throw new BusinessException(T("Zieh ThixCleaner zuerst in „Programme“ – vom Disk-Image aus startet es nicht bei der Anmeldung.",
+                "Drag ThixCleaner into “Applications” first – from the disk image, it does not start at sign-in."));
         }
 
         WriteEntry(executablePath);

@@ -20,20 +20,24 @@ namespace ThixCleaner.Pages;
 /// </summary>
 public sealed class RegistryPage : UserControl, IPage
 {
-    public const string Heading = "Registry";
+    public static string Heading => T("Registry", "Registry");
 
-    public const string Intro = "Verwaiste Einträge finden und beheben: fehlende DLLs, ungültige Programmpfade, alte Deinstallations- und Autostart-Einträge, " +
-                                "ungenutzte Dateiendungen und defekte Verknüpfungen. Bevor etwas geändert wird, kommt es – wie unter „Reinigung & Sicherung“ " +
-                                "eingestellt – in die Sicherung (Schnappschuss und registry.reg); im Verlauf lässt sich das rückgängig machen, solange " +
-                                "die Sicherung da ist.";
+    public static string Intro => T("Verwaiste Einträge finden und beheben: fehlende DLLs, ungültige Programmpfade, alte Deinstallations- und Autostart-Einträge, " +
+                                    "ungenutzte Dateiendungen und defekte Verknüpfungen. Bevor etwas geändert wird, kommt es – wie unter „Reinigung & Sicherung“ " +
+                                    "eingestellt – in die Sicherung (Schnappschuss und registry.reg); im Verlauf lässt sich das rückgängig machen, solange " +
+                                    "die Sicherung da ist.",
+        "Find and fix orphaned entries: missing DLLs, invalid program paths, old uninstall and startup entries, unused file extensions and broken " +
+        "shortcuts. Before anything is changed, it goes into the backup (snapshot and registry.reg), as set under “Cleaning & backup”; in History " +
+        "you can undo it as long as the backup is there.");
 
-    public const string EmptyText = "Noch keine Prüfung. „Nach Problemen suchen“ liest die Registry und die Verknüpfungen – geändert wird dabei nichts.";
+    public static string EmptyText => T("Noch keine Prüfung. „Nach Problemen suchen“ liest die Registry und die Verknüpfungen – geändert wird dabei nichts.",
+        "No check yet. “Search for problems” reads the registry and the shortcuts – nothing is changed.");
 
-    public const string NothingFoundText = "Keine Probleme gefunden – die Registry ist in Ordnung.";
+    public static string NothingFoundText => T("Keine Probleme gefunden – die Registry ist in Ordnung.", "No problems found – the registry is fine.");
 
-    private static readonly string[] RiskFilters = ["Jedes Risiko", "Nur sichere", "Nur Vorsicht"];
+    private static string[] RiskFilters => [T("Jedes Risiko", "Any risk"), T("Nur sichere", "Safe only"), T("Nur Vorsicht", "Caution only")];
 
-    private static readonly string[] Sorts = ["Name A–Z", "Ort A–Z", "Vorsicht zuerst"];
+    private static string[] Sorts => [T("Name A–Z", "Name A–Z"), T("Ort A–Z", "Location A–Z"), T("Vorsicht zuerst", "Caution first")];
 
     private readonly ListToolbar _toolbar;
     private readonly ComboBox _riskFilter = new() { MinWidth = 150, ItemsSource = RiskFilters, SelectedIndex = 0 };
@@ -48,13 +52,13 @@ public sealed class RegistryPage : UserControl, IPage
     private readonly Dictionary<string, CheckBox> _checks = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _chosen = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _known = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Button _scan = PageLayout.Primary("search", "Nach Problemen suchen");
-    private readonly Button _cancel = PageLayout.Button("x", "Abbrechen");
-    private readonly Button _fix = PageLayout.Primary("wrench", "Ausgewählte beheben");
-    private readonly Button _selectAll = PageLayout.Button("check-square", "Alle auswählen");
-    private readonly Button _selectNone = PageLayout.Button("minus", "Keine auswählen");
-    private readonly Button _rescan = PageLayout.Button("refresh", "Erneut suchen");
-    private readonly Button _confirm = PageLayout.Primary("wrench", "Jetzt beheben");
+    private readonly Button _scan = PageLayout.Primary("search", T("Nach Problemen suchen", "Search for problems"));
+    private readonly Button _cancel = PageLayout.Button("x", T("Abbrechen", "Cancel"));
+    private readonly Button _fix = PageLayout.Primary("wrench", T("Ausgewählte beheben", "Fix selected"));
+    private readonly Button _selectAll = PageLayout.Button("check-square", T("Alle auswählen", "Select all"));
+    private readonly Button _selectNone = PageLayout.Button("minus", T("Keine auswählen", "Select none"));
+    private readonly Button _rescan = PageLayout.Button("refresh", T("Erneut suchen", "Search again"));
+    private readonly Button _confirm = PageLayout.Primary("wrench", T("Jetzt beheben", "Fix now"));
     private readonly Button _withoutBackup = ReviewSteps.WithoutBackupButton();
     private readonly Button _back = PageLayout.Back();
     private readonly Button _undo = ReviewSteps.UndoButton();
@@ -69,9 +73,9 @@ public sealed class RegistryPage : UserControl, IPage
     public RegistryPage()
     {
         this.Use(BackgroundProperty, "Mat.Surface");
-        _toolbar = new ListToolbar("Name, Ort oder Grund suchen", ["Alle Bereiche", .. RegistryScanService.Types.Select(Texts.PluralOf)], Sorts);
-        AutomationProperties.SetName(_riskFilter, "Risiko");
-        ToolTip.SetTip(_riskFilter, "Risiko");
+        _toolbar = new ListToolbar(T("Name, Ort oder Grund suchen", "Search name, location or reason"), [T("Alle Bereiche", "All areas"), .. RegistryScanService.Types.Select(Texts.PluralOf)], Sorts);
+        AutomationProperties.SetName(_riskFilter, T("Risiko", "Risk"));
+        ToolTip.SetTip(_riskFilter, T("Risiko", "Risk"));
         _toolbar.AddExtra(_riskFilter);
         // the two filters side by side, the sort after them
         _toolbar.Children.Remove(_riskFilter);
@@ -82,14 +86,14 @@ public sealed class RegistryPage : UserControl, IPage
         _table = new DataTable(
         [
             new TableColumn("", new GridLength(34), item => CheckOf((RegistryIssue)item)),
-            new TableColumn("Problem", new GridLength(2.2, GridUnitType.Star), item => ProblemCell((RegistryIssue)item)),
-            new TableColumn("Ort", new GridLength(3, GridUnitType.Star), item => PlaceCell((RegistryIssue)item)),
-            new TableColumn("Risiko", new GridLength(110), item => RiskCell((RegistryIssue)item)),
-            new TableColumn("Rechte", new GridLength(130), item => RightsCell((RegistryIssue)item)),
-        ], "Probleme der Registry")
+            new TableColumn(T("Problem", "Problem"), new GridLength(2.2, GridUnitType.Star), item => ProblemCell((RegistryIssue)item)),
+            new TableColumn(T("Ort", "Location"), new GridLength(3, GridUnitType.Star), item => PlaceCell((RegistryIssue)item)),
+            new TableColumn(T("Risiko", "Risk"), new GridLength(110), item => RiskCell((RegistryIssue)item)),
+            new TableColumn(T("Rechte", "Rights"), new GridLength(130), item => RightsCell((RegistryIssue)item)),
+        ], T("Probleme der Registry", "Registry problems"))
         {
             KeyOf = item => item is RegistryIssue issue ? issue.Id : item,
-            EmptyText = "Nichts passt zur Suche oder zum Filter.",
+            EmptyText = T("Nichts passt zur Suche oder zum Filter.", "Nothing matches the search or the filter."),
         };
         _table.RowActivated += (_, item) =>
         {
@@ -203,30 +207,35 @@ public sealed class RegistryPage : UserControl, IPage
         var chosen = ChosenIssues();
         if (chosen.Count == 0)
         {
-            _message.Show("Bitte zuerst die Probleme auswählen, die behoben werden sollen.", InfoSeverity.Info);
+            _message.Show(T("Bitte zuerst die Probleme auswählen, die behoben werden sollen.", "First select the problems you want to fix."), InfoSeverity.Info);
             return;
         }
 
         _plan = RegistryFixService.Plan(chosen);
         var facts = chosen.GroupBy(issue => issue.Type).OrderBy(group => group.Key)
-            .Select(group => new MatFact(Texts.PluralOf(group.Key), Texts.Count(group.Count(), "Eintrag", "Einträge")));
+            .Select(group => new MatFact(Texts.PluralOf(group.Key), Texts.Count(group.Count(), T("Eintrag", "entry"), T("Einträge", "entries"))));
         var notes = new List<Control> { BackupNote(_plan) };
         var elevated = RegistryFixService.NeedingElevation(chosen);
         if (elevated > 0)
         {
-            notes.Add(ReviewSteps.Note("lock", "Mat.AccentText", "Administratorrechte",
-                $"{Texts.Count(elevated, "Eintrag liegt", "Einträge liegen")} in HKEY_LOCAL_MACHINE oder im Startmenü aller Benutzer – Windows fragt gleich einmal nach."));
+            notes.Add(ReviewSteps.Note("lock", "Mat.AccentText", T("Administratorrechte", "Administrator rights"),
+                F("{0} in HKEY_LOCAL_MACHINE oder im Startmenü aller Benutzer – Windows fragt gleich einmal nach.",
+                    "{0} in HKEY_LOCAL_MACHINE or in the Start menu of all users – Windows will ask once in a moment.",
+                    Texts.Count(elevated, T("Eintrag liegt", "entry is"), T("Einträge liegen", "entries are")))));
         }
 
         var careful = chosen.Count(issue => issue.Risk == Risk.Caution);
         if (careful > 0)
         {
-            notes.Add(ReviewSteps.Note("alert", "Mat.WarningText", "Vorsicht",
-                $"{Texts.Count(careful, "ausgewählter Eintrag ist", "ausgewählte Einträge sind")} als „Vorsicht“ markiert – nur beheben, wenn das Programm wirklich weg ist."));
+            notes.Add(ReviewSteps.Note("alert", "Mat.WarningText", T("Vorsicht", "Caution"),
+                F("{0} als „Vorsicht“ markiert – nur beheben, wenn das Programm wirklich weg ist.",
+                    "{0} marked “Caution” – fix only if the program is really gone.",
+                    Texts.Count(careful, T("ausgewählter Eintrag ist", "selected entry is"), T("ausgewählte Einträge sind", "selected entries are")))));
         }
 
-        _cardHost.Content = ReviewSteps.Card("wrench", "Mat.AccentText", $"{Texts.Problems(chosen.Count)} beheben",
-            "Diese Einträge werden entfernt. Nichts davon gehört zu einem Programm, das noch da ist.",
+        _cardHost.Content = ReviewSteps.Card("wrench", "Mat.AccentText", F("{0} beheben", "Fix {0}", Texts.Problems(chosen.Count)),
+            T("Diese Einträge werden entfernt. Nichts davon gehört zu einem Programm, das noch da ist.",
+                "These entries will be removed. None of them belongs to a program that is still there."),
             ReviewSteps.Facts(facts), ReviewSteps.Notes([.. notes]));
         Show(Step.Confirm);
     }
@@ -236,8 +245,9 @@ public sealed class RegistryPage : UserControl, IPage
         var until = AppClock.Now.AddDays(SettingsService.Get().BackupRetentionDays);
         if (plan.IsFinal)
         {
-            return ReviewSteps.Note("alert", "Mat.WarningText", "Endgültig",
-                "„Nichts sichern“ ist eingestellt – was jetzt entfernt wird, lässt sich nicht zurückholen.");
+            return ReviewSteps.Note("alert", "Mat.WarningText", T("Endgültig", "Permanent"),
+                T("„Nichts sichern“ ist eingestellt – was jetzt entfernt wird, lässt sich nicht zurückholen.",
+                    "“Back up nothing” is set – whatever is removed now cannot be brought back."));
         }
 
         if (plan.NeedsDecision)
@@ -246,9 +256,11 @@ public sealed class RegistryPage : UserControl, IPage
                 ReviewSteps.OverLimitNote(plan));
         }
 
-        return ReviewSteps.Note("shield", "Mat.SuccessText", "Sicherung",
-            $"Jeder Wert und Schlüssel kommt vorher als Schnappschuss und in registry.reg in die Sicherung, jede Verknüpfung als Datei – bis {Texts.Until(until)} " +
-            "lässt sich alles rückgängig machen.");
+        return ReviewSteps.Note("shield", "Mat.SuccessText", T("Sicherung", "Backup"),
+            F("Jeder Wert und Schlüssel kommt vorher als Schnappschuss und in registry.reg in die Sicherung, jede Verknüpfung als Datei – bis {0} " +
+                "lässt sich alles rückgängig machen.",
+                "Every value and key first goes into the backup as a snapshot and in registry.reg, every shortcut as a file – until {0}, everything can be undone.",
+                Texts.Until(until)));
     }
 
     private async Task ScanAsync()
@@ -261,7 +273,7 @@ public sealed class RegistryPage : UserControl, IPage
         _work = new CancellationTokenSource();
         var token = _work.Token;
         _message.Hide();
-        _progress.Show("registry", "Suche nach Problemen …", "");
+        _progress.Show("registry", T("Suche nach Problemen …", "Searching for problems…"), "");
         Show(Step.Scanning);
         var progress = new Progress<RegistryIssueType>(type => _progress.Step = Texts.PluralOf(type));
         try
@@ -297,7 +309,8 @@ public sealed class RegistryPage : UserControl, IPage
 
         _work = new CancellationTokenSource();
         var plan = _plan;
-        _progress.Show("wrench", $"Behebe {Texts.Problems(chosen.Count)} …", plan is { IsFinal: true } ? "Endgültig – ohne Sicherung." : "Erst in die Sicherung, dann entfernen.");
+        _progress.Show("wrench", F("Behebe {0} …", "Fixing {0}…", Texts.Problems(chosen.Count)),
+            plan is { IsFinal: true } ? T("Endgültig – ohne Sicherung.", "Permanent – without a backup.") : T("Erst in die Sicherung, dann entfernen.", "Into the backup first, then removed."));
         Show(Step.Fixing);
         try
         {
@@ -318,22 +331,24 @@ public sealed class RegistryPage : UserControl, IPage
         var items = HistoryService.Items(run.Id);
         var fixedCount = items.Count(item => item.Outcome == RunItemOutcome.Removed);
         var skipped = items.Where(item => item.Outcome is RunItemOutcome.Skipped or RunItemOutcome.Failed).ToList();
-        var title = fixedCount == 0 ? "Nichts behoben" : $"{Texts.Problems(fixedCount)} behoben";
+        var title = fixedCount == 0 ? T("Nichts behoben", "Nothing fixed") : F("{0} behoben", "{0} fixed", Texts.Problems(fixedCount));
         // by the run's backup state: "Alles" only when all of it is in the backup
         var subtitle = run.BackupState == BackupState.Backed && run.BackupExpiresAt is { } expiry
-            ? $"Alles liegt in der Sicherung bis {Texts.Until(expiry)} – „Rückgängig machen“ stellt jeden Wert, Schlüssel und jede Verknüpfung wieder her."
+            ? F("Alles liegt in der Sicherung bis {0} – „Rückgängig machen“ stellt jeden Wert, Schlüssel und jede Verknüpfung wieder her.",
+                "Everything is in the backup until {0} – “Undo” restores every value, key and shortcut.", Texts.Until(expiry))
             : run.HasBackup ? Texts.BackupSentence(run)
-            : fixedCount > 0 ? "Ohne Sicherung entfernt – das lässt sich nicht rückgängig machen." : "Es wurde nichts geändert.";
+            : fixedCount > 0 ? T("Ohne Sicherung entfernt – das lässt sich nicht rückgängig machen.", "Removed without a backup – this cannot be undone.")
+            : T("Es wurde nichts geändert.", "Nothing was changed.");
         var content = new List<Control>();
         if (skipped.Count > 0)
         {
             var lines = skipped.Take(5).Select(item => ReviewSteps.Note("info", "Mat.TextMuted", ShortPlace(item.Location), item.Message)).ToList();
             if (skipped.Count > 5)
             {
-                lines.Add(new TextBlock { Text = $"… und {skipped.Count - 5} weitere (im Verlauf)." }.Themed("MatText.Muted"));
+                lines.Add(new TextBlock { Text = F("… und {0} weitere (im Verlauf).", "… and {0} more (in History).", skipped.Count - 5) }.Themed("MatText.Muted"));
             }
 
-            content.Add(ReviewSteps.Notes([new TextBlock { Text = $"{Texts.Count(skipped.Count, "Eintrag", "Einträge")} übersprungen", FontWeight = Avalonia.Media.FontWeight.SemiBold }, .. lines]));
+            content.Add(ReviewSteps.Notes([new TextBlock { Text = F("{0} übersprungen", "{0} skipped", Texts.Count(skipped.Count, T("Eintrag", "entry"), T("Einträge", "entries"))), FontWeight = Avalonia.Media.FontWeight.SemiBold }, .. lines]));
         }
 
         _cardHost.Content = ReviewSteps.Card(fixedCount > 0 ? "check-circle" : "info", fixedCount > 0 ? "Mat.SuccessText" : "Mat.TextMuted", title, subtitle, [.. content]);
@@ -349,7 +364,7 @@ public sealed class RegistryPage : UserControl, IPage
         }
 
         _work = new CancellationTokenSource();
-        _progress.Show("restore", "Stelle wieder her …", "Werte, Schlüssel und Verknüpfungen kommen zurück.");
+        _progress.Show("restore", T("Stelle wieder her …", "Restoring…"), T("Werte, Schlüssel und Verknüpfungen kommen zurück.", "Values, keys and shortcuts come back."));
         Show(Step.Fixing);
         try
         {
@@ -358,8 +373,9 @@ public sealed class RegistryPage : UserControl, IPage
             _run = null;
             await ScanAsync();
             _message.Show(result.Failed == 0
-                    ? $"{Texts.Count(result.Restored, "Eintrag", "Einträge")} wiederhergestellt."
-                    : $"{Texts.Count(result.Restored, "Eintrag", "Einträge")} wiederhergestellt, {result.Failed} nicht – die Gründe stehen im Verlauf.",
+                    ? F("{0} wiederhergestellt.", "{0} restored.", Texts.Count(result.Restored, T("Eintrag", "entry"), T("Einträge", "entries")))
+                    : F("{0} wiederhergestellt, {1} nicht – die Gründe stehen im Verlauf.", "{0} restored, {1} not – the reasons are in History.",
+                        Texts.Count(result.Restored, T("Eintrag", "entry"), T("Einträge", "entries")), result.Failed),
                 result.Failed == 0 ? InfoSeverity.Success : InfoSeverity.Warning);
         }
         catch (Exception exception)
@@ -390,8 +406,8 @@ public sealed class RegistryPage : UserControl, IPage
         var rows = new List<object>();
         foreach (var group in shown.GroupBy(issue => issue.Type).OrderBy(group => group.Key))
         {
-            var admin = group.Any(issue => issue.RequiresAdmin) ? " · Administratorrechte" : "";
-            rows.Add(new TableGroup(group.Key.ToString(), Texts.PluralOf(group.Key), $"{Texts.Count(group.Count(), "Eintrag", "Einträge")}{admin}", Texts.IconOf(group.Key)));
+            var admin = group.Any(issue => issue.RequiresAdmin) ? T(" · Administratorrechte", " · administrator rights") : "";
+            rows.Add(new TableGroup(group.Key.ToString(), Texts.PluralOf(group.Key), $"{Texts.Count(group.Count(), T("Eintrag", "entry"), T("Einträge", "entries"))}{admin}", Texts.IconOf(group.Key)));
             rows.AddRange(Sorted(group));
         }
 
@@ -421,7 +437,7 @@ public sealed class RegistryPage : UserControl, IPage
 
     private void UpdateCount()
     {
-        _count.Text = _issues.Count == 0 ? "" : $"{Texts.Problems(_issues.Count)} · {Ui.FormatCount(_chosen.Count)} ausgewählt";
+        _count.Text = _issues.Count == 0 ? "" : F("{0} · {1} ausgewählt", "{0} · {1} selected", Texts.Problems(_issues.Count), Ui.FormatCount(_chosen.Count));
         _fix.IsEnabled = _chosen.Count > 0;
     }
 
@@ -444,7 +460,7 @@ public sealed class RegistryPage : UserControl, IPage
         _confirm.IsVisible = step == Step.Confirm && _plan is { NeedsDecision: false };
         _withoutBackup.IsVisible = step == Step.Confirm && _plan is { NeedsDecision: true } && AccessGuard.CanRemoveWithoutBackup;
         _back.IsVisible = step == Step.Confirm;
-        ((IconLabel)_back.Content!).Text = _plan is { NeedsDecision: true } ? "Abbrechen" : "Zurück";
+        ((IconLabel)_back.Content!).Text = _plan is { NeedsDecision: true } ? T("Abbrechen", "Cancel") : T("Zurück", "Back");
         _undo.IsVisible = step == Step.Done && _run is { HasBackup: true };
         _history.IsVisible = step == Step.Done;
         if (step == Step.Results)
@@ -457,7 +473,7 @@ public sealed class RegistryPage : UserControl, IPage
     {
         if (!Machine.IsWindows)
         {
-            _message.Show("Die Registry gibt es nur unter Windows.", InfoSeverity.Info);
+            _message.Show(T("Die Registry gibt es nur unter Windows.", "The registry exists only on Windows."), InfoSeverity.Info);
             _scan.IsEnabled = false;
             return;
         }
@@ -465,12 +481,13 @@ public sealed class RegistryPage : UserControl, IPage
         _scan.IsEnabled = true;
         if (!AccessGuard.CanFixRegistry)
         {
-            _message.Show("Ein Administrator hat die Registry-Reinigung abgeschaltet (Richtlinie DisableRegistryCleaner) – die Suche zeigt nur, was sie findet.",
+            _message.Show(T("Ein Administrator hat die Registry-Reinigung abgeschaltet (Richtlinie DisableRegistryCleaner) – die Suche zeigt nur, was sie findet.",
+                    "An administrator has turned off the registry cleaner (policy DisableRegistryCleaner) – the search only shows what it finds."),
                 InfoSeverity.Warning);
         }
         else if (AccessGuard.EffectiveBackupMode == BackupMode.None)
         {
-            _message.Show("„Nichts sichern“ ist eingestellt: was hier behoben wird, ist endgültig.", InfoSeverity.Warning);
+            _message.Show(T("„Nichts sichern“ ist eingestellt: was hier behoben wird, ist endgültig.", "“Back up nothing” is set: whatever is fixed here is permanent."), InfoSeverity.Warning);
         }
     }
 
@@ -478,7 +495,7 @@ public sealed class RegistryPage : UserControl, IPage
 
     private CheckBox CheckOf(RegistryIssue issue)
     {
-        var box = ReviewSteps.Check(_chosen.Contains(issue.Id), AccessGuard.CanFixRegistry, $"{issue.Name} auswählen", isChecked =>
+        var box = ReviewSteps.Check(_chosen.Contains(issue.Id), AccessGuard.CanFixRegistry, F("{0} auswählen", "Select {0}", issue.Name), isChecked =>
         {
             if (isChecked)
             {
@@ -524,11 +541,11 @@ public sealed class RegistryPage : UserControl, IPage
     {
         if (!issue.RequiresAdmin)
         {
-            return new TextBlock { Text = "Benutzer" }.Themed("MatText.Muted");
+            return new TextBlock { Text = T("Benutzer", "User") }.Themed("MatText.Muted");
         }
 
-        var label = new IconLabel { Icon = "lock", Text = "Administrator", IconSize = 14, Spacing = 6 };
-        ToolTip.SetTip(label, "Windows fragt beim Beheben nach Administratorrechten.");
+        var label = new IconLabel { Icon = "lock", Text = T("Administrator", "Administrator"), IconSize = 14, Spacing = 6 };
+        ToolTip.SetTip(label, T("Windows fragt beim Beheben nach Administratorrechten.", "Windows asks for administrator rights when fixing."));
         return label;
     }
 

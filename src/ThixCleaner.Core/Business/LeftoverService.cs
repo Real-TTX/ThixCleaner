@@ -190,7 +190,7 @@ public static partial class LeftoverService
         EnsureMacOS();
         if (groups.Sum(group => group.Items.Count) == 0)
         {
-            throw new BusinessException("Bitte zuerst die App-Reste auswählen, die entfernt werden sollen.");
+            throw new BusinessException(T("Bitte zuerst die App-Reste auswählen, die entfernt werden sollen.", "Please select the app leftovers to remove first."));
         }
 
         var installed = FindInstalledApps(cancellationToken);
@@ -201,9 +201,9 @@ public static partial class LeftoverService
             foreach (var group in groups)
             {
                 var options = new ItemOptions { CleanerId = CleanerId };
-                var refusal = !IsBundleId(group.BundleId) ? "Das ist keine Bundle-ID einer App."
-                    : IsProtected(group.BundleId) ? "Daten von Apple und von ThixCleaner werden nie entfernt."
-                    : installed.Covers(group.BundleId) ? $"„{group.Name}“ ist installiert – übersprungen."
+                var refusal = !IsBundleId(group.BundleId) ? T("Das ist keine Bundle-ID einer App.", "This is not the bundle ID of an app.")
+                    : IsProtected(group.BundleId) ? T("Daten von Apple und von ThixCleaner werden nie entfernt.", "Data of Apple and of ThixCleaner is never removed.")
+                    : installed.Covers(group.BundleId) ? F("„{0}“ ist installiert – übersprungen.", "“{0}” is installed – skipped.", group.Name)
                     : null;
                 foreach (var item in group.Items)
                 {
@@ -267,7 +267,7 @@ public static partial class LeftoverService
     {
         if (!Machine.IsMacOS)
         {
-            throw new BusinessException("App-Reste gibt es nur unter macOS.");
+            throw new BusinessException(T("App-Reste gibt es nur unter macOS.", "App leftovers exist only on macOS."));
         }
     }
 
@@ -364,12 +364,12 @@ public static partial class LeftoverService
         var area = FolderOf(item.Area);
         if (area is null || !MachinePath.AreEqual(item.Root, area) || !MachinePath.AreEqual(MachinePath.GetParent(item.Path) ?? "", area))
         {
-            return "Liegt nicht in einem Ordner der App-Reste und wird nicht entfernt.";
+            return T("Liegt nicht in einem Ordner der App-Reste und wird nicht entfernt.", "Is not in a folder of app leftovers and is not removed.");
         }
 
         return IdOf(MachinePath.GetFileName(item.Path), item.Area) is { } id && BelongsTo(id, bundleId)
             ? null
-            : $"Gehört nicht zu „{bundleId}“ und wird nicht entfernt.";
+            : F("Gehört nicht zu „{0}“ und wird nicht entfernt.", "Does not belong to “{0}” and is not removed.", bundleId);
     }
 
     private static bool BelongsTo(string id, string bundleId) =>

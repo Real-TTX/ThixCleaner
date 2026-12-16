@@ -139,7 +139,7 @@ public sealed class SegmentedBar : StackPanel
                 var segment = Segments[index];
                 var fill = _owner.FillOf(index);
                 context.DrawGeometry(fill, null, ChartPaint.BarGeometry(rect, 4, DataEnd.All));
-                var share = $"{Math.Round(100 * segment.Value / total):0} %";
+                var share = F("{0:0} %", "{0:0}%", Math.Round(100 * segment.Value / total));
                 if (Fitting(rect, ChartPaint.LabelOn(fill), $"{segment.Name} {share}", share) is { } label)
                 {
                     context.DrawText(label, new Point(rect.Left + 8, rect.Top + (rect.Height - label.Height) / 2));

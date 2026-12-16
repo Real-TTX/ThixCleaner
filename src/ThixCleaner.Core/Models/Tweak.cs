@@ -330,7 +330,7 @@ public sealed record TweakStep(TweakDefinition Tweak, TweakChange Change, string
     public string Place => Change.Place;
 
     /// <summary>The value name ("(Standard)" for the default value of a key) or the defaults key.</summary>
-    public string Name => Change is PreferenceChange || Change.Name.Length > 0 ? Change.Name : "(Standard)";
+    public string Name => Change is PreferenceChange || Change.Name.Length > 0 ? Change.Name : T("(Standard)", "(Default)");
 }
 
 /// <summary>A tweak a run leaves out, with the reason (managed, not available, a value that cannot be read, already so).</summary>

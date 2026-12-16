@@ -266,7 +266,7 @@ public sealed record HealthSection(HealthArea Area, HealthState State, string He
 
     public IReadOnlyList<string> Lines { get; init; } = [];
 
-    public static HealthSection NotChecked(HealthArea area) => new(area, HealthState.NotChecked, "Nicht geprüft", "");
+    public static HealthSection NotChecked(HealthArea area) => new(area, HealthState.NotChecked, T("Nicht geprüft", "Not checked"), "");
 }
 
 /// <summary>

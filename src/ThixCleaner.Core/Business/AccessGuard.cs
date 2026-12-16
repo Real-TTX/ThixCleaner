@@ -39,7 +39,8 @@ public static class AccessGuard
     {
         if (AccessPolicy.IsBackupRequired)
         {
-            throw new BusinessException("Ohne Sicherung darf nichts entfernt werden – ein Administrator hat die Sicherung vorgeschrieben (Richtlinie RequireBackup).");
+            throw new BusinessException(T("Ohne Sicherung darf nichts entfernt werden – ein Administrator hat die Sicherung vorgeschrieben (Richtlinie RequireBackup).",
+                "Nothing may be removed without a backup – an administrator has made the backup mandatory (policy RequireBackup)."));
         }
     }
 
@@ -48,7 +49,7 @@ public static class AccessGuard
     {
         if (!Machine.IsWindows)
         {
-            throw new BusinessException("Die Registry gibt es nur unter Windows.");
+            throw new BusinessException(T("Die Registry gibt es nur unter Windows.", "The registry exists only on Windows."));
         }
 
         AccessPolicy.EnsureRegistryCleanerAllowed();
@@ -65,7 +66,8 @@ public static class AccessGuard
     {
         if (run.IsRemote)
         {
-            throw new BusinessException($"Dieser Lauf stammt von „{run.DeviceName}“ – er kann nur dort rückgängig gemacht oder gelöscht werden.");
+            throw new BusinessException(F("Dieser Lauf stammt von „{0}“ – er kann nur dort rückgängig gemacht oder gelöscht werden.",
+                "This run comes from “{0}” – it can only be undone or deleted there.", run.DeviceName));
         }
     }
 
@@ -80,10 +82,10 @@ public static class AccessGuard
 
         throw new BusinessException(run.BackupState switch
         {
-            BackupState.Expired => "Die Sicherung dieses Laufs ist abgelaufen.",
-            BackupState.Deleted => "Die Sicherung dieses Laufs wurde gelöscht.",
-            BackupState.Restored => "Dieser Lauf wurde schon rückgängig gemacht.",
-            _ => "Dieser Lauf hat keine Sicherung.",
+            BackupState.Expired => T("Die Sicherung dieses Laufs ist abgelaufen.", "The backup of this run has expired."),
+            BackupState.Deleted => T("Die Sicherung dieses Laufs wurde gelöscht.", "The backup of this run was deleted."),
+            BackupState.Restored => T("Dieser Lauf wurde schon rückgängig gemacht.", "This run has already been undone."),
+            _ => T("Dieser Lauf hat keine Sicherung.", "This run has no backup."),
         });
     }
 }

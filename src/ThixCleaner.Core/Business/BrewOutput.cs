@@ -55,7 +55,7 @@ public static class BrewOutput
                         IsCask = isCask,
                         CanUpdate = !pinned,
                         OnlyAlone = pinned,
-                        Note = pinned ? "Angeheftet (brew pin) – wird nicht aktualisiert." : "",
+                        Note = pinned ? T("Angeheftet (brew pin) – wird nicht aktualisiert.", "Pinned (brew pin) – is not updated.") : "",
                     });
                 }
             }

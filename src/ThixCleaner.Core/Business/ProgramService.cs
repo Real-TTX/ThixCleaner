@@ -128,7 +128,8 @@ public static class ProgramService
 
         if (!current.CanUninstall)
         {
-            throw new BusinessException($"Für „{current.Name}“ gibt es kein Deinstallationsprogramm mehr – „Eintrag entfernen“ räumt den verwaisten Eintrag weg.");
+            throw new BusinessException(F("Für „{0}“ gibt es kein Deinstallationsprogramm mehr – „Eintrag entfernen“ räumt den verwaisten Eintrag weg.",
+                "There is no uninstaller for “{0}” anymore – “Remove entry” clears away the orphaned entry.", current.Name));
         }
 
         return Machine.IsWindows
@@ -142,7 +143,7 @@ public static class ProgramService
         AccessGuard.EnsureUninstallAllowed();
         if (!Machine.IsWindows)
         {
-            throw new BusinessException("Einträge zum Deinstallieren gibt es nur unter Windows.");
+            throw new BusinessException(T("Einträge zum Deinstallieren gibt es nur unter Windows.", "Uninstall entries exist only on Windows."));
         }
 
         var current = await CurrentAsync(program, cancellationToken).ConfigureAwait(false);
@@ -150,10 +151,11 @@ public static class ProgramService
         {
             throw new BusinessException(current.IsProtected
                 ? current.ProtectedReason
-                : $"„{current.Name}“ ist noch installiert – bitte „Deinstallieren“, dann geht der Eintrag mit.");
+                : F("„{0}“ ist noch installiert – bitte „Deinstallieren“, dann geht der Eintrag mit.",
+                    "“{0}” is still installed – please “Uninstall”, then the entry goes with it.", current.Name));
         }
 
-        var message = StartupService.WithBackup("Eintrag entfernt – er liegt in der Sicherung und in registry.reg.");
+        var message = StartupService.WithBackup(T("Eintrag entfernt – er liegt in der Sicherung und in registry.reg.", "Entry removed – it is in the backup and in registry.reg."));
         var options = new ItemOptions { CleanerId = EntryCleanerId, Kind = RunItemKind.Program, Message = message };
         var session = BackupService.BeginRun(new RunStart(RunKind.Programs) { Plan = plan });
         try
@@ -163,7 +165,7 @@ public static class ProgramService
         }
         catch (OperationCanceledException)
         {
-            session.Complete(RunOutcome.Cancelled, $"Programme: Eintrag „{current.Name}“ – abgebrochen");
+            session.Complete(RunOutcome.Cancelled, F("Programme: Eintrag „{0}“ – abgebrochen", "Programs: entry “{0}” – cancelled", current.Name));
             throw;
         }
         catch (Exception exception)
@@ -173,14 +175,16 @@ public static class ProgramService
         }
 
         var done = session.Items.Any(item => item.Outcome == RunItemOutcome.Removed);
-        var run = session.Complete(summary: done ? $"Programme: Eintrag „{current.Name}“ entfernt" : $"Programme: Eintrag „{current.Name}“ nicht entfernt");
+        var run = session.Complete(summary: done
+            ? F("Programme: Eintrag „{0}“ entfernt", "Programs: entry “{0}” removed", current.Name)
+            : F("Programme: Eintrag „{0}“ nicht entfernt", "Programs: entry “{0}” not removed", current.Name));
         return new ChangeResult(run, session.Items);
     }
 
     /// <summary>"Im Ordner zeigen": the folder of the program (Windows: its folder or its uninstaller; macOS: the bundle) – in Explorer / Finder only on this computer.</summary>
     public static string Reveal(InstalledProgram program)
     {
-        var path = RevealPathOf(program) ?? throw new BusinessException($"Zu „{program.Name}“ gibt es keinen Ordner mehr.");
+        var path = RevealPathOf(program) ?? throw new BusinessException(F("Zu „{0}“ gibt es keinen Ordner mehr.", "For “{0}” there is no folder anymore.", program.Name));
         if (Machine.IsThisComputer)
         {
             FileSystemActions.Reveal(path);
@@ -292,8 +296,9 @@ public static class ProgramService
         var self = keyName.Equals("ThixCleaner", StringComparison.OrdinalIgnoreCase) || name.Equals("ThixCleaner", StringComparison.OrdinalIgnoreCase);
         var noRemove = Number("NoRemove") == 1;
         var protectedReason = self
-            ? "ThixCleaner deinstallierst du über die Einstellungen von Windows (Apps › Installierte Apps)."
-            : noRemove ? "Der Hersteller lässt dieses Programm hier nicht deinstallieren (NoRemove)." : "";
+            ? T("ThixCleaner deinstallierst du über die Einstellungen von Windows (Apps › Installierte Apps).",
+                "You uninstall ThixCleaner in the Settings of Windows (Apps › Installed apps).")
+            : noRemove ? T("Der Hersteller lässt dieses Programm hier nicht deinstallieren (NoRemove).", "The vendor does not let this program be uninstalled here (NoRemove).") : "";
         return new InstalledProgram
         {
             Id = key,
@@ -327,11 +332,12 @@ public static class ProgramService
         var command = program.UninstallCommand.Length > 0 ? program.UninstallCommand : program.QuietUninstallCommand;
         var (uninstaller, arguments) = WindowsCommand.Split(WindowsCommand.Expand(command));
         var options = new ItemOptions { CleanerId = UninstallCleanerId, Kind = RunItemKind.Program };
-        var description = $"„{program.Name}“ deinstallieren (Deinstallationsprogramm des Herstellers: {MachinePath.GetFileName(uninstaller)})";
+        var description = F("„{0}“ deinstallieren (Deinstallationsprogramm des Herstellers: {1})", "Uninstall “{0}” (the vendor’s uninstaller: {1})",
+            program.Name, MachinePath.GetFileName(uninstaller));
         var session = BackupService.BeginRun(new RunStart(RunKind.Programs));
         if (Machine.Commands.Find("powershell") is null)
         {
-            session.Skip(description, "PowerShell fehlt – das Deinstallationsprogramm lässt sich nicht starten.", options);
+            session.Skip(description, T("PowerShell fehlt – das Deinstallationsprogramm lässt sich nicht starten.", "PowerShell is missing – the uninstaller cannot be started."), options);
         }
         else
         {
@@ -343,7 +349,7 @@ public static class ProgramService
             }
             catch (OperationCanceledException)
             {
-                session.Complete(RunOutcome.Cancelled, $"Programme: „{program.Name}“ – abgebrochen");
+                session.Complete(RunOutcome.Cancelled, F("Programme: „{0}“ – abgebrochen", "Programs: “{0}” – cancelled", program.Name));
                 throw;
             }
             catch (Exception exception)
@@ -354,21 +360,26 @@ public static class ProgramService
 
             if (result.ExitCode == ICommandRunner.DeclinedExitCode)
             {
-                session.Skip(description, "Administratorrechte abgelehnt – nichts deinstalliert.", options);
+                session.Skip(description, T("Administratorrechte abgelehnt – nichts deinstalliert.", "Administrator rights declined – nothing uninstalled."), options);
             }
             else
             {
                 var restart = RestartCodes.Contains(result.ExitCode);
                 var still = Machine.Registry.KeyExists(program.RegistryKey);
-                var message = "Das Deinstallationsprogramm des Herstellers ist gelaufen – endgültig, das lässt sich nicht rückgängig machen."
-                              + (restart ? " Ein Neustart schließt es ab." : "")
-                              + (still && !restart ? " Der Eintrag ist noch da – vielleicht wurde das Deinstallieren abgebrochen." : "");
+                var message = T("Das Deinstallationsprogramm des Herstellers ist gelaufen – endgültig, das lässt sich nicht rückgängig machen.",
+                                  "The vendor’s uninstaller has run – permanent, this cannot be undone.")
+                              + (restart ? T(" Ein Neustart schließt es ab.", " A restart completes it.") : "")
+                              + (still && !restart
+                                  ? T(" Der Eintrag ist noch da – vielleicht wurde das Deinstallieren abgebrochen.", " The entry is still there – maybe the uninstall was cancelled.")
+                                  : "");
                 session.RecordCommand(description, restart ? result with { ExitCode = 0 } : result, options with { Message = message });
             }
         }
 
         var done = session.Items.Any(item => item.Outcome == RunItemOutcome.Removed);
-        var run = session.Complete(summary: done ? $"Programme: „{program.Name}“ deinstalliert" : $"Programme: „{program.Name}“ nicht deinstalliert");
+        var run = session.Complete(summary: done
+            ? F("Programme: „{0}“ deinstalliert", "Programs: “{0}” uninstalled", program.Name)
+            : F("Programme: „{0}“ nicht deinstalliert", "Programs: “{0}” not uninstalled", program.Name));
         return new ChangeResult(run, session.Items);
     }
 
@@ -462,9 +473,9 @@ public static class ProgramService
         var entry = Machine.Files.Info(bundle);
         var created = entry is { CreationTime: var creation } && creation > DateTimeOffset.MinValue.AddYears(1) ? creation : entry?.LastWriteTime;
         var protectedReason = bundleId.Equals(AccessPolicy.MacPolicyDomain, StringComparison.OrdinalIgnoreCase)
-            ? "ThixCleaner entfernst du, indem du die App in den Papierkorb legst."
+            ? T("ThixCleaner entfernst du, indem du die App in den Papierkorb legst.", "You remove ThixCleaner by moving the app to the Trash.")
             : bundleId.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase) && !RemovableAppleApps.Contains(bundleId, StringComparer.OrdinalIgnoreCase)
-                ? "Gehört zu macOS und lässt sich nicht entfernen."
+                ? T("Gehört zu macOS und lässt sich nicht entfernen.", "Belongs to macOS and cannot be removed.")
                 : "";
         return new InstalledProgram
         {
@@ -488,12 +499,13 @@ public static class ProgramService
     {
         if (program.Executable.Length > 0 && Machine.Processes.IsRunning(program.Executable))
         {
-            throw new BusinessException($"„{program.Name}“ läuft noch – bitte zuerst beenden.");
+            throw new BusinessException(F("„{0}“ läuft noch – bitte zuerst beenden.", "“{0}” is still running – please quit it first.", program.Name));
         }
 
         var root = MachinePath.GetParent(program.BundlePath)!;
         var data = JsonSerializer.Serialize(new { program.Name, program.BundleId, program.Version }, CleanerStore.Json);
-        var message = StartupService.WithBackup("Deinstalliert – die App liegt in der Sicherung, „Rückgängig machen“ im Verlauf holt sie zurück.");
+        var message = StartupService.WithBackup(T("Deinstalliert – die App liegt in der Sicherung, „Rückgängig machen“ im Verlauf holt sie zurück.",
+            "Uninstalled – the app is in the backup, “Undo” in History brings it back."));
         var options = new ItemOptions { CleanerId = AppCleanerId, Kind = RunItemKind.Program, Message = message, Data = data, KeepWhole = true };
         var asAdmin = Machine.Paths[KnownFolder.Applications] is { } applications && MachinePath.IsInside(program.BundlePath, applications);
         var session = BackupService.BeginRun(new RunStart(RunKind.Programs) { Plan = plan, AllowWithoutBackup = allowWithoutBackup });
@@ -510,7 +522,7 @@ public static class ProgramService
             // asked again now: the removal never trusts the list from before the confirmation
             foreach (var leftover in removed ? LeftoversOf(program) : [])
             {
-                var leftoverOptions = new ItemOptions { CleanerId = LeftoverCleanerId, Message = StartupService.WithBackup($"Rest von „{program.Name}“ – in der Sicherung.") };
+                var leftoverOptions = new ItemOptions { CleanerId = LeftoverCleanerId, Message = StartupService.WithBackup(F("Rest von „{0}“ – in der Sicherung.", "Leftover of “{0}” – in the backup.", program.Name)) };
                 var item = leftover.IsFolder
                     ? session.RemoveFolder(leftover.Path, leftover.Root, leftoverOptions, cancellationToken)
                     : session.RemoveFile(leftover.Path, leftover.Root, leftoverOptions);
@@ -519,7 +531,7 @@ public static class ProgramService
         }
         catch (OperationCanceledException)
         {
-            session.Complete(RunOutcome.Cancelled, $"Programme: „{program.Name}“ – abgebrochen");
+            session.Complete(RunOutcome.Cancelled, F("Programme: „{0}“ – abgebrochen", "Programs: “{0}” – cancelled", program.Name));
             throw;
         }
         catch (Exception exception)
@@ -528,9 +540,10 @@ public static class ProgramService
             throw;
         }
 
-        var summary = !removed ? $"Programme: „{program.Name}“ nicht deinstalliert"
-            : withLeftovers > 0 ? $"Programme: „{program.Name}“ deinstalliert (mit {GermanText.Count(withLeftovers, "Rest", "Resten")})"
-            : $"Programme: „{program.Name}“ deinstalliert";
+        var summary = !removed ? F("Programme: „{0}“ nicht deinstalliert", "Programs: “{0}” not uninstalled", program.Name)
+            : withLeftovers > 0 ? F("Programme: „{0}“ deinstalliert (mit {1})", "Programs: “{0}” uninstalled (with {1})",
+                program.Name, GermanText.Count(withLeftovers, T("Rest", "leftover"), T("Resten", "leftovers")))
+            : F("Programme: „{0}“ deinstalliert", "Programs: “{0}” uninstalled", program.Name);
         var run = session.Complete(summary: summary);
         return new ChangeResult(run, session.Items);
     }
@@ -556,7 +569,7 @@ public static class ProgramService
                 cancellationToken).ConfigureAwait(false);
         }
 
-        return current ?? throw new BusinessException($"„{program.Name}“ gibt es nicht mehr – die Liste wird neu eingelesen.");
+        return current ?? throw new BusinessException(F("„{0}“ gibt es nicht mehr – die Liste wird neu eingelesen.", "“{0}” no longer exists – the list is read again.", program.Name));
     }
 
     /// <summary>An .app bundle directly in /Applications or ~/Applications, or one folder below.</summary>

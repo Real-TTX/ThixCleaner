@@ -32,32 +32,33 @@ internal static class ReviewSteps
         }
 
         Log.Error("A step of the page Registry / App-Reste failed", exception);
-        return $"Das hat nicht geklappt: {exception.Message}";
+        return F("Das hat nicht geklappt: {0}", "That did not work: {0}", exception.Message);
     }
 
     /// <summary>
     /// "Im Verlauf ansehen" – the same icon on every page. A result shows its actions in one order everywhere: the next step (Primary), "Im Verlauf
     /// ansehen", "Rückgängig machen".
     /// </summary>
-    public static Button HistoryButton() => PageLayout.Button("list", "Im Verlauf ansehen");
+    public static Button HistoryButton() => PageLayout.Button("list", T("Im Verlauf ansehen", "View in history"));
 
     /// <summary>"Rückgängig machen" of a result – the same icon on every page.</summary>
-    public static Button UndoButton() => PageLayout.Button("restore", "Rückgängig machen");
+    public static Button UndoButton() => PageLayout.Button("restore", T("Rückgängig machen", "Undo"));
 
     /// <summary>"Ohne Sicherung fortfahren" – removes without a way back: the danger style on every page and in the confirmation of a clean.</summary>
     public static Button WithoutBackupButton() =>
-        new Button { Content = new IconLabel { Icon = "alert", Text = "Ohne Sicherung fortfahren" } }.Themed("MatButton.Danger");
+        new Button { Content = new IconLabel { Icon = "alert", Text = T("Ohne Sicherung fortfahren", "Continue without backup") } }.Themed("MatButton.Danger");
 
     /// <summary>
     /// The note of a confirmation whose backup would exceed its limit or the free space of its drive (<see cref="Texts.DoesNotFit"/>): the choice
     /// "Ohne Sicherung fortfahren" only where the policy RequireBackup allows it (the button is hidden otherwise).
     /// </summary>
     public static string OverLimitNote(BackupPlan plan) => AccessGuard.CanRemoveWithoutBackup
-        ? $"{Texts.DoesNotFit(plan)} Ohne Sicherung fortfahren oder die Auswahl verkleinern?"
-        : $"{Texts.DoesNotFit(plan)} Ein Administrator hat die Sicherung vorgeschrieben – bitte die Auswahl verkleinern.";
+        ? F("{0} Ohne Sicherung fortfahren oder die Auswahl verkleinern?", "{0} Continue without backup or make the selection smaller?", Texts.DoesNotFit(plan))
+        : F("{0} Ein Administrator hat die Sicherung vorgeschrieben – bitte die Auswahl verkleinern.",
+            "{0} An administrator has made the backup mandatory – please make the selection smaller.", Texts.DoesNotFit(plan));
 
     /// <summary>The title of <see cref="OverLimitNote"/>: the backup's limit is reached, or its drive has no room left.</summary>
-    public static string OverLimitTitle(BackupPlan plan) => plan.IsShortOfSpace ? "Laufwerk der Sicherung voll" : "Sicherung voll";
+    public static string OverLimitTitle(BackupPlan plan) => plan.IsShortOfSpace ? T("Laufwerk der Sicherung voll", "Backup drive full") : T("Sicherung voll", "Backup full");
 
     /// <summary>"Im Verlauf ansehen": the run of the page in its detail (without one the list of "Verlauf").</summary>
     public static void ShowInHistory(Control page, CleanRun? run)
