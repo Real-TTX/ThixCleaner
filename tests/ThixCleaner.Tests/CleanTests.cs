@@ -603,6 +603,8 @@ public sealed class CleanTests : IDisposable
 
         var folder = Path.Combine(_data.Folder, "second-process");
         Directory.CreateDirectory(folder);
+        // the other process speaks the language of its settings (else the system's – English on a CI runner): German, as this test reads
+        File.WriteAllText(Path.Combine(folder, "settings.json"), """{ "Language": "de" }""");
         var demo = OperatingSystem.IsMacOS() ? DemoMachine.MacComputerName : DemoMachine.WindowsComputerName;
         var health = await RunThixCleanerAsync(program, folder, CleanCommand.HealthCheckArgument);
         Assert.True(health.ExitCode == 0, health.Output);
