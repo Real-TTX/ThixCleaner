@@ -71,7 +71,7 @@ public static class UpdateService
     /// A Mac app only updates itself as an installed app bundle (not when started with "dotnet run", not from the disk image or App Translocation:
     /// there the swap of the bundle always fails and the old version would download and restart again and again).
     /// </summary>
-    public static bool CanUpdate => !AppInfo.IsLocalBuild && !AccessPolicy.AreUpdatesDisabled &&
+    public static bool CanUpdate => !AppInfo.IsLocalBuild && !AccessPolicy.AreUpdatesDisabled && !LauncherLink.IsManaged &&
                                     (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && MacAppBundle.Current is { } bundle && MacAppBundle.IsInstalledLocation(bundle)));
 
     /// <summary>A version that failed to install is not installed automatically again before this time is over (or a newer one comes).</summary>
