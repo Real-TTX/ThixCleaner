@@ -2,6 +2,7 @@
 
 # Read on macOS: keep LF
 *.sh text eol=lf
+*.pl text eol=lf
 
 *.png binary
 *.ico binary

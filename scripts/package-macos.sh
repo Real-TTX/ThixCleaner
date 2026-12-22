@@ -90,6 +90,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# A UUID of its own, before signing: with the one of every .NET program macOS takes the app for another one and never asks for "Lokales Netzwerk" (Apple TN3179).
+perl "$root/scripts/macho-uuid.pl" "$app/Contents/MacOS/ThixCleaner" "info.schmoldt.thixcleaner/$rid"
+
 # The signature (Apple Silicon runs only signed code). macOS keeps every permission (Full Disk Access, Automation, the folders) for the
 # "designated requirement" of the app. An ad-hoc signature's requirement is its cdhash, which changes with every build: after each update
 # macOS no longer applies the permission although its switch still shows it on. MAC_SIGN_IDENTITY names a code-signing certificate of our
