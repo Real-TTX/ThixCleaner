@@ -13,6 +13,7 @@ auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, ap
 nothing is removed without a journal entry, and by default everything goes into a backup first, so it can be reverted (DESIGN.md).
 UI in **German and English** (MatDesign docs/LANGUAGES.md): the system decides, the setting Sprache/Language (Einstellungen › Allgemein) overrides it
 at the next start; code, comments and identifiers English.
+The sign-in at MatCloud starts with `https://matcloud.info` (`SyncService.DefaultServerUrl`) while no cloud was used yet; the address used before stays, also after signing out.
 
 **Tray-Standard (entschieden 13.12.2026):** "Anwendung ins Tray minimieren" **on**, autostart **on** – the schedule and the smart cleaning run
 in the process of ThixCleaner and would silently stop after the window closed with it off; `AppSettings.MinimizeToTray` defaults to `true`, so
