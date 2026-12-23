@@ -213,7 +213,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - **The MatCloud contract** (`src/ThixCleaner.Core/MatCloud/`) is a COPY (1.17.0, the first contract with `CloudApps.Clean`): never edit it here.
   Copy it again with `node ../MatCloud/tools/contract-copy.js src/ThixCleaner.Core`; `UiTests.The_copy_of_the_MatCloud_contract_is_unchanged`
   holds it. The app id `clean` is `CloudApps.Clean`, used through `AppInfo.CloudAppId`.
-- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.6.2): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
+- **MatDesktop** (`src/ThixCleaner/MatDesktop/`) is a COPY from MatDesign (0.6.3): never edit it here; `UiTests.The_copy_of_MatDesktop_is_unchanged`.
   The menu of the program on macOS is MatDesktop's (`MatAppMenu.Install` in `App.Initialize`; no `UseMatAppMenu()`: the program's own
   `MacOSPlatformOptions` set `DisableDefaultApplicationMenuItems`, which the menu reads): "Über ThixCleaner" opens the main window on About, "Einstellungen …" (⌘,) on the settings, "ThixCleaner beenden" (⌘Q) ends it like the tray's "Beenden".
 - Icons: `cd tools && npm install && node render-icons.js` renders `branding/*.svg` into `branding/png` and `src/ThixCleaner/Assets`
