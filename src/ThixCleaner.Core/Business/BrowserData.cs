@@ -157,7 +157,7 @@ internal static class BrowserData
             throw new SqliteException(T("Die Kopie in der Sicherung ist keine Datenbank.", "The copy in the backup is not a database."), 26);
         }
 
-        var folder = Path.Combine(Path.GetTempPath(), "thixcleaner-sqlite", Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(LinuxFiles.TemporaryFolder("thixcleaner-sqlite"), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, "data.sqlite");
         var old = Path.Combine(folder, "old.sqlite");
@@ -473,7 +473,7 @@ internal static class BrowserData
             throw new InvalidDataException(T("keine SQLite-Datenbank", "not an SQLite database"));
         }
 
-        var folder = Path.Combine(Path.GetTempPath(), "thixcleaner-sqlite", Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(LinuxFiles.TemporaryFolder("thixcleaner-sqlite"), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, "data.sqlite");
         try

@@ -225,7 +225,7 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - **Linux** (x86-64): `scripts/package-linux.sh` builds `ThixCleaner-linux-x64.tar.gz` with its `install.sh` (no root,
   `~/.local/opt/ThixCleaner`; the app's own values in `scripts/linux-app.conf`), `scripts/smoke-linux.sh` installs and starts it on an empty
   desktop in the CI job `linux`. There: cleaning, disk space, duplicates, history, profiles. Not there: registry, autostart, programs,
-  software updates, the health check's parts of Windows. The three scripts and `LinuxApp.cs` are COPIES from MatLauncher (`tools/linux`;
+  software updates, the health check's parts of Windows. The three scripts and `LinuxApp.cs`, `LinuxFiles.cs` (temporary files belong to one user) are COPIES from MatLauncher (`tools/linux`;
   package, places and limits: its docs/LINUX.md): never edit them here, change them there and run `node tools/linux/copy.mjs
   ../ThixCleaner`.
 
