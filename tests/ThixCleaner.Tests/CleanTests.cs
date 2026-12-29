@@ -278,7 +278,7 @@ public sealed class CleanTests : IDisposable
     {
         var platform = UseSandbox();
         var profile = platform == OsPlatform.Windows
-            ? Machine.Paths.Resolve(KnownFolder.LocalAppData, @"Google\Chrome\User Data\Default")!
+            ? Machine.Paths.Resolve(KnownFolder.LocalAppData, "Google/Chrome/User Data/Default")!
             : Machine.Paths.Resolve(KnownFolder.ApplicationSupport, "Google/Chrome/Default")!;
         var database = platform == OsPlatform.Windows ? Path.Combine(profile, "Network", "Cookies") : Path.Combine(profile, "Cookies");
         Write(database, DemoBrowserData.ChromiumCookies(DateTimeOffset.UtcNow, 7));
@@ -313,7 +313,7 @@ public sealed class CleanTests : IDisposable
     {
         var platform = UseSandbox();
         var profile = platform == OsPlatform.Windows
-            ? Machine.Paths.Resolve(KnownFolder.RoamingAppData, @"Mozilla\Firefox\Profiles\ab12cd34.default-release")!
+            ? Machine.Paths.Resolve(KnownFolder.RoamingAppData, "Mozilla/Firefox/Profiles/ab12cd34.default-release")!
             : Machine.Paths.Resolve(KnownFolder.ApplicationSupport, "Firefox/Profiles/ab12cd34.default-release")!;
         var places = Path.Combine(profile, "places.sqlite");
         Write(places, DemoBrowserData.FirefoxPlaces(DateTimeOffset.UtcNow, 3));

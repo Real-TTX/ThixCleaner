@@ -207,7 +207,7 @@ public sealed class MachineTests : IDisposable
         Assert.Equal("weg", File.ReadAllText(Path.Combine(holder, "own.tmp")));
     }
 
-    [Fact]
+    [FactNotOnLinux("the elevated helper with its checked calls exists on Windows and macOS only")]
     public void The_helper_moves_and_deletes_through_checked_handles_or_descriptors_and_a_folder_swapped_for_a_link_leads_nowhere()
     {
         var temp = UseSandbox();
