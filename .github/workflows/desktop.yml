@@ -473,4 +473,5 @@ jobs:
             gh release upload "v${version}" "${files[@]}" --clobber
           else
             gh release create "v${version}" --target "$GITHUB_SHA" --title "ThixCleaner ${version}" --generate-notes "${files[@]}"
+            gh release upload "v${version}" *-linux-x64.tar.gz
           fi
