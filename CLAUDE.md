@@ -6,7 +6,7 @@ follow it, and when you must deviate, change DESIGN.md in the same commit and sa
 
 ## What ThixCleaner is
 
-A **cleaner and maintenance tool for Windows and macOS** in the family of the Thix apps – the ideas of CCleaner (health check, custom clean,
+A **cleaner and maintenance tool for Windows, macOS and Linux** in the family of the Thix apps – the ideas of CCleaner (health check, custom clean,
 registry cleaner, startup manager, uninstaller, software updater, disk analyzer, duplicate finder), adapted to each operating system and to
 the rules of the Thix apps. A desktop app with a window and – with "Anwendung ins Tray minimieren", on by default – a tray / menu bar icon, setup, autostart, over-the-air updates (optional full
 auto update) and **ThixCloud** (= MatCloud, sibling repository `../MatCloud`, app id **`clean`**, the general sync). The golden rule:
@@ -222,6 +222,12 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
 - `scripts/package-macos.sh` builds `ThixCleaner.app` (Dock icon; Info.plist with the usage descriptions – NSAppleEventsUsageDescription for
   the login items must stay; signed with `MAC_SIGN_IDENTITY`, a code-signing certificate of our own, so the macOS permissions survive
   updates, else ad hoc), the update zip and the dmg. `scripts/update-channel.sh` holds the decisions of the CI's channel publish (tested).
+- **Linux** (x86-64): `scripts/package-linux.sh` builds `ThixCleaner-linux-x64.tar.gz` with its `install.sh` (no root,
+  `~/.local/opt/ThixCleaner`; the app's own values in `scripts/linux-app.conf`), `scripts/smoke-linux.sh` installs and starts it on an empty
+  desktop in the CI job `linux`. There: cleaning, disk space, duplicates, history, profiles. Not there: registry, autostart, programs,
+  software updates, the health check's parts of Windows. The three scripts and `LinuxApp.cs` are COPIES from MatLauncher (`tools/linux`;
+  package, places and limits: its docs/LINUX.md): never edit them here, change them there and run `node tools/linux/copy.mjs
+  ../ThixCleaner`.
 
 ## Map
 
@@ -481,7 +487,7 @@ revert of a feature's runs: the tweak set), `Scenes()` of every page in its own 
   names, no "generated with" lines.**
 - `.github/workflows/desktop.yml`: Windows (test, publish win-x64 single file = `ThixCleanerSetup.exe`, self test), macOS (test, publish
   osx-arm64 + osx-x64, `package-macos.sh` → dmg/zip, signed with the secrets `MAC_SIGN_CERTIFICATE` / `MAC_SIGN_PASSWORD` when they
-  exist), publish (manifest `thixcleaner-update.json` with `installer` naming the per-build packages `<name>-<build>.<attempt>` (the dmg too:
+  exist), Linux (test, publish linux-x64, `package-linux.sh` → tar.gz, `smoke-linux.sh`), publish (manifest `thixcleaner-update.json` with `installer` naming the per-build packages `<name>-<build>.<attempt>` (the dmg too:
   the store on thixapps.de links the manifest's zip as .dmg), uploaded after them; a re-run older than the channel's build publishes nothing; `scripts/update-channel.sh` keeps the newest two; rolling releases
   `release-channel` / `nightly-channel`, versioned release `v<version>` on main, replaced on a re-run). Every branch builds and tests; only
   main and dev publish. GitHub Actions must be enabled for the repository
