@@ -160,12 +160,13 @@ public sealed class KnownPaths
     internal IEnumerable<KeyValuePair<KnownFolder, string>> Fixed => _folders.Where(pair => pair.Key != KnownFolder.ThixCleanerData);
 
     /// <summary>The folders of this computer (read from the system; nothing is created).</summary>
-    public static KnownPaths ForThisComputer() => OperatingSystem.IsMacOS() ? ForThisMac() : ForThisWindows();
+    public static KnownPaths ForThisComputer() => OperatingSystem.IsMacOS() ? ForThisMac() : OperatingSystem.IsLinux() ? ForThisLinux() : ForThisWindows();
 
     /// <summary>The demo computer: Windows "ANNA-PC" (C:\Users\Anna) or Anna's MacBook (/Users/anna).</summary>
     public static KnownPaths ForDemo(OsPlatform platform) => platform == OsPlatform.Windows
         ? new KnownPaths(platform, WindowsLayout(@"C:\Users\Anna", @"C:\Windows", @"C:\ProgramData"),
             () => @"C:\Users\Anna\AppData\Local\ThixCleaner")
+        : platform == OsPlatform.Linux ? new KnownPaths(platform, LinuxLayout("/home/anna", _ => null), () => "/home/anna/.local/share/ThixCleaner")
         : new KnownPaths(platform, MacLayout("/Users/anna", "/var/folders/7x/k2m9xq1d4z5bq8l3n0t6w2rc0000gn/T"),
             () => "/Users/anna/Library/Application Support/ThixCleaner");
 
@@ -280,6 +281,61 @@ public sealed class KnownPaths
         folders[KnownFolder.RecycleBin] = MachinePath.Combine(folders[KnownFolder.SystemDrive], "$Recycle.Bin");
         var cleaned = folders.Where(pair => !string.IsNullOrWhiteSpace(pair.Value)).ToDictionary(pair => pair.Key, pair => pair.Value);
         return new KnownPaths(OsPlatform.Windows, cleaned, () => AppPaths.DataDirectory);
+    }
+
+    /// <summary>
+    /// Linux, by the rules of the desktops (XDG): the names of macOS stand for the folder with the same job – LibraryCaches is ~/.cache, ApplicationSupport ~/.local/share, Preferences ~/.config,
+    /// UserApplications ~/.local/opt.
+    /// </summary>
+    internal static Dictionary<KnownFolder, string> LinuxLayout(string home, Func<string, string?> variable)
+    {
+        string Place(string name, string usual) => variable(name) is { Length: > 0 } own && own.StartsWith('/') ? own : MachinePath.Combine(home, usual);
+        var data = Place("XDG_DATA_HOME", ".local/share");
+        return new Dictionary<KnownFolder, string>
+        {
+            [KnownFolder.SystemDrive] = "/",
+            [KnownFolder.Users] = MachinePath.GetParent(home) ?? "/",
+            [KnownFolder.Home] = home,
+            [KnownFolder.UserTemp] = "/tmp",
+            [KnownFolder.LibraryCaches] = Place("XDG_CACHE_HOME", ".cache"),
+            [KnownFolder.ApplicationSupport] = data,
+            [KnownFolder.Preferences] = Place("XDG_CONFIG_HOME", ".config"),
+            [KnownFolder.Trash] = MachinePath.Combine(data, "Trash", "files"),
+            [KnownFolder.UserApplications] = MachinePath.Combine(home, ".local", "opt"),
+        };
+    }
+
+    private static KnownPaths ForThisLinux()
+    {
+        var folders = LinuxLayout(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetEnvironmentVariable);
+        foreach (var (folder, special) in new[]
+                 {
+                     (KnownFolder.Desktop, Environment.SpecialFolder.DesktopDirectory), (KnownFolder.Documents, Environment.SpecialFolder.MyDocuments), (KnownFolder.Pictures, Environment.SpecialFolder.MyPictures),
+                     (KnownFolder.Music, Environment.SpecialFolder.MyMusic), (KnownFolder.Videos, Environment.SpecialFolder.MyVideos),
+                 })
+        {
+            // .NET reads ~/.config/user-dirs.dirs ("Bilder", "Musik" …); a folder that is not set is the home folder
+            if (Environment.GetFolderPath(special, Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } place && place != folders[KnownFolder.Home])
+            {
+                folders[folder] = place;
+            }
+        }
+
+        folders[KnownFolder.Downloads] = LinuxDownloads(folders[KnownFolder.Preferences], folders[KnownFolder.Home]) ?? MachinePath.Combine(folders[KnownFolder.Home], "Downloads");
+        return new KnownPaths(OsPlatform.Linux, folders, () => AppPaths.DataDirectory);
+    }
+
+    private static string? LinuxDownloads(string config, string home)
+    {
+        try
+        {
+            var line = File.ReadLines(Path.Combine(config, "user-dirs.dirs")).FirstOrDefault(line => line.StartsWith("XDG_DOWNLOAD_DIR=", StringComparison.Ordinal));
+            return line?.Split('=', 2)[1].Trim().Trim('"').Replace("$HOME", home, StringComparison.Ordinal);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static KnownPaths ForThisMac()

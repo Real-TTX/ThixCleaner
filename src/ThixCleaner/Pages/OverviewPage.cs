@@ -99,6 +99,7 @@ public sealed class OverviewPage : UserControl, IPage
         DockPanel.SetDock(heroCircle, Dock.Left);
         var hero = new Border { Padding = new Thickness(28, 26), Child = new DockPanel { Children = { heroCircle, heroBody } } }.Themed("MatCard");
 
+        _speed.IsVisible = _security.IsVisible = !Core.Machines.Machine.IsLinux; // startup programs and updates belong to the desktop and the package manager there
         var tiles = new TilePanel { MinTileWidth = 220, Spacing = 16, Children = { _privacy, _space, _speed, _security } };
 
         _lastDetail.Themed("MatText.Muted");

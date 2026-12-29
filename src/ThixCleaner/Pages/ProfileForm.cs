@@ -91,7 +91,7 @@ public sealed class ProfileForm : UserControl
         var areasHead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = { _defaultsButton, _areasCount } };
         _areasFields = FormFields.Column(
             Hint(F("Was dieses Profil auf {0} bereinigt. Die Auswahl für das andere System bleibt, wie sie ist – jedes Gerät nimmt seine.",
-                "What this profile cleans on {0}. The choice for the other system stays as it is – each device takes its own.", Machine.IsMacOS ? "Macs" : T("Windows-PCs", "Windows PCs"))),
+                "What this profile cleans on {0}. The choice for the other system stays as it is – each device takes its own.", Machine.IsMacOS ? "Macs" : Machine.IsLinux ? "Linux" : T("Windows-PCs", "Windows PCs"))),
             areasHead,
             FormFields.Field(T("Bereiche", "Areas"), _tree, nameof(ProfileInput.SelectedCleanerIds)));
         _areasFields.MaxWidth = 820;
@@ -357,8 +357,8 @@ public sealed class ProfileForm : UserControl
                 return [];
             }
 
-            var other = platform == OsPlatform.Windows ? OsPlatform.MacOS : OsPlatform.Windows;
-            return [.. CleanerCatalog.Defaults(other).Select(cleaner => cleaner.Id).Where(id => !own.Contains(id)), .. ordered];
+            var others = Enum.GetValues<OsPlatform>().Where(other => other != platform);
+            return [.. others.SelectMany(CleanerCatalog.Defaults).Select(cleaner => cleaner.Id).Where(id => !own.Contains(id)).Distinct(), .. ordered];
         }
 
         var kept = _profile?.SelectedCleanerIds.Where(id => !own.Contains(id)) ?? [];
@@ -397,7 +397,7 @@ public sealed class ProfileForm : UserControl
 
     private EditorRow<IncludeFolder> FolderRow(IncludeFolder? folder)
     {
-        var path = FormFields.TextBox(Machine.IsMacOS ? T("/Users/name/Ordner", "/Users/name/Folder") : T(@"C:\Pfad\zum\Ordner", @"C:\Path\to\Folder"), mono: true);
+        var path = FormFields.TextBox(Machine.IsLinux ? T("/home/name/Ordner", "/home/name/folder") : Machine.IsMacOS ? T("/Users/name/Ordner", "/Users/name/Folder") : T(@"C:\Pfad\zum\Ordner", @"C:\Path\to\Folder"), mono: true);
         path.Text = folder?.Path ?? "";
         AutomationProperties.SetName(path, T("Ordner", "Folder"));
         var browse = PageLayout.Button("folder-open", T("Wählen…", "Choose…"));

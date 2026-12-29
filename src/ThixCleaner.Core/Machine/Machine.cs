@@ -10,6 +10,7 @@ public enum OsPlatform
 {
     Windows,
     MacOS,
+    Linux,
 }
 
 /// <summary>
@@ -48,7 +49,7 @@ public sealed record MachineContext
     /// <summary>This computer: its files, registry (Windows), processes, programs and folders.</summary>
     public static MachineContext ThisComputer()
     {
-        var platform = OperatingSystem.IsMacOS() ? OsPlatform.MacOS : OsPlatform.Windows;
+        var platform = OperatingSystem.IsMacOS() ? OsPlatform.MacOS : OperatingSystem.IsLinux() ? OsPlatform.Linux : OsPlatform.Windows;
         return new MachineContext
         {
             Platform = platform,
@@ -118,6 +119,9 @@ public static class Machine
     public static bool IsWindows => Platform == OsPlatform.Windows;
 
     public static bool IsMacOS => Platform == OsPlatform.MacOS;
+
+    /// <summary>Linux: cleaning, the disk and duplicates; what belongs to the registry, launchd or an app store is not there.</summary>
+    public static bool IsLinux => Platform == OsPlatform.Linux;
 
     /// <summary>The process has administrator rights on this machine.</summary>
     public static bool IsElevated => Current.IsElevated();

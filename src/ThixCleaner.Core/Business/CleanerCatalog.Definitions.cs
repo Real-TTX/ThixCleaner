@@ -34,6 +34,7 @@ public static partial class CleanerCatalog
         definitions.AddRange(WindowsPrivacy());
         definitions.AddRange(MacSystem());
         definitions.AddRange(MacPrivacy());
+        definitions.AddRange(LinuxSystem());
         foreach (var browser in ChromiumBrowsers)
         {
             definitions.AddRange(Chromium(browser));
@@ -382,20 +383,20 @@ public static partial class CleanerCatalog
 
     /// <summary>
     /// A browser of the Chromium family: its key and name, where Windows keeps its profiles ("User Data" below LocalAppData; Opera keeps its one
-    /// profile in RoamingAppData and the cache in LocalAppData), where macOS keeps them (Application Support, Caches) and its process names.
+    /// profile in RoamingAppData and the cache in LocalAppData), where macOS keeps them (Application Support, Caches), its process names and its folder on Linux (~/.config and ~/.cache).
     /// </summary>
     private sealed record ChromiumBrowser(string Key, string Name, KnownFolder WindowsRoot, string WindowsData, string? WindowsCache, string MacData,
-        string MacCaches, bool SingleProfile, string[] Processes);
+        string MacCaches, bool SingleProfile, string[] Processes, string? Linux = null);
 
     private static readonly ChromiumBrowser[] ChromiumBrowsers =
     [
-        new("edge", "Microsoft Edge", KnownFolder.LocalAppData, "Microsoft/Edge/User Data", null, "Microsoft Edge", "Microsoft Edge", false, ["msedge", "Microsoft Edge"]),
-        new("chrome", "Google Chrome", KnownFolder.LocalAppData, "Google/Chrome/User Data", null, "Google/Chrome", "Google/Chrome", false, ["chrome", "Google Chrome"]),
+        new("edge", "Microsoft Edge", KnownFolder.LocalAppData, "Microsoft/Edge/User Data", null, "Microsoft Edge", "Microsoft Edge", false, ["msedge", "Microsoft Edge"], "microsoft-edge"),
+        new("chrome", "Google Chrome", KnownFolder.LocalAppData, "Google/Chrome/User Data", null, "Google/Chrome", "Google/Chrome", false, ["chrome", "Google Chrome"], "google-chrome"),
         new("brave", "Brave", KnownFolder.LocalAppData, "BraveSoftware/Brave-Browser/User Data", null, "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser", false,
-            ["brave", "Brave Browser"]),
-        new("vivaldi", "Vivaldi", KnownFolder.LocalAppData, "Vivaldi/User Data", null, "Vivaldi", "Vivaldi", false, ["vivaldi", "Vivaldi"]),
+            ["brave", "Brave Browser"], "BraveSoftware/Brave-Browser"),
+        new("vivaldi", "Vivaldi", KnownFolder.LocalAppData, "Vivaldi/User Data", null, "Vivaldi", "Vivaldi", false, ["vivaldi", "vivaldi-bin", "Vivaldi"], "vivaldi"),
         new("opera", "Opera", KnownFolder.RoamingAppData, "Opera Software/Opera Stable", "Opera Software/Opera Stable", "com.operasoftware.Opera",
-            "com.operasoftware.Opera", true, ["opera", "Opera"]),
+            "com.operasoftware.Opera", true, ["opera", "Opera"], "opera"),
         new("operagx", "Opera GX", KnownFolder.RoamingAppData, "Opera Software/Opera GX Stable", "Opera Software/Opera GX Stable", "com.operasoftware.OperaGX",
             "com.operasoftware.OperaGX", true, ["opera", "Opera GX"]),
     ];
@@ -463,6 +464,16 @@ public static partial class CleanerCatalog
     /// <summary>The cache folders of every profile on both systems.</summary>
     private static IEnumerable<FileRule> ChromiumCacheRules(ChromiumBrowser browser)
     {
+        if (browser.Linux is { } linux)
+        {
+            yield return FileRule.Below(KnownFolder.LibraryCaches, $"{linux}/{ChromiumProfiles}/Cache", platform: OsPlatform.Linux);
+            yield return FileRule.Below(KnownFolder.LibraryCaches, $"{linux}/{ChromiumProfiles}/Code Cache", platform: OsPlatform.Linux);
+            foreach (var folder in ChromiumCacheFolders.Skip(2))
+            {
+                yield return FileRule.Below(KnownFolder.Preferences, $"{linux}/{ChromiumProfiles}/{folder}", platform: OsPlatform.Linux);
+            }
+        }
+
         if (browser.SingleProfile)
         {
             // Opera: the one profile is the folder itself (newer versions add "Default" / "Profile *" below it); the cache lies in LocalAppData
@@ -505,6 +516,11 @@ public static partial class CleanerCatalog
     {
         var tail = below.Length > 0 ? "/" + below : "";
         var recursive = pattern == "*";
+        if (browser.Linux is { } linux)
+        {
+            yield return FileRule.Below(KnownFolder.Preferences, $"{linux}/{ChromiumProfiles}{tail}", pattern, recursive, platform: OsPlatform.Linux);
+        }
+
         if (browser.SingleProfile)
         {
             foreach (var profile in new[] { "", "/" + ChromiumProfiles })
@@ -525,6 +541,9 @@ public static partial class CleanerCatalog
         string[] processes = ["firefox"];
         const string windowsProfiles = "Mozilla/Firefox/Profiles/*";
         const string macProfiles = "Firefox/Profiles/*";
+        // from the packages of the system, as a Snap (Ubuntu) and as a Flatpak
+        string[] linuxProfiles = [".mozilla/firefox/*", "snap/firefox/common/.mozilla/firefox/*", ".var/app/org.mozilla.firefox/.mozilla/firefox/*"];
+        string[] linuxCaches = [".cache/mozilla/firefox/*", "snap/firefox/common/.cache/mozilla/firefox/*", ".var/app/org.mozilla.firefox/cache/mozilla/firefox/*"];
         return
         [
             new()
@@ -542,6 +561,7 @@ public static partial class CleanerCatalog
                     FileRule.Below(KnownFolder.LocalAppData, $"{windowsProfiles}/cache2", platform: OsPlatform.Windows),
                     FileRule.Below(KnownFolder.LocalAppData, $"{windowsProfiles}/startupCache", platform: OsPlatform.Windows),
                     FileRule.Below(KnownFolder.LibraryCaches, $"{macProfiles}/cache2", platform: OsPlatform.MacOS),
+                    .. linuxCaches.Select(place => FileRule.Below(KnownFolder.Home, place + "/cache2", platform: OsPlatform.Linux)),
                 ],
             },
             new()
@@ -559,6 +579,7 @@ public static partial class CleanerCatalog
                 [
                     FileRule.Below(KnownFolder.RoamingAppData, windowsProfiles, "cookies.sqlite", recursive: false, platform: OsPlatform.Windows),
                     FileRule.Below(KnownFolder.ApplicationSupport, macProfiles, "cookies.sqlite", recursive: false, platform: OsPlatform.MacOS),
+                    .. linuxProfiles.Select(place => FileRule.Below(KnownFolder.Home, place, "cookies.sqlite", recursive: false, platform: OsPlatform.Linux)),
                 ],
             },
             new()
@@ -576,6 +597,7 @@ public static partial class CleanerCatalog
                 [
                     FileRule.Below(KnownFolder.RoamingAppData, windowsProfiles, "places.sqlite", recursive: false, platform: OsPlatform.Windows),
                     FileRule.Below(KnownFolder.ApplicationSupport, macProfiles, "places.sqlite", recursive: false, platform: OsPlatform.MacOS),
+                    .. linuxProfiles.Select(place => FileRule.Below(KnownFolder.Home, place, "places.sqlite", recursive: false, platform: OsPlatform.Linux)),
                 ],
             },
             new()
@@ -594,6 +616,8 @@ public static partial class CleanerCatalog
                     FileRule.Below(KnownFolder.RoamingAppData, $"{windowsProfiles}/sessionstore-backups", platform: OsPlatform.Windows),
                     FileRule.Below(KnownFolder.ApplicationSupport, macProfiles, "sessionstore.jsonlz4", recursive: false, platform: OsPlatform.MacOS),
                     FileRule.Below(KnownFolder.ApplicationSupport, $"{macProfiles}/sessionstore-backups", platform: OsPlatform.MacOS),
+                    .. linuxProfiles.Select(place => FileRule.Below(KnownFolder.Home, place, "sessionstore.jsonlz4", recursive: false, platform: OsPlatform.Linux)),
+                    .. linuxProfiles.Select(place => FileRule.Below(KnownFolder.Home, place + "/sessionstore-backups", platform: OsPlatform.Linux)),
                 ],
             },
         ];
@@ -737,6 +761,50 @@ public static partial class CleanerCatalog
     private static IEnumerable<FileRule> ElectronFolders(KnownFolder root, string folder, OsPlatform platform) =>
         new[] { "Cache", "Code Cache", "GPUCache", "Service Worker/CacheStorage" }.Select(cache => FileRule.Below(root, $"{folder}/{cache}", platform: platform));
 
+    // ---- Linux ----------------------------------------------------------------------------------------------------
+
+    private static IEnumerable<CleanerDefinition> LinuxSystem() =>
+    [
+        new()
+        {
+            Id = "linux.system.caches",
+            Category = Category.System,
+            Group = "Linux",
+            Name = T("Benutzer-Caches", "User caches"),
+            Description = T("Zwischenspeicher der Programme in ~/.cache, die seit 14 Tagen niemand geändert hat. Die Programme legen sie bei Bedarf neu an.",
+                "The caches of programs in ~/.cache that nobody changed for 14 days. The programs create them again when needed."),
+            Platform = OsPlatform.Linux,
+            SelectedByDefault = true,
+            Recreatable = true,
+            Rules = [FileRule.Below(KnownFolder.LibraryCaches, minAge: TimeSpan.FromDays(14), removeEmptyFolders: true)],
+        },
+        new()
+        {
+            Id = "linux.system.thumbnails",
+            Category = Category.System,
+            Group = "Linux",
+            Name = T("Vorschaubilder", "Thumbnails"),
+            Description = T("Die kleinen Bilder der Dateiverwaltung (~/.cache/thumbnails). Sie entstehen beim Öffnen eines Ordners neu.",
+                "The small pictures of the file manager (~/.cache/thumbnails). They are made again when a folder is opened."),
+            Platform = OsPlatform.Linux,
+            Recreatable = true,
+            Rules = [FileRule.Below(KnownFolder.LibraryCaches, "thumbnails")],
+        },
+        new()
+        {
+            Id = "linux.system.trash",
+            Category = Category.System,
+            Group = "Linux",
+            Name = T("Papierkorb", "Trash"),
+            Description = T("Was im Papierkorb liegt. Es kommt in die Sicherung und lässt sich in den Papierkorb zurücklegen. Der Papierkorb anderer Laufwerke bleibt.",
+                "What is in the Trash. It goes into the backup and can be put back into the Trash. The trash of other drives stays."),
+            Platform = OsPlatform.Linux,
+            SelectedByDefault = true,
+            Action = CleanerAction.RecycleBin,
+            Rules = [FileRule.Below(KnownFolder.Trash, removeEmptyFolders: true)],
+        },
+    ];
+
     // ---- Developer ------------------------------------------------------------------------------------------------
 
     private static IEnumerable<CleanerDefinition> Developer() =>
@@ -749,18 +817,22 @@ public static partial class CleanerCatalog
             FileRule.Below(KnownFolder.LocalAppData, "NuGet/plugins-cache", platform: OsPlatform.Windows),
             FileRule.Below(KnownFolder.Home, ".local/share/NuGet/v3-cache", platform: OsPlatform.MacOS),
             FileRule.Below(KnownFolder.Home, ".local/share/NuGet/http-cache", platform: OsPlatform.MacOS),
+            FileRule.Below(KnownFolder.Home, ".local/share/NuGet/v3-cache", platform: OsPlatform.Linux),
+            FileRule.Below(KnownFolder.Home, ".local/share/NuGet/http-cache", platform: OsPlatform.Linux),
         ]),
         Dev("dev.npm", "npm", "Cache",
             T("Der Paket-Cache von npm (_cacache). npm lädt Pakete bei Bedarf neu.", "The package cache of npm (_cacache). npm downloads packages again when needed."),
         [
             FileRule.Below(KnownFolder.LocalAppData, "npm-cache/_cacache", platform: OsPlatform.Windows),
             FileRule.Below(KnownFolder.Home, ".npm/_cacache", platform: OsPlatform.MacOS),
+            FileRule.Below(KnownFolder.Home, ".npm/_cacache", platform: OsPlatform.Linux),
         ]),
         Dev("dev.pip", "pip", "Cache",
             T("Heruntergeladene Pakete von pip. pip lädt sie bei Bedarf neu.", "Downloaded packages of pip. pip downloads them again when needed."),
         [
             FileRule.Below(KnownFolder.LocalAppData, "pip/cache", platform: OsPlatform.Windows),
             FileRule.Below(KnownFolder.LibraryCaches, "pip", platform: OsPlatform.MacOS),
+            FileRule.Below(KnownFolder.LibraryCaches, "pip", platform: OsPlatform.Linux),
         ]),
         Dev("dev.yarn", "Yarn", "Cache", T("Der Paket-Cache von Yarn (klassisch und Berry).", "The package cache of Yarn (classic and Berry)."),
         [
@@ -769,6 +841,8 @@ public static partial class CleanerCatalog
             FileRule.Below(KnownFolder.LocalAppData, "Yarn/Berry/cache", platform: OsPlatform.Windows),
             FileRule.Below(KnownFolder.LibraryCaches, "Yarn", platform: OsPlatform.MacOS),
             FileRule.Below(KnownFolder.Home, ".yarn/berry/cache", platform: OsPlatform.MacOS),
+            FileRule.Below(KnownFolder.LibraryCaches, "yarn", platform: OsPlatform.Linux),
+            FileRule.Below(KnownFolder.Home, ".yarn/berry/cache", platform: OsPlatform.Linux),
         ]),
         Dev("dev.vscode", "Visual Studio Code", T("Caches und Protokolle", "Caches and logs"),
             T("Zwischenspeicher, übersetzte Erweiterungen und Protokolle von VS Code. Einstellungen und Erweiterungen bleiben.",
@@ -828,6 +902,7 @@ public static partial class CleanerCatalog
             [
                 FileRule.Below(KnownFolder.LocalAppData, "Thix*/logs", minAge: TimeSpan.FromDays(14), platform: OsPlatform.Windows),
                 FileRule.Below(KnownFolder.ApplicationSupport, "Thix*/logs", minAge: TimeSpan.FromDays(14), platform: OsPlatform.MacOS),
+                FileRule.Below(KnownFolder.ApplicationSupport, "Thix*/logs", minAge: TimeSpan.FromDays(14), platform: OsPlatform.Linux),
             ],
         },
         new()
@@ -843,6 +918,7 @@ public static partial class CleanerCatalog
             [
                 FileRule.Below(KnownFolder.LocalAppData, "Thix*/updates", minAge: OneDay, platform: OsPlatform.Windows),
                 FileRule.Below(KnownFolder.ApplicationSupport, "Thix*/updates", minAge: OneDay, platform: OsPlatform.MacOS),
+                FileRule.Below(KnownFolder.ApplicationSupport, "Thix*/updates", minAge: OneDay, platform: OsPlatform.Linux),
             ],
         },
     ];

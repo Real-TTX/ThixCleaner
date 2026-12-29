@@ -120,7 +120,7 @@ public partial class MainWindow : MatWindow
     /// place – what does not apply to the machine is not shown (Machine.Platform decides, so the demo can show the other system). "Tweaks" follows
     /// "Autostart" on both systems.
     /// </summary>
-    public static IReadOnlyList<Section> MenuSections =>
+    public static IReadOnlyList<Section> MenuSections => Core.Machines.Machine.IsLinux ? [Section.Overview, Section.Clean, Section.Disk, Section.Duplicates, Section.History, Section.Profiles] :
     [
         Section.Overview, Section.Clean, Core.Machines.Machine.IsMacOS ? Section.Leftovers : Section.Registry, Section.Startup, Section.Tweaks,
         Section.Programs, Section.SoftwareUpdates, Section.Disk, Section.Duplicates, Section.History, Section.Profiles,

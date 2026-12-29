@@ -90,7 +90,7 @@ internal static partial class Texts
         };
     }
 
-    public static string Of(OsPlatform platform) => platform == OsPlatform.MacOS ? "macOS" : "Windows";
+    public static string Of(OsPlatform platform) => platform switch { OsPlatform.MacOS => "macOS", OsPlatform.Linux => "Linux", _ => "Windows" };
 
     public static string Of(Category category) => category switch
     {
@@ -115,7 +115,7 @@ internal static partial class Texts
     public static string Of(CleanerAction action) => action switch
     {
         CleanerAction.Files => T("Dateien", "Files"),
-        CleanerAction.RecycleBin => T("Papierkorb leeren", Machine.IsMacOS ? "Empty Trash" : "Empty Recycle Bin"),
+        CleanerAction.RecycleBin => T("Papierkorb leeren", Machine.IsMacOS || Machine.IsLinux ? "Empty Trash" : "Empty Recycle Bin"),
         CleanerAction.BrowserCookies => T("Cookies", "Cookies"),
         CleanerAction.BrowserHistory => T("Verlauf", "History"),
         CleanerAction.FlushDns => T("DNS-Cache leeren", "Flush DNS cache"),

@@ -20,7 +20,7 @@ public sealed record Confirmation(string Title, string Message, string ConfirmTe
     /// </summary>
     public static Confirmation AdminRevert(int count) => new(T("Administratorrechte nötig", "Administrator rights needed"),
         F("{0} sich nur mit Administratorrechten zurücklegen. {1} fragt gleich nach.", "{0} only be put back with administrator rights. {1} asks in a moment.",
-            Texts.Count(count, T("Element lässt", "item can"), T("Elemente lassen", "items can")), OperatingSystem.IsMacOS() ? "macOS" : "Windows"),
+            Texts.Count(count, T("Element lässt", "item can"), T("Elemente lassen", "items can")), OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsLinux() ? "Linux" : "Windows"),
         T("Mit Administratorrechten wiederherstellen", "Restore with administrator rights"));
 
     /// <summary>The way a view asks <see cref="AdminRevert"/> through its <paramref name="confirm"/> (for <see cref="Core.Business.RunRevert.RestOfAsync"/>).</summary>

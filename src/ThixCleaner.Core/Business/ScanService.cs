@@ -347,7 +347,7 @@ public static class ScanService
         return locations;
     }
 
-    /// <summary>The Trash of macOS: every entry in ~/.Trash (.DS_Store and .localized stay).</summary>
+    /// <summary>The Trash of macOS and Linux: every entry in ~/.Trash or ~/.local/share/Trash/files (.DS_Store and .localized stay).</summary>
     private static List<ScanLocation> ScanTrash(ScanContext context)
     {
         if (Machine.Paths[KnownFolder.Trash] is not { } trash || !Machine.Files.IsFolderOrDenied(trash))
@@ -369,8 +369,22 @@ public static class ScanService
         return
         [
             .. entries.Where(entry => entry.Name is not (".DS_Store" or ".localized"))
-                .Select(entry => EntryLocation(entry, trash, context) with { OriginalPath = "" }),
+                .Select(entry => Machine.IsLinux ? LinuxTrashEntry(entry, trash, context) : EntryLocation(entry, trash, context) with { OriginalPath = "" }),
         ];
+    }
+
+    /// <summary>Linux: beside the folder "files" lies "info" with where each entry came from ("Path=" with %20 for a space); both go together.</summary>
+    private static ScanLocation LinuxTrashEntry(FileEntry entry, string trash, ScanContext context)
+    {
+        var root = MachinePath.GetParent(trash)!;
+        var companion = MachinePath.Combine(root, "info", entry.Name + ".trashinfo");
+        if (Machine.Files.TryInfo(companion, out _) is not { } info)
+        {
+            return EntryLocation(entry, root, context);
+        }
+
+        var original = Machine.Files.ReadAllText(companion).Split('\n').FirstOrDefault(line => line.StartsWith("Path=", StringComparison.Ordinal))?[5..].Trim() ?? "";
+        return EntryLocation(entry, root, context, info.Length) with { OriginalPath = Uri.UnescapeDataString(original), CompanionPath = companion };
     }
 
     /// <summary>An entry of the recycle bin / the Trash (a file or a whole folder); <paramref name="extraBytes"/>: its metadata file.</summary>

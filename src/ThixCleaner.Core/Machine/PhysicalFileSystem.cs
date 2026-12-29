@@ -434,6 +434,11 @@ public sealed class PhysicalFileSystem : IFileSystem
                     continue; // the system's own volumes (/System/Volumes/…, /dev …)
                 }
 
+                if (OperatingSystem.IsLinux() && root is not ("/" or "/home") && !new[] { "/media/", "/run/media/", "/mnt/" }.Any(place => root.StartsWith(place, StringComparison.Ordinal)))
+                {
+                    continue; // snaps, containers, /boot …
+                }
+
                 // on Unix the "label" of .NET is the mount point: the name is the one under /Volumes (Finder's name)
                 var label = OperatingSystem.IsWindows() ? drive.VolumeLabel : UnixVolumeName(root);
                 drives.Add(new DriveSpace(root, label, drive.TotalSize, drive.AvailableFreeSpace, drive.DriveType == DriveType.Removable));
@@ -540,7 +545,7 @@ public sealed class PhysicalFileSystem : IFileSystem
         {
         }
 
-        return "Macintosh HD";
+        return OperatingSystem.IsLinux() ? T("Dieser Computer", "This computer") : "Macintosh HD";
     }
 
     private static void EnsureFolderOf(string path)

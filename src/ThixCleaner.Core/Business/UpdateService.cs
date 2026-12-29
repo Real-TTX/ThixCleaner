@@ -72,7 +72,8 @@ public static class UpdateService
     /// there the swap of the bundle always fails and the old version would download and restart again and again).
     /// </summary>
     public static bool CanUpdate => !AppInfo.IsLocalBuild && !AccessPolicy.AreUpdatesDisabled && !LauncherLink.IsManaged &&
-                                    (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && MacAppBundle.Current is { } bundle && MacAppBundle.IsInstalledLocation(bundle)));
+                                    (OperatingSystem.IsWindows() || (OperatingSystem.IsMacOS() && MacAppBundle.Current is { } bundle && MacAppBundle.IsInstalledLocation(bundle)) ||
+                                     (OperatingSystem.IsLinux() && LinuxApp.Current is not null));
 
     /// <summary>A version that failed to install is not installed automatically again before this time is over (or a newer one comes).</summary>
     public static readonly TimeSpan RetryFailedAfter = TimeSpan.FromHours(12);
@@ -262,6 +263,18 @@ public static class UpdateService
 
         // when the old version comes back, the full auto update knows this one failed (FailedBefore)
         RememberAttempt(manifest);
+
+        if (OperatingSystem.IsLinux())
+        {
+            await Task.Run(() =>
+            {
+                if (OperatingSystem.IsLinux())
+                {
+                    LinuxApp.StartReplacement(packagePath, AppPaths.UpdateDirectory, Path.Combine(AppPaths.LogDirectory, "update.log"), "--tray");
+                }
+            }, cancellationToken);
+            return;
+        }
 
         if (OperatingSystem.IsMacOS())
         {

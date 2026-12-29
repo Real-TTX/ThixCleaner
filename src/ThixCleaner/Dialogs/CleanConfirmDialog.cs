@@ -120,7 +120,7 @@ public sealed class CleanConfirmSheet : Grid
 
         if (preview.NeedsAdmin.Count > 0)
         {
-            var system = Core.Machines.Machine.IsMacOS ? "macOS" : "Windows";
+            var system = Core.Machines.Machine.IsMacOS ? "macOS" : Core.Machines.Machine.IsLinux ? "Linux" : "Windows";
             lines.Children.Add(Line("shield", "Mat.InfoText", F("{0} fragt nach Administratorrechten für: {1}.", "{0} asks for administrator rights for: {1}.", system, Texts.NamesOf(preview.NeedsAdmin))));
         }
 

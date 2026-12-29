@@ -39,6 +39,12 @@ public static class SafetyGuard
 
     private static readonly string[] UnixTemporary = ["/private/tmp", "/private/var/folders", "/private/var/tmp", "/var/folders", "/var/tmp", "/tmp"];
 
+    /// <summary>What belongs to the system on Linux besides <see cref="UnixSystem"/>.</summary>
+    private static readonly string[] LinuxSystem = ["/boot", "/lib", "/lib32", "/lib64", "/proc", "/sys", "/run", "/root", "/srv", "/snap", "/nix", "/ostree", "/sysroot", "/lost+found"];
+
+    /// <summary>Drives that were plugged in, and the home folders of the systems that keep them in /var (Fedora Silverblue).</summary>
+    private static readonly string[] LinuxOpen = ["/run/media", "/var/home"];
+
     /// <summary>Keys whose whole tree is never changed.</summary>
     private static readonly string[] ProtectedRegistryTrees =
     [
@@ -358,7 +364,14 @@ public static class SafetyGuard
             return T("Systemordner von Windows werden nie verändert.", "System folders of Windows are never changed.");
         }
 
-        if (!MachinePath.IsWindowsStyle(path))
+        if (Machine.IsLinux)
+        {
+            if (UnixSystem.Concat(LinuxSystem).Any(system => MachinePath.IsAtOrInside(path, system)) && !UnixTemporary.Concat(LinuxOpen).Any(open => MachinePath.IsInside(path, open)))
+            {
+                return T("Systemordner werden nie verändert.", "System folders are never changed.");
+            }
+        }
+        else if (!MachinePath.IsWindowsStyle(path))
         {
             if (UnixSystem.Any(system => MachinePath.IsAtOrInside(path, system)) && !UnixTemporary.Any(temp => MachinePath.IsInside(path, temp)))
             {

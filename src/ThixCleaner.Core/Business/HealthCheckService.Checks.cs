@@ -17,6 +17,11 @@ public static partial class HealthCheckService
 
     static partial void AddSpeed(HealthReport report, CancellationToken cancellationToken)
     {
+        if (Machine.IsLinux)
+        {
+            return; // the desktop and the package manager look after it
+        }
+
         StartupList list;
         try
         {
@@ -36,6 +41,11 @@ public static partial class HealthCheckService
     static partial void AddSecurity(HealthReport report, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Machine.IsLinux)
+        {
+            return; // the desktop and the package manager look after it
+        }
+
         report.Security = SecurityOf(SoftwareUpdateService.LastCheck(), SoftwareUpdateService.Tools());
     }
 

@@ -126,8 +126,8 @@ public sealed record CleanerDefinition
 
     public IReadOnlyList<FileRule> Rules { get; init; } = [];
 
-    /// <summary>Whether the cleaner exists on the system.</summary>
-    public bool IsFor(OsPlatform platform) => Platform is null || Platform == platform;
+    /// <summary>Whether the cleaner exists on the system. On Linux one without a system of its own needs a rule that names Linux: the others know only the folders of Windows and macOS.</summary>
+    public bool IsFor(OsPlatform platform) => Platform == platform || (Platform is null && (platform != OsPlatform.Linux || Rules.Any(rule => rule.Platform == platform)));
 
     /// <summary>The cleaner as it is on the system: only the rules of that system.</summary>
     public CleanerDefinition For(OsPlatform platform) => this with { Rules = [.. Rules.Where(rule => rule.Platform is null || rule.Platform == platform)] };
