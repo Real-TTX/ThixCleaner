@@ -104,6 +104,11 @@ internal static class UpdateCoordinator
             var result = await CheckAsync();
             if (result is { IsUpdateAvailable: true, Manifest: { } manifest } && settings.InstallUpdatesAutomatically)
             {
+                if (!result.CanInstall)
+                {
+                    return; // ThixCleaner may not replace itself here: the settings name the way, nothing is downloaded
+                }
+
                 if (UpdateService.FailedBefore(manifest))
                 {
                     // installed before and the old version came back: no loop of downloads and restarts; the settings still offer it
