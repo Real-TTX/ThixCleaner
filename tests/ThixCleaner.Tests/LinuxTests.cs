@@ -51,6 +51,15 @@ public sealed class LinuxTests : IDisposable
     }
 
     [Fact]
+    public void The_overview_promises_only_what_the_health_check_looks_at_here()
+    {
+        Assert.Contains("Speicherplatz", Pages.OverviewPage.Intro, StringComparison.Ordinal);
+        Assert.DoesNotContain("Geschwindigkeit", Pages.OverviewPage.Intro, StringComparison.Ordinal);
+        Machine.Use(MachineContext.InMemory(OsPlatform.Windows));
+        Assert.Contains("Geschwindigkeit", Pages.OverviewPage.Intro, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Old_caches_go_new_ones_stay_and_the_trash_comes_back_with_where_it_was()
     {
         var old = DateTimeOffset.Now.AddDays(-60);

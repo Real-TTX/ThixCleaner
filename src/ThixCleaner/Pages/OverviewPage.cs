@@ -22,8 +22,11 @@ public sealed class OverviewPage : UserControl, IPage
 {
     public static string Heading => T("Übersicht", "Overview");
 
-    public static string Intro => T("Die Zustandsprüfung zeigt auf einen Blick, was sich bereinigen lässt: Datenschutz, Speicherplatz, Geschwindigkeit und Sicherheit.",
-        "The health check shows at a glance what can be cleaned: privacy, disk space, speed and security.");
+    public static string Intro => Core.Machines.Machine.IsLinux
+        ? T("Die Zustandsprüfung zeigt auf einen Blick, was sich bereinigen lässt: Datenschutz und Speicherplatz.",
+            "The health check shows at a glance what can be cleaned: privacy and disk space.")
+        : T("Die Zustandsprüfung zeigt auf einen Blick, was sich bereinigen lässt: Datenschutz, Speicherplatz, Geschwindigkeit und Sicherheit.",
+            "The health check shows at a glance what can be cleaned: privacy, disk space, speed and security.");
 
     private readonly Panel _root = new();
     private readonly InfoBar _message = new();
@@ -191,7 +194,9 @@ public sealed class OverviewPage : UserControl, IPage
 
         _message.Hide();
         _work = new CancellationTokenSource();
-        SetBusy(T("Prüfe den Zustand …", "Checking health …"), T("Datenschutz, Speicherplatz, Geschwindigkeit und Sicherheit – verändert wird dabei nichts.", "Privacy, disk space, speed and security – nothing is changed."));
+        SetBusy(T("Prüfe den Zustand …", "Checking health …"), Core.Machines.Machine.IsLinux
+            ? T("Datenschutz und Speicherplatz – verändert wird dabei nichts.", "Privacy and disk space – nothing is changed.")
+            : T("Datenschutz, Speicherplatz, Geschwindigkeit und Sicherheit – verändert wird dabei nichts.", "Privacy, disk space, speed and security – nothing is changed."));
         var progress = new Progress<ScanProgress>(report =>
         {
             _heroBar.IsIndeterminate = report.Total == 0;
@@ -373,10 +378,13 @@ public sealed class OverviewPage : UserControl, IPage
     private void ShowStart()
     {
         _heroTitle.Text = T("Wie geht es diesem Computer?", "How is this computer doing?");
-        _heroText.Text = T("Die Zustandsprüfung sucht nach Spuren beim Surfen, nach Platz, der sich sicher freigeben lässt, nach Programmen, die den Start bremsen, " +
-                           "und nach veralteten Programmen. Verändert wird dabei nichts.",
-                           "The health check looks for traces of browsing, for space that can be freed safely, for programs that slow down the start " +
-                           "and for outdated programs. Nothing is changed.");
+        _heroText.Text = Core.Machines.Machine.IsLinux
+            ? T("Die Zustandsprüfung sucht nach Spuren beim Surfen und nach Platz, der sich sicher freigeben lässt. Verändert wird dabei nichts.",
+                "The health check looks for traces of browsing and for space that can be freed safely. Nothing is changed.")
+            : T("Die Zustandsprüfung sucht nach Spuren beim Surfen, nach Platz, der sich sicher freigeben lässt, nach Programmen, die den Start bremsen, " +
+                "und nach veralteten Programmen. Verändert wird dabei nichts.",
+                "The health check looks for traces of browsing, for space that can be freed safely, for programs that slow down the start " +
+                "and for outdated programs. Nothing is changed.");
         _heroBar.IsVisible = false;
         Buttons(check: true, cleanAll: false, recheck: false);
         foreach (var tile in new[] { _privacy, _space, _speed, _security })
@@ -519,7 +527,7 @@ public sealed class OverviewPage : UserControl, IPage
             {
                 HealthArea.Privacy => T("Cookies, Verlauf und zuletzt benutzte Dokumente.", "Cookies, history and recently used documents."),
                 HealthArea.Space => T("Temporäre Dateien, Caches und der Papierkorb.",
-                    Core.Machines.Machine.IsMacOS ? "Temporary files, caches and the Trash." : "Temporary files, caches and the Recycle Bin."),
+                    Core.Machines.Machine.IsWindows ? "Temporary files, caches and the Recycle Bin." : "Temporary files, caches and the Trash."),
                 HealthArea.Speed => T("Programme, die mit dem Computer starten.", "Programs that start with the computer."),
                 _ => T("Programme, für die es Updates gibt.", "Programs that have updates."),
             };

@@ -212,7 +212,7 @@ internal static partial class Texts
         if (items.Any(item => HistoryService.OriginalPathOf(item) is not null))
         {
             rules.Add(T("Ein Eintrag des Papierkorbs kommt nur ganz zurück, mit seinen Angaben.",
-                $"An entry of the {(Machine.IsMacOS ? "Trash" : "Recycle Bin")} only comes back whole, with its details."));
+                $"An entry of the {(Machine.IsWindows ? "Recycle Bin" : "Trash")} only comes back whole, with its details."));
         }
 
         return rules.Count == 0 ? "" : " " + string.Join(" ", rules);
@@ -274,7 +274,7 @@ internal static partial class Texts
         if (HistoryService.OriginalPathOf(item) is { } original)
         {
             var file = MachinePath.GetFileName(original);
-            var bin = Machine.IsMacOS ? "Trash" : "Recycle Bin";
+            var bin = Machine.IsWindows ? "Recycle Bin" : "Trash";
             return HistoryService.IsCompanion(item)
                 ? (F("Angaben zu „{0}“", "Details of “{0}”", file), T("Papierkorb · kommt mit der Datei zurück", $"{bin} · comes back with the file"))
                 : (file, F("Papierkorb · {0}", bin + " · {0}", MachinePath.GetParent(original)));
