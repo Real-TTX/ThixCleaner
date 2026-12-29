@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using MatDesktop;
 using ThixCleaner.Core.Business;
 using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
@@ -102,6 +103,7 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .UseMatFonts()
             // "Anwendung ins Tray minimieren" on: it starts in the menu bar only, the Dock shows it while its window is open (TrayBehavior);
             // off: an ordinary app in the Dock. The menu of the program has its own items in German (ausblenden, beenden …: MatAppMenu reads
             // DisableDefaultApplicationMenuItems; no UseMatAppMenu, whose options would replace these).
