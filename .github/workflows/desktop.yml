@@ -293,8 +293,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 x11-utils imagemagick desktop-file-utils libsecret-1-0 > /dev/null
+          . scripts/ci-retry.sh   # install_packages
+          install_packages xvfb openbox dbus-x11 x11-utils imagemagick desktop-file-utils libsecret-1-0
           bash scripts/smoke-linux.sh "$(ls artifacts/*-linux-x64.tar.gz)" screenshots/start
 
       - uses: actions/upload-artifact@v4
@@ -324,6 +324,7 @@ jobs:
           sparse-checkout: |
             src/ThixCleaner.Core/installer.json
             scripts/update-channel.sh
+            scripts/ci-retry.sh
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v4
@@ -397,25 +398,25 @@ jobs:
       # (scripts/update-channel.sh, tested in PlatformTests).
       - name: Publish to the update channel
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'dev') && needs.version.outputs.channel != 'local'
+        timeout-minutes: 30
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          . source/scripts/ci-retry.sh   # create_release, retry
           channel="${{ needs.version.outputs.channel }}"
           version="${{ needs.version.outputs.version }}"
           id="${{ needs.version.outputs.build }}.${GITHUB_RUN_ATTEMPT}"
           tag="${channel}-channel"
           if [ "$channel" = "release" ]; then prerelease=""; title="ThixCleaner (Release-Kanal)"; else prerelease="--prerelease"; title="ThixCleaner (Nightly-Kanal)"; fi
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" $prerelease \
-              --notes "Neuester Build des Kanals ${channel}. Windows: ThixCleanerSetup.exe installiert oder aktualisiert ThixCleaner. macOS: ThixCleaner-macOS-arm64.dmg (Apple Silicon) bzw. -x64.dmg (Intel) öffnen und ThixCleaner in „Programme“ ziehen. Installierte Versionen aktualisieren sich von hier aus selbst."
-          fi
+          create_release "$tag" --target "$GITHUB_SHA" --title "$title" $prerelease \
+            --notes "Neuester Build des Kanals ${channel}. Windows: ThixCleanerSetup.exe installiert oder aktualisiert ThixCleaner. macOS: ThixCleaner-macOS-arm64.dmg (Apple Silicon) bzw. -x64.dmg (Intel) öffnen und ThixCleaner in „Programme“ ziehen. Installierte Versionen aktualisieren sich von hier aus selbst."
 
           # 0. never back to an older build: a re-run of an older run leaves the channel as it is (the same build may publish again)
           rm -rf published && mkdir -p published
-          gh release download "$tag" -p thixcleaner-update.json -D published --clobber >/dev/null 2>&1 || true
+          retry 60 gh release download "$tag" -p thixcleaner-update.json -D published --clobber >/dev/null 2>&1 || true
           published_build=$(bash source/scripts/update-channel.sh published-build published/thixcleaner-update.json)
           if [ "$published_build" -gt "${{ needs.version.outputs.build }}" ]; then
             echo "$tag already has build $published_build: build ${{ needs.version.outputs.build }} is not published"
@@ -430,27 +431,27 @@ jobs:
             cp "artifacts/ThixCleaner-macOS-${arch}.zip" "channel/ThixCleaner-macOS-${arch}-${id}.zip"
             cp "artifacts/ThixCleaner-macOS-${arch}.dmg" "channel/ThixCleaner-macOS-${arch}-${id}.dmg"
           done
-          gh release upload "$tag" "channel/ThixCleanerSetup-${id}.exe" \
+          retry 120 gh release upload "$tag" "channel/ThixCleanerSetup-${id}.exe" \
             "channel/ThixCleaner-macOS-arm64-${id}.zip" "channel/ThixCleaner-macOS-x64-${id}.zip" \
-            "channel/ThixCleaner-macOS-arm64-${id}.dmg" "channel/ThixCleaner-macOS-x64-${id}.dmg"
+            "channel/ThixCleaner-macOS-arm64-${id}.dmg" "channel/ThixCleaner-macOS-x64-${id}.dmg" --clobber
 
           # 2. the fixed names for a download by hand
-          gh release upload "$tag" artifacts/ThixCleanerSetup.exe artifacts/ThixCleaner-macOS-*.zip artifacts/ThixCleaner-macOS-*.dmg artifacts/*-linux-x64.tar.gz --clobber
+          retry 120 gh release upload "$tag" artifacts/ThixCleanerSetup.exe artifacts/ThixCleaner-macOS-*.zip artifacts/ThixCleaner-macOS-*.dmg artifacts/*-linux-x64.tar.gz --clobber
 
           # 3. the manifest last
-          gh release upload "$tag" artifacts/thixcleaner-update.json --clobber
-          gh release edit "$tag" --title "$title – $version"
+          retry 120 gh release upload "$tag" artifacts/thixcleaner-update.json --clobber
+          retry 60 gh release edit "$tag" --title "$title – $version"
           echo "Published $version to $tag"
 
           # 4. keep every file the manifest in the release names (read back now), this build's packages and those of the newest other build;
           #    without the manifest nothing goes; a failed clean-up never fails the publish
           rm -rf live && mkdir -p live
-          if gh release download "$tag" -p thixcleaner-update.json -D live --clobber >/dev/null 2>&1; then
-            names=$(gh release view "$tag" --json assets -q '.assets[].name' || true)
+          if retry 60 gh release download "$tag" -p thixcleaner-update.json -D live --clobber >/dev/null 2>&1; then
+            names=$(retry 60 gh release view "$tag" --json assets -q '.assets[].name' || true)
             obsolete=$(printf '%s\n' "$names" | bash source/scripts/update-channel.sh cleanup live/thixcleaner-update.json "$id" || true)
             printf '%s\n' "$obsolete" | while read -r name; do
               if [ -n "$name" ]; then
-                gh release delete-asset "$tag" "$name" -y || echo "Could not remove the old package $name"
+                retry 60 gh release delete-asset "$tag" "$name" -y || echo "Could not remove the old package $name"
               fi
             done
           else
@@ -460,20 +461,20 @@ jobs:
       # A re-run of the same build (same version) finds its release: the files are replaced instead of failing on the existing tag.
       - name: Versioned release
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main' && needs.version.outputs.channel == 'release'
+        timeout-minutes: 30
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          . source/scripts/ci-retry.sh   # create_release, retry
           version="${{ needs.version.outputs.version }}"
           cd artifacts
           cp ThixCleanerSetup.exe "ThixCleanerSetup-${version}.exe"
           for arch in arm64 x64; do cp "ThixCleaner-macOS-${arch}.dmg" "ThixCleaner-${version}-macOS-${arch}.dmg"; done
-          files=("ThixCleanerSetup-${version}.exe" "ThixCleaner-${version}-macOS-arm64.dmg" "ThixCleaner-${version}-macOS-x64.dmg")
-          if gh release view "v${version}" >/dev/null 2>&1; then
-            gh release upload "v${version}" "${files[@]}" --clobber
-          else
-            gh release create "v${version}" --target "$GITHUB_SHA" --title "ThixCleaner ${version}" --generate-notes "${files[@]}"
-            gh release upload "v${version}" *-linux-x64.tar.gz
-          fi
+          files=("ThixCleanerSetup-${version}.exe" "ThixCleaner-${version}-macOS-arm64.dmg" "ThixCleaner-${version}-macOS-x64.dmg" *-linux-x64.tar.gz)
+          # a draft until all files are there, so that nobody sees a release half done
+          create_release "v${version}" --draft --target "$GITHUB_SHA" --title "ThixCleaner ${version}" --generate-notes
+          retry 120 gh release upload "v${version}" "${files[@]}" --clobber
+          retry 60 gh release edit "v${version}" --draft=false
