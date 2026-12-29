@@ -2,7 +2,7 @@
 
 # ThixCleaner
 
-Aufräumen und Pflegen für Windows und macOS (C#, Avalonia mit MatDesktop) – die Ideen von CCleaner, angepasst an jedes System und an die
+Aufräumen und Pflegen für Windows, macOS und Linux (C#, Avalonia mit MatDesktop) – die Ideen von CCleaner, angepasst an jedes System und an die
 Regeln der Thix-Apps. Die goldene Regel: **Nichts wird entfernt, ohne dass es im Verlauf steht – und standardmäßig kommt alles zuerst in eine
 Sicherung, damit du es zurückholen kannst.**
 
@@ -181,6 +181,7 @@ Fertige Builds liegen unter [Releases](https://github.com/Real-TTX/ThixCleaner/r
   `%LocalAppData%\Programs\ThixCleaner`. Die Exe ist zugleich ihr eigenes Setup: Starten installiert oder aktualisiert, „Installierte Apps“
   deinstalliert.
 - **macOS:** `ThixCleaner-macOS-arm64.dmg` (Apple Silicon) oder `ThixCleaner-macOS-x64.dmg` (Intel) öffnen und ThixCleaner in „Programme“ ziehen.
+- **Linux** (x64): `ThixCleaner-linux-x64.tar.gz` entpacken und `./install.sh` starten – ohne Root-Rechte; `./install.sh --remove` entfernt es wieder.
 
 Das Setup fragt nach einem Autostart bei der Anmeldung und nach „Anwendung ins Tray minimieren“ – beides ist zunächst an, Einstellungen ›
 Allgemein ändert es jederzeit. Ist „Anwendung ins Tray minimieren“ an, hat ThixCleaner ein Symbol im Infobereich beziehungsweise in der
