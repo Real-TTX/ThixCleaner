@@ -14,6 +14,7 @@ using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Dialogs;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -1538,24 +1539,11 @@ public sealed class CleanUiTests
         while (!condition() && watch.Elapsed < TimeSpan.FromSeconds(30))
         {
             Dispatcher.UIThread.RunJobs();
-            Thread.Sleep(20);
+            RunFor(TimeSpan.FromMilliseconds(20));
         }
 
         Settle(window);
         Assert.True(condition(), "The page did not get there in time.");
-    }
-
-    private static void Settle(Window window)
-    {
-        for (var round = 0; round < 8; round++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            Thread.Sleep(15);
-        }
-
-        Dispatcher.UIThread.RunJobs();
-        window.UpdateLayout();
     }
 
     private static void Save(Window window, string name)

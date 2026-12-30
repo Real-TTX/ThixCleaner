@@ -1,10 +1,9 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
-using Avalonia.Threading;
 using ThixCleaner.Controls;
 using ThixCleaner.Core.Models;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -131,18 +130,5 @@ public sealed class ControlTests
         Assert.Equal("broom", Assert.IsType<MatDesktop.MatIcon>(empty.Children[0]).Icon);
         Assert.Equal("Noch keine Analyse.", Assert.IsType<TextBlock>(empty.Children[1]).Text);
         window.Close();
-    }
-
-    private static void Settle(Window window)
-    {
-        for (var round = 0; round < 8; round++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            Thread.Sleep(15);
-        }
-
-        Dispatcher.UIThread.RunJobs();
-        window.UpdateLayout();
     }
 }

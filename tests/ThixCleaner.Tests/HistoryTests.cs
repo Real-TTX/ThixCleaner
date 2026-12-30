@@ -7,6 +7,7 @@ using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Pages;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -656,7 +657,7 @@ internal static class PageDriver
         {
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            Thread.Sleep(10);
+            RunFor(TimeSpan.FromMilliseconds(10));
         }
 
         Dispatcher.UIThread.RunJobs();
@@ -670,7 +671,7 @@ internal static class PageDriver
         while (!task.IsCompleted && watch.Elapsed < TimeSpan.FromSeconds(10))
         {
             Dispatcher.UIThread.RunJobs();
-            Thread.Sleep(5);
+            RunFor(TimeSpan.FromMilliseconds(5));
         }
 
         task.GetAwaiter().GetResult();

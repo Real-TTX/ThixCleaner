@@ -10,6 +10,7 @@ using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Dialogs;
 using ThixCleaner.Pages;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -775,7 +776,7 @@ public sealed class TweakUiTests : IDisposable
         while (!condition() && watch.Elapsed < TimeSpan.FromSeconds(10))
         {
             Dispatcher.UIThread.RunJobs();
-            Thread.Sleep(5);
+            RunFor(TimeSpan.FromMilliseconds(5));
         }
 
         Assert.True(condition(), "The page did not finish in time.");
