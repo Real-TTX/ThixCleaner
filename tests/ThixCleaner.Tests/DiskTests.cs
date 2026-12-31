@@ -5,6 +5,7 @@ using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Pages;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -452,7 +453,7 @@ public sealed class DiskTests : IDisposable
         while (!task.IsCompleted && DateTime.UtcNow < until)
         {
             Dispatcher.UIThread.RunJobs();
-            Thread.Sleep(5);
+            RunFor(TimeSpan.FromMilliseconds(5));
         }
 
         Dispatcher.UIThread.RunJobs();

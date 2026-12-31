@@ -5,6 +5,7 @@ using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Pages;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -221,7 +222,7 @@ public sealed class LeftoverTests : IDisposable
         var window = PageWindow.Open();
         Assert.Contains(window.NavItems, item => item.Label == LeftoversPage.Heading);
         window.Show(Section.Leftovers);
-        PageWindow.Settle(window);
+        Settle(window);
         var page = window.LeftoversPage;
         Assert.Contains(LeftoversPage.EmptyText, PageWindow.Texts(window));
 
@@ -245,7 +246,7 @@ public sealed class LeftoverTests : IDisposable
         }
 
         PageWindow.Click(page.RemoveButton);
-        PageWindow.Settle(window);
+        Settle(window);
         var texts = PageWindow.Texts(window);
         Assert.Contains("App-Reste von 1 App entfernen", texts);
         Assert.Contains(texts, text => text.StartsWith("Sicherung", StringComparison.Ordinal));
@@ -278,7 +279,7 @@ public sealed class LeftoverTests : IDisposable
 
         var window = PageWindow.Open();
         window.Show(Section.Leftovers);
-        PageWindow.Settle(window);
+        Settle(window);
         var page = window.LeftoversPage;
         PageWindow.Click(page.ScanButton);
         PageWindow.WaitUntil(window, () => !page.IsBusy);
@@ -289,7 +290,7 @@ public sealed class LeftoverTests : IDisposable
         }
 
         PageWindow.Click(page.RemoveButton);
-        PageWindow.Settle(window);
+        Settle(window);
         var texts = PageWindow.Texts(window);
         Assert.Contains(texts, text => text.Contains("Ein Administrator hat die Sicherung vorgeschrieben – bitte die Auswahl verkleinern.", StringComparison.Ordinal));
         Assert.DoesNotContain(texts, text => text.Contains("Ohne Sicherung fortfahren oder", StringComparison.Ordinal));

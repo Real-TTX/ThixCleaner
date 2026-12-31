@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ThixCleaner.Controls;
 using ThixCleaner.Core.Business;
@@ -10,6 +9,7 @@ using ThixCleaner.Core.Infrastructure;
 using ThixCleaner.Core.Machines;
 using ThixCleaner.Core.Models;
 using ThixCleaner.Pages;
+using static ThixCleaner.Tests.UiLoop;
 
 namespace ThixCleaner.Tests;
 
@@ -398,7 +398,7 @@ public sealed class RegistryTests : IDisposable
         var expected = RegistryScanService.Scan();
         var window = PageWindow.Open();
         window.Show(Section.Registry);
-        PageWindow.Settle(window);
+        Settle(window);
         var page = window.RegistryPage;
         Assert.Contains(RegistryPage.EmptyText, PageWindow.Texts(window));
 
@@ -414,7 +414,7 @@ public sealed class RegistryTests : IDisposable
 
         // the confirmation: how many, the backup, the prompt for administrator rights
         PageWindow.Click(page.FixButton);
-        PageWindow.Settle(window);
+        Settle(window);
         var texts = PageWindow.Texts(window);
         Assert.Contains($"{safe.Count} Probleme beheben", texts);
         Assert.Contains(texts, text => text.Contains("Windows fragt gleich einmal nach", StringComparison.Ordinal));
@@ -438,7 +438,7 @@ public sealed class RegistryTests : IDisposable
         // the policy: the page only shows
         AccessPolicy.UsePolicyReaderForTests(name => name == "DisableRegistryCleaner");
         window.Show(Section.Registry);
-        PageWindow.Settle(window);
+        Settle(window);
         Assert.Contains("DisableRegistryCleaner", page.Message.Text, StringComparison.Ordinal);
         Assert.False(page.FixButton.IsVisible);
         PageWindow.Save(window, "registry-policy");
@@ -498,19 +498,6 @@ internal static class PageWindow
 
         Assert.True(condition(), "The page did not finish in time.");
         Settle(window);
-    }
-
-    public static void Settle(Window window)
-    {
-        for (var round = 0; round < 8; round++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            Thread.Sleep(15);
-        }
-
-        Dispatcher.UIThread.RunJobs();
-        window.UpdateLayout();
     }
 
     /// <summary>Keeps a picture of the window when THIXCLEANER_SCREENSHOTS names a folder (as the UI tests do).</summary>

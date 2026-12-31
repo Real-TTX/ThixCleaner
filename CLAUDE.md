@@ -180,6 +180,11 @@ removes its own key `HKCU\Software\ThixCleanerTests` and nothing else.
   parsed, the disk analysis of %TEMP% – behind guards that refuse every file write outside the test's data folder, every registry write, every elevated start and every other command, with a before/after
   snapshot of what a clean would take; `THIXCLEANER_E2E_REPORT=<file>` also writes the summary there. Never turn a guard off.
   `THIXCLEANER_SCREENSHOTS=<folder>` keeps the screenshots. One test file per area.
+- **UI tests** (`[AvaloniaFact]`) run on the UI thread, so the app goes on only when the test lets it: through `Settle`, `WaitUntil` and `RunFor` of
+  `UiLoop` (`using static ThixCleaner.Tests.UiLoop;`), never through a pump of their own. `Dispatcher.RunJobs` looks at the timers only after a job
+  it ran: in a window at rest no `DispatcherTimer` fired. `TestData` begins and ends every test: it waits until the app of the UI test before is
+  gone, and closes the windows a test left (`UiTestApp`; `UiTestAppTests` holds both). Every step that runs tests has `timeout-minutes` and
+  `--blame-hang-timeout` (`WorkflowTests`): a test that hangs is named and ends the job.
 - `THIXCLEANER_DEMO=1` (or `windows` / `mac`) runs the app on the demo computer (`DemoMachine`, DESIGN.md) with a data folder of its own in
   the temp folder (fresh at every start) and the samples with their history.
 - **Snapshots:** `dotnet run --project src/ThixCleaner -- --snapshot <folder> [--language en]` draws every window headless (German without
